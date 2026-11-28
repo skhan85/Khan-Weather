@@ -24,7 +24,7 @@ Writes national-report.json and prints a report.
 
   python3 score_national.py
 """
-import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -33,7 +33,7 @@ import score_regions as sr
 
 START = date.fromisoformat(os.environ.get("NAT_START", "2026-04-04"))
 END = date.fromisoformat(os.environ.get("NAT_END", "2026-11-20"))
-EVERY = int(os.environ.get("NAT_EVERY", "5"))
+EVERY = int(os.environ.get("NAT_EVERY", "8"))
 DAYS = 6
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Packages", "WeatherCore", "blend-regions.json")
 
@@ -156,15 +156,34 @@ def main():
         app_ids = [IDS[m] for m in app["models"]]
         na = sr.in_north_america(lat, lon)
         cands = CANDIDATES.get("*", []) + CANDIDATES.get(reg, [])
-        # Same call as score_regions.py (its cache is reused), then the app's other models and
-        # each candidate in calls of their own (one missing run fails a whole call).
-        core = sr.CORE + (sr.NA_HIRES if na else []) + sr.EXTRAS.get(reg, sr.DEFAULT_EXTRAS)
-        rest = [m for m in app_ids if m not in core]
+        # One call per run for the app's models and the candidates together (Open-Meteo's free
+        # tier is 10,000 calls a day per IP); sr.single_run asks model by model only when one
+        # missing run fails the whole call.
+        both = app_ids + [m for m in cands if m not in app_ids]
 
         def load(run):
-            s = sr.single_run(lat, lon, core, run, icao, 7)
-            for m in rest + cands:
-                s.update(sr.single_run(lat, lon, [m], run, icao, 7))
+            if sr.DAILY_LIMIT[0]:
+                return run, {}
+            q = {"latitude": round(lat, 4), "longitude": round(lon, 4), "hourly": "temperature_2m",
+                 "models": ",".join(both), "run": run.strftime("%Y-%m-%dT%H:%M"), "timezone": "GMT",
+                 "forecast_days": 7}
+            url = "https://single-runs-api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)
+            d = sr.fetch(url, f"nat-{icao}-{run:%Y%m%d%H}-{len(both)}-{hashlib.md5(','.join(both).encode()).hexdigest()[:8]}.json",
+                         max(1.0, len(both) / 10))
+            s = {}
+            if d:
+                h = d.get("hourly", {})
+                for m in both:
+                    vals = h.get(f"temperature_2m_{m}") or []
+                    ser = {t: v for t, v in zip(h.get("time", []), vals) if v is not None}
+                    if ser:
+                        s[m] = ser
+            elif not sr.DAILY_LIMIT[0]:
+                # One missing run fails the whole call: the app's models together, then each
+                # candidate on its own.
+                s = sr.single_run(lat, lon, app_ids, run, icao, 7)
+                for m in cands:
+                    s.update(sr.single_run(lat, lon, [m], run, icao, 7))
             if na:
                 for name, model in MOS.items():
                     ms = mos_series(icao, model, run)
@@ -197,6 +216,10 @@ def main():
                             seen[m] += 1
         print(f"  {icao} {reg}: {sum(len(rows[(icao, n)]) for n in range(DAYS))} hours", file=sys.stderr, flush=True)
 
+    if sr.DAILY_LIMIT[0]:
+        print("Open-Meteo's daily limit was reached; the cache keeps what came in. Run again tomorrow.")
+        sys.exit(3)
+
     by_region = defaultdict(list)
     for icao, lat, lon, reg, obs in stations:
         by_region[reg].append(icao)
@@ -227,6 +250,7 @@ def main():
                     continue
                 tot = {"app": 0.0, "refit": 0.0, "plus": 0.0, "alone": 0.0}
                 hours = 0
+                better = 0
                 held = len(have) >= MIN_STATIONS
                 for s in have:
                     test = with_src[s]
@@ -239,7 +263,9 @@ def main():
                     tot["refit"] += sr.mae(test, w_refit) * hn
                     tot["alone"] += sum(abs(e[src]) for e in test)
                     if held:
-                        tot["plus"] += sr.mae(test, w_plus) * hn
+                        p_ = sr.mae(test, w_plus)
+                        tot["plus"] += p_ * hn
+                        better += p_ < sr.mae(test, w_refit)
                 r = {k: round(v / hours, 3) for k, v in tot.items() if v or k != "plus"}
                 r["hours"] = hours
                 r["stations"] = len(have)
@@ -248,7 +274,9 @@ def main():
                     allw = fit_on([e for s in have for e in with_src[s]], app_ids + [src])
                     r["weight"] = round(allw.get(src, 0.0), 3)
                     r["weights"] = {NAMES.get(m, m): round(w, 3) for m, w in allw.items()}
-                    r["wins"] = r["plus"] < min(r["app"], r["refit"]) * WIN
+                    r["better_at"] = round(better / len(have), 2)
+                    # A win must hold at most airports, not ride on a few.
+                    r["wins"] = r["plus"] < min(r["app"], r["refit"]) * WIN and r["better_at"] >= 0.6
                 day[src] = r
             res["days"].append(day)
         report["regions"][reg] = res
@@ -263,7 +291,7 @@ def main():
                 flag = "WIN" if r.get("wins") else "   "
                 print(f"  day{n} {flag} {src:28s} app={r['app']:.3f} refit={r['refit']:.3f} "
                       f"plus={r.get('plus', float('nan')):.3f} alone={r['alone']:.3f} bias={r['bias']:+.2f} "
-                      f"w={r.get('weight', '-')} n={r['hours']} st={r['stations']}")
+                      f"w={r.get('weight', '-')} better_at={r.get('better_at', '-')} n={r['hours']} st={r['stations']}")
     print("\nNATIONAL-REPORT-JSON")
     print(json.dumps(report["regions"]))
 
