@@ -49,6 +49,10 @@ enum class WeatherCondition {
 
     val isWetOrStorm: Boolean get() = isPrecipitation || this == thunderstorm || this == thunderstormHail
 
+    /** A plain sky (no rain, snow, fog or storm), which ModelBlend.skyCondition may restate. */
+    val isDrySky: Boolean
+        get() = this == clear || this == mainlyClear || this == partlyCloudy || this == mostlyCloudy || this == overcast
+
     /**
      * The model sometimes flags a stray flurry or sprinkle that barely registers. When the amount
      * is a trace and the chance is low, show cloud instead. Needs a known amount.

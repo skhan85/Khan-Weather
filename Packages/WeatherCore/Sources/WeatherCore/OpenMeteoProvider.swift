@@ -111,7 +111,8 @@ public struct OpenMeteoProvider: ForecastProvider {
         components.queryItems = [
             URLQueryItem(name: "latitude", value: String(c.latitude)),
             URLQueryItem(name: "longitude", value: String(c.longitude)),
-            URLQueryItem(name: "hourly", value: "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m"),
+            URLQueryItem(name: "hourly", value: "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m"
+                         + (ModelBlend.skyBlendRegions.contains(region.id) ? ",cloud_cover" : "")),
             URLQueryItem(name: "models", value: region.models.map(\.rawValue).joined(separator: ",")),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "timeformat", value: "unixtime"),
@@ -142,6 +143,8 @@ public struct OpenMeteoProvider: ForecastProvider {
             var windGusts: Double? = nil
             var dewPoint: Double? = nil
             var modelTemperatures: [WeatherModel: Double] = [:]
+            /// Blended cloud cover (%), only where `ModelBlend.skyBlendRegions` uses it.
+            var cloudCover: Double? = nil
         }
         var hourly: [Int: Hour] = [:]
         var region: BlendRegion? = nil
@@ -185,6 +188,8 @@ public struct OpenMeteoProvider: ForecastProvider {
         let winds = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("wind_speed_10m", $0)) })
         let gusts = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("wind_gusts_10m", $0)) })
         let dews = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("dew_point_2m", $0)) })
+        let blendSky = ModelBlend.skyBlendRegions.contains(region.id)
+        let clouds = blendSky ? Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("cloud_cover", $0)) }) : [:]
 
         let nowEpoch = now.timeIntervalSince1970
         // Each model's temperature at the minute of the reading, read between the hours around it.
@@ -248,7 +253,10 @@ public struct OpenMeteoProvider: ForecastProvider {
                                            windSpeed: ModelBlend.blend(at(winds), leadHours: lead, region: region, coordinate: coordinate),
                                            windGusts: ModelBlend.blend(at(gusts), leadHours: lead, region: region, coordinate: coordinate),
                                            dewPoint: ModelBlend.blend(at(dews), leadHours: lead, region: region, coordinate: coordinate),
-                                           modelTemperatures: correctedTemps)
+                                           modelTemperatures: correctedTemps,
+                                           cloudCover: blendSky && at(clouds).count >= 3
+                                               ? ModelBlend.blend(at(clouds), leadHours: lead, region: region, coordinate: coordinate).map { min(100, max(0, $0)) }
+                                               : nil)
         }
         return out
     }
@@ -573,6 +581,9 @@ extension Forecast {
                     h.precipitation = p
                     h.snowfall = s
                     h.rain = max(0, p - s * 0.7)
+                }
+                if let cc = t.cloudCover, h.condition.isDrySky {
+                    h.condition = ModelBlend.skyCondition(cloudCover: cc)
                 }
                 if let type = t.type { h.setPrecipitationType(type, snowShare: t.snowShare) }
                 h.promoteLikelyPrecipitation(snowShare: t.snowShare)

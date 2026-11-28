@@ -248,6 +248,18 @@ object ModelBlend {
     // against official daily highs (tools/score_highlow.py; ModelBlend.swift has the numbers).
     const val highAllowance = 0.9
     const val lowAllowance = 0.5
+    /** Regions whose hourly sky comes from the blend's cloud cover (ModelBlend.swift has the scores). */
+    val skyBlendRegions = setOf("sw_asia")
+
+    /** The sky for a blended cloud cover (%): under 30 % clear, 30-69 % partly cloudy, 70 %+ cloudy. */
+    fun skyCondition(cloudCover: Double): WeatherCondition = when {
+        cloudCover < 15 -> WeatherCondition.clear
+        cloudCover < 30 -> WeatherCondition.mainlyClear
+        cloudCover < 70 -> WeatherCondition.partlyCloudy
+        cloudCover < 88 -> WeatherCondition.mostlyCloudy
+        else -> WeatherCondition.overcast
+    }
+
     const val googleWeight = 0.15
     const val googleHorizonHours = 48.0
     const val mosmixWeight = 0.12
