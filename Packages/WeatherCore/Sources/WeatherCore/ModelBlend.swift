@@ -259,6 +259,25 @@ public enum ModelBlend {
     /// above the recorded low at the same stations. The worldwide check (tools/score_highlow.py)
     /// agreed: 0.5 scored as well as a fitted constant in every region, so it stays.
     public static let lowAllowance: Double = 0.5
+    /// Regions whose hourly sky (clear / partly cloudy / cloudy) comes from the blend's cloud cover
+    /// instead of best-match's weather code. Scored at 70 airports (tools/score_sky.py, Jan/Apr/Jul/Oct
+    /// 2026, METAR cloud reports): the blend called the sky class right more often only in South
+    /// Asia and the Middle East (64% -> 68%, better at 8 of 9 airports every lead day, Lahore 54% -> 60%).
+    /// Everywhere else best-match did as well or better, so it keeps its sky.
+    public static let skyBlendRegions: Set<String> = ["sw_asia"]
+
+    /// The sky for a blended cloud cover (%), with the class edges the scorer used:
+    /// under 30 % clear, 30-69 % partly cloudy, 70 % and over cloudy.
+    public static func skyCondition(cloudCover c: Double) -> WeatherCondition {
+        switch c {
+        case ..<15: return .clear
+        case ..<30: return .mainlyClear
+        case ..<70: return .partlyCloudy
+        case ..<88: return .mostlyCloudy
+        default: return .overcast
+        }
+    }
+
     /// Weight and horizon for blending Google Weather hourly temperatures over the regional NWP blend.
     public static let googleWeight: Double = 0.15
     public static let googleHorizonHours: Double = 48
@@ -403,5 +422,15 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
                           : "Checked over \(d) days here: no correction has proven itself yet, so the forecast is left as is."
         }
         return "Learned here over \(d) days: " + parts.joined(separator: "; ") + "."
+    }
+}
+
+extension WeatherCondition {
+    /// A plain sky (no rain, snow, fog or storm), which `ModelBlend.skyCondition` may restate.
+    var isDrySky: Bool {
+        switch self {
+        case .clear, .mainlyClear, .partlyCloudy, .mostlyCloudy, .overcast: return true
+        default: return false
+        }
     }
 }

@@ -78,7 +78,8 @@ class OpenMeteoProvider(
         val c = coordinate.rounded
         return buildUrl(baseURL,
             "latitude" to dstr(c.latitude), "longitude" to dstr(c.longitude),
-            "hourly" to "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m",
+            "hourly" to "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m" +
+                (if (region.id in ModelBlend.skyBlendRegions) ",cloud_cover" else ""),
             "models" to region.models.joinToString(",") { it.raw },
             "timezone" to "auto", "timeformat" to "unixtime", "forecast_days" to forecastDays.toString())
     }
@@ -116,6 +117,8 @@ class OpenMeteoProvider(
             val windGusts: Double? = null,
             val dewPoint: Double? = null,
             val modelTemperatures: Map<WeatherModel, Double> = emptyMap(),
+            /** Blended cloud cover (%), only where ModelBlend.skyBlendRegions uses it. */
+            val cloudCover: Double? = null,
         )
 
         val hourly = mutableMapOf<Long, Hour>()
@@ -188,6 +191,8 @@ class OpenMeteoProvider(
             val winds = series("wind_speed_10m")
             val gusts = series("wind_gusts_10m")
             val dews = series("dew_point_2m")
+            val blendSky = region.id in ModelBlend.skyBlendRegions
+            val clouds = if (blendSky) series("cloud_cover") else emptyMap()
 
             var observedTemperature = anchor?.temperature
             var currentModelTemps = anchor?.let { valuesAt(it.time, times, temps) }
@@ -235,6 +240,8 @@ class OpenMeteoProvider(
                     windGusts = ModelBlend.blend(at(gusts), lead, region, coordinate = coordinate),
                     dewPoint = ModelBlend.blend(at(dews), lead, region, coordinate = coordinate),
                     modelTemperatures = correctedTemps,
+                    cloudCover = at(clouds).takeIf { blendSky && it.size >= 3 }
+                        ?.let { ModelBlend.blend(it, lead, region, coordinate = coordinate) }?.coerceIn(0.0, 100.0),
                 )
             }
             return out
@@ -382,6 +389,7 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
                 h.snowfall = s
                 h.rain = max(0.0, p - s * 0.7)
             }
+            t.cloudCover?.let { if (h.condition.isDrySky) h.condition = ModelBlend.skyCondition(it) }
             t.type?.let { h.setPrecipitationType(it, t.snowShare) }
             h.promoteLikelyPrecipitation(t.snowShare)
         }
