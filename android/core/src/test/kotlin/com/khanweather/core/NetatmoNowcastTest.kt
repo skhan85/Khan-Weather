@@ -232,4 +232,18 @@ class NowcastTest {
         mixed.radar = RadarNow(1.2, 0.8, start)
         assertEquals(Nowcast.Kind.mixed, mixed.nowcast(start)?.kind)
     }
+
+    @Test fun shadedStationPreservedWhenNeighborsSitInSun() {
+        val json = """{"stations":[
+          {"lat":43.513,"lon":-79.882,"city":"Milton","temperature":28.5,"observed":1794580700},
+          {"lat":43.514,"lon":-79.881,"city":"Milton","temperature":29.0,"observed":1794580700},
+          {"lat":43.515,"lon":-79.880,"city":"Milton","temperature":23.1,"observed":1794580700}
+        ]}"""
+        val pws = assertNotNull(NetatmoRelayProvider.parse(json.toByteArray(), Coordinate(43.513, -79.882), 1794581000.0, 5.0, 3600.0))
+        assertTrue(pws.stationTemperatures?.contains(23.1) == true)
+        val f = Forecast(Coordinate(43.513, -79.882), "America/Toronto",
+            CurrentConditions(1794581000.0, 22.5, 22.5, FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true),
+            emptyList(), emptyList(), "t", 1794581000.0).applying(pws)
+        assertEquals(23.1, f.current.temperature, 0.01)
+    }
 }

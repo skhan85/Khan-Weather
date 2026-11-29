@@ -486,4 +486,26 @@ final class OpenMeteoProviderTests: XCTestCase {
         let farMx = RelayMosmixHourly(station_id: "06660", station_name: "ZUERICH", distance_km: 30.0, generated: nil, hours: mx.hours)
         XCTAssertEqual(f.applyingMosmixHourly(farMx).current.temperature, 0.0, accuracy: 0.001)
     }
+
+    func testWetBulbAllowsSnowAboveThreeCelsiusInDryAir() {
+        let precip: [WeatherModel: Double] = [.canadaHighRes: 1.0, .europeHighRes: 1.0]
+        let snow: [WeatherModel: Double] = [.canadaHighRes: 1.0, .europeHighRes: 1.0]
+        XCTAssertEqual(ModelBlend.precipitationType(temperature: 3.5, precipitation: precip, snowfall: snow), .rain)
+        XCTAssertEqual(ModelBlend.precipitationType(temperature: 3.5, precipitation: precip, snowfall: snow, dewPoint: -7.0), .snow)
+    }
+
+    func testLeadSpecificWeightsDifferentiateShortAndMediumRange() {
+        let zurich = Coordinate(latitude: 47.37, longitude: 8.54)
+        ModelBlend.setRegionalWeights(
+            ["germany": 0.5, "europeAI": 0.5],
+            day1: ["swiss": 0.9, "europeAI": 0.1],
+            day3: ["swiss": 0.1, "europeAI": 0.9],
+            for: zurich
+        )
+        let region = BlendRegion.at(zurich)
+        XCTAssertGreaterThan(
+            ModelBlend.weight(.swiss, leadHours: 12, region: region, coordinate: zurich),
+            ModelBlend.weight(.swiss, leadHours: 84, region: region, coordinate: zurich)
+        )
+    }
 }

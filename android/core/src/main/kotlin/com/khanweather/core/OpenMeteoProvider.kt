@@ -224,21 +224,22 @@ class OpenMeteoProvider(
                 val values = correctedTemps.values.toList()
                 val hourPrecip = at(precip).filterKeys { correctedTemps.containsKey(it) }
                 val hourSnow = at(snow).filterKeys { correctedTemps.containsKey(it) }
+                val hourDew = ModelBlend.blend(at(dews), lead, region, coordinate = coordinate)
                 val wet = hourPrecip.count { it.value >= ModelBlend.wetHourMm }
-                val snowShare = ModelBlend.precipitationSnowShare(temp, hourPrecip, hourSnow)
+                val snowShare = ModelBlend.precipitationSnowShare(temp, hourPrecip, hourSnow, hourDew)
                 out.hourly[t.toLong()] = ModelTemperatures.Hour(
                     temperature = temp,
                     feelsLike = ModelBlend.blend(at(feels), lead, region, observedTemperature, currentModelTemps, coordinate),
                     low = values.min(), high = values.max(), count = values.size,
                     wet = wet, freezing = values.count { it <= 0 },
                     precipitation = hourPrecip,
-                    type = ModelBlend.precipitationType(temp, hourPrecip, hourSnow),
+                    type = ModelBlend.precipitationType(temp, hourPrecip, hourSnow, hourDew),
                     precipitationMean = ModelBlend.blendedPrecipitation(hourPrecip, lead, region, coordinate),
                     snowfallMean = ModelBlend.blendedPrecipitation(hourSnow, lead, region, coordinate),
                     snowShare = snowShare,
                     windSpeed = ModelBlend.blend(at(winds), lead, region, coordinate = coordinate),
                     windGusts = ModelBlend.blend(at(gusts), lead, region, coordinate = coordinate),
-                    dewPoint = ModelBlend.blend(at(dews), lead, region, coordinate = coordinate),
+                    dewPoint = hourDew,
                     modelTemperatures = correctedTemps,
                     cloudCover = at(clouds).takeIf { blendSky && it.size >= 3 }
                         ?.let { ModelBlend.blend(it, lead, region, coordinate = coordinate) }?.coerceIn(0.0, 100.0),

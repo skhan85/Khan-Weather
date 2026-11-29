@@ -68,7 +68,7 @@ object WeatherLoader {
     }
 
     suspend fun radar(target: Coordinate): RadarNow? =
-        deadline(6.0) { runCatching { ECCCRadarProvider().now(target) }.getOrNull() }
+        if (ECCCRadarProvider.covers(target)) deadline(6.0) { runCatching { ECCCRadarProvider().now(target) }.getOrNull() } else null
 
     suspend fun alerts(target: Coordinate): List<WeatherAlert>? =
         deadline(8.0) { runCatching { WorldAlertProvider().alerts(target) }.getOrNull() }
@@ -91,7 +91,7 @@ object WeatherLoader {
     )
 
     @Serializable
-    data class RelayNowcast(val slots: List<RelayNowcastSlot> = emptyList())
+    data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList())
 
     /**
      * The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
@@ -194,7 +194,8 @@ object WeatherLoader {
         val startEpoch = minutely[0].time
         val nearRadarClean = nc.slots.filter { it.epoch >= startEpoch - 360.0 && it.epoch < startEpoch + 2700.0 }
             .all { it.precip_mmh <= 0.0 && it.rain_mmh <= 0.0 && it.snow_cmh <= 0.0 }
-        val dryVeto = (observation?.gaugesSayDry == true) && temp > 1.0 && nearRadarClean
+        val dryVeto = (observation?.gaugesSayDry == true || nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar") &&
+            temp > 1.0 && nearRadarClean
         val merged = minutely.map { slot ->
             if (dryVeto && slot.time < startEpoch + 2700.0 && slot.snowfall == 0.0 && slot.precipitation < 0.5) {
                 return@map PrecipitationSlot(slot.time, 0.0, 0.0, 0.0)
@@ -222,6 +223,8 @@ object WeatherLoader {
     @Serializable
     data class RelayWeights(
         val weights: Map<String, kotlin.Double> = emptyMap(),
+        val weights_d1: Map<String, kotlin.Double>? = null,
+        val weights_d3: Map<String, kotlin.Double>? = null,
         val diurnal_bias_3h: List<kotlin.Double>? = null,
     )
 
@@ -435,7 +438,7 @@ object WeatherLoader {
                     val decoded = relayJson.decodeFromString(RelayWeights.serializer(), conn.inputStream.bufferedReader().readText())
                     decoded.diurnal_bias_3h?.takeIf { it.size == 8 }?.let { ModelBlend.setDiurnalBias(it, target) }
                     val w = decoded.weights
-                    if (w.isNotEmpty()) w.also { ModelBlend.setRegionalWeights(it, target) } else null
+                    if (w.isNotEmpty()) w.also { ModelBlend.setRegionalWeights(it, target, decoded.weights_d1, decoded.weights_d3) } else null
                 } finally {
                     conn.disconnect()
                 }

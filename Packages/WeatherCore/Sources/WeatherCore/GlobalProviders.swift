@@ -40,6 +40,12 @@ enum Region {
     static func inEuropeNational(_ c: Coordinate) -> Bool {
         (45.7...70.1).contains(c.latitude) && (5.9...31.6).contains(c.longitude) && !inGermany(c)
     }
+    static func inJapan(_ c: Coordinate) -> Bool {
+        (24.0...46.0).contains(c.latitude) && (122.0...146.0).contains(c.longitude)
+    }
+    static func inRelayOfficial(_ c: Coordinate) -> Bool {
+        inEuropeNational(c) || inJapan(c)
+    }
 }
 
 extension WeatherCondition {
@@ -421,9 +427,9 @@ public struct METARProvider: ObservationProvider {
     }
 }
 
-/// Official European national weather services served by the relay (MeteoSwiss, GeoSphere, SMHI, FMI, IMGW).
+/// Official regional national weather services served by the relay (MeteoSwiss, GeoSphere, SMHI, FMI, IMGW, JMA AMeDAS).
 public struct RelayOfficialProvider: ObservationProvider {
-    public let attribution = "Observations: European national weather services"
+    public let attribution = "Observations: regional national weather services"
     private let baseURL: URL
     private let loader: HTTPLoader
 
@@ -434,7 +440,7 @@ public struct RelayOfficialProvider: ObservationProvider {
     }
 
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
-        guard Region.inEuropeNational(coordinate) else { return nil }
+        guard Region.inRelayOfficial(coordinate) else { return nil }
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [
             URLQueryItem(name: "lat", value: String(format: "%.3f", coordinate.latitude)),

@@ -20,6 +20,8 @@ class BlendRegionTest {
         assertEquals("na_east", BlendRegion.at(Coordinate(43.52, -79.88)).id)     // Milton
         assertEquals("na_west", BlendRegion.at(Coordinate(49.28, -123.12)).id)    // Vancouver
         assertEquals("europe", BlendRegion.at(Coordinate(51.5, -0.12)).id)        // London
+        assertEquals("europe_alps", BlendRegion.at(Coordinate(47.37, 8.54)).id)   // Zurich
+        assertTrue(WeatherModel.swiss in BlendRegion.at(Coordinate(47.37, 8.54)).models)
         assertEquals("sw_asia", BlendRegion.at(Coordinate(24.86, 67.0)).id)       // Karachi
         assertEquals("east_asia", BlendRegion.at(Coordinate(35.68, 139.7)).id)    // Tokyo
         assertEquals("oceania", BlendRegion.at(Coordinate(-33.87, 151.2)).id)     // Sydney

@@ -142,9 +142,9 @@ public struct ECCCRadarProvider: Sendable {
         return (Self.median(sameFrame), centre.time)
     }
 
-    /// Environment Canada's mosaic covers Canada and the northern US.
+    /// Environment Canada's mosaic covers Canada and the northern/central US.
     public static func covers(_ c: Coordinate) -> Bool {
-        (35...75).contains(c.latitude) && (-145 ... -50).contains(c.longitude)
+        (33...75).contains(c.latitude) && (-145 ... -50).contains(c.longitude)
     }
 
     /// One layer's reading at one point: rain in mm/h (RADAR_1KM_RRAI) or snow in cm/h (RADAR_1KM_RSNO).

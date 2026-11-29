@@ -246,7 +246,8 @@ public extension Forecast {
         let startEpoch = minutely[0].time.timeIntervalSince1970
         let nearRadarClean = nc.slots.filter { $0.epoch >= startEpoch - 360 && $0.epoch < startEpoch + 2700 }
             .allSatisfy { $0.precip_mmh <= 0 }
-        let dryVeto = (observation?.gaugesSayDry == true) && temp > 1 && nearRadarClean
+        let dryVeto = (observation?.gaugesSayDry == true || nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar")
+            && temp > 1 && nearRadarClean
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
             let end = start + 900
@@ -428,11 +429,16 @@ public struct RelayExtrasProvider: Sendable {
         ]
         struct R: Decodable {
             let weights: [String: Double]?
+            let weights_d1: [String: Double]?
+            let weights_d3: [String: Double]?
             let diurnal_bias_3h: [Double]?
         }
         guard let url = parts.url, let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(R.self, from: data) else { return nil }
+        if let w = decoded.weights, !w.isEmpty {
+            ModelBlend.setRegionalWeights(w, day1: decoded.weights_d1, day3: decoded.weights_d3, for: c)
+        }
         if let bias = decoded.diurnal_bias_3h, bias.count == 8 {
             ModelBlend.setDiurnalBias(bias, for: c)
         }

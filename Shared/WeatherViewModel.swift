@@ -233,7 +233,7 @@ final class WeatherViewModel: ObservableObject {
             await Deadline.run(8) { try? await observations.observation(near: target) }?
                 .smoothed(after: previous)
         }
-        let radarTask = Task { try? await ECCCRadarProvider().now(at: target) }
+        let radarTask = Task { ECCCRadarProvider.covers(target) ? (try? await ECCCRadarProvider().now(at: target)) : nil }
         let nowcastTask = Task { await RelayExtrasProvider().nowcast(near: target, cold: likelyCold) }
         let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
         let googleTask = Task { await Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) } }
@@ -348,7 +348,7 @@ final class WeatherViewModel: ObservableObject {
             let provider = self.provider, alertProvider = self.alertProvider
             let observations = currentObservationProvider()
             async let observed = Deadline.run(8) { try? await observations.observation(near: target) }
-            async let radar = try? ECCCRadarProvider().now(at: target)
+            async let radar = ECCCRadarProvider.covers(target) ? (try? ECCCRadarProvider().now(at: target)) : nil
             async let nowcast = RelayExtrasProvider().nowcast(near: target, cold: likelyCold)
             async let nearbyReports = RelayExtrasProvider().reports(near: target)
             let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }

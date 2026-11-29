@@ -32,11 +32,22 @@ public enum ModelBlend {
     /// The weight of `model` at `leadHours` from now, in `region`.
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _regional: [String: [WeatherModel: Double]] = [:]
+    nonisolated(unsafe) private static var _regionalDay1: [String: [WeatherModel: Double]] = [:]
+    nonisolated(unsafe) private static var _regionalDay3: [String: [WeatherModel: Double]] = [:]
     nonisolated(unsafe) private static var _diurnalBias: [String: [Double]] = [:]
     nonisolated(unsafe) private static var _learned: [String: LearnedCorrections] = [:]
 
     private static let synopticModels: Set<WeatherModel> = [
         .europeAI, .europe, .germany, .canada, .us, .uk,
+    ]
+
+    private static let modelKeyMap: [String: WeatherModel] = [
+        "europeAI": .europeAI, "europe": .europe, "germany": .germany,
+        "canada": .canada, "us": .us, "uk": .uk,
+        "canadaHighRes": .canadaHighRes, "usHighRes": .usHighRes,
+        "usBlend": .usBlend, "europeHighRes": .europeHighRes,
+        "france": .france, "netherlands": .netherlands, "denmark": .denmark,
+        "norway": .norway, "japan": .japan, "swiss": .swiss,
     ]
 
     static func gridKey(_ coordinate: Coordinate) -> String {
@@ -51,17 +62,26 @@ public enum ModelBlend {
         return "\(lat),\(lon)"
     }
 
-    public static func setRegionalWeights(_ raw: [String: Double], for coordinate: Coordinate? = nil) {
-        let map: [String: WeatherModel] = [
-            "europeAI": .europeAI, "europe": .europe, "germany": .germany,
-            "canada": .canada, "us": .us, "uk": .uk,
-            "canadaHighRes": .canadaHighRes, "usHighRes": .usHighRes,
-        ]
+    private static func parseWeights(_ raw: [String: Double]) -> [WeatherModel: Double] {
         var parsed: [WeatherModel: Double] = [:]
-        for (k, v) in raw where v > 0 { if let m = map[k] { parsed[m] = v } }
+        for (k, v) in raw where v > 0 { if let m = modelKeyMap[k] { parsed[m] = v } }
+        return parsed
+    }
+
+    public static func setRegionalWeights(_ raw: [String: Double],
+                                          day1: [String: Double]? = nil,
+                                          day3: [String: Double]? = nil,
+                                          for coordinate: Coordinate? = nil) {
+        let parsed = parseWeights(raw)
         guard !parsed.isEmpty else { return }
+        let p1 = day1.map(parseWeights)
+        let p3 = day3.map(parseWeights)
         let key = coordinate.map(gridKey) ?? "default"
-        lock.lock(); _regional[key] = parsed; lock.unlock()
+        lock.lock()
+        _regional[key] = parsed
+        if let p1, !p1.isEmpty { _regionalDay1[key] = p1 }
+        if let p3, !p3.isEmpty { _regionalDay3[key] = p3 }
+        lock.unlock()
     }
 
     /// Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm).
@@ -144,17 +164,34 @@ public enum ModelBlend {
         let byDay = region.byDay
         guard !byDay.isEmpty else { return 1 }
         let prior = tablePrior(model, leadHours: leadHours, region: region)
+        let gk = coordinate.map(gridKey)
         lock.lock()
-        let regMap = coordinate.flatMap { _regional[gridKey($0)] } ?? _regional["default"]
+        let regBase = gk.flatMap { _regional[$0] } ?? _regional["default"]
+        let regD1 = gk.flatMap { _regionalDay1[$0] } ?? _regionalDay1["default"]
+        let regD3 = gk.flatMap { _regionalDay3[$0] } ?? _regionalDay3["default"]
         lock.unlock()
-        // Regional relay weights are scored across synoptic models; mix 50/50 with the regional
-        // prior across all lead times while scaling non-synoptic models by 0.5 so total weight stays balanced.
+        let regMap: [WeatherModel: Double]?
+        if let regD1, let regD3 {
+            let t = min(1.0, max(0.0, (leadHours - 24.0) / 48.0))
+            var merged: [WeatherModel: Double] = [:]
+            for m in Set(regD1.keys).union(regD3.keys) {
+                let w1 = regD1[m] ?? (regD3[m] ?? 0)
+                let w3 = regD3[m] ?? 0
+                let v = w1 * (1 - t) + w3 * t
+                if v > 0 { merged[m] = v }
+            }
+            regMap = merged.isEmpty ? regBase : merged
+        } else {
+            regMap = regD1 != nil && leadHours <= 36 ? regD1 : regBase
+        }
         if let regMap {
+            let hasNonSynoptic = regMap.keys.contains { !synopticModels.contains($0) }
+            let eligible = hasNonSynoptic ? Set(region.models) : synopticModels.intersection(region.models)
             let regTotal = regMap.reduce(0.0) { acc, kv in
-                acc + (synopticModels.contains(kv.key) && region.models.contains(kv.key) ? kv.value : 0)
+                acc + (eligible.contains(kv.key) ? kv.value : 0)
             }
             if regTotal > 0 {
-                if let reg = regMap[model], synopticModels.contains(model), region.models.contains(model) {
+                if let reg = regMap[model], eligible.contains(model) {
                     return 0.5 * prior + 0.5 * (reg / regTotal)
                 }
                 return 0.5 * prior
@@ -216,7 +253,7 @@ public enum ModelBlend {
     /// Precipitation & rain/snow skill weights: prioritize high-res & physics NWP over AI/coarse models.
     static func precipitationWeight(_ model: WeatherModel) -> Double {
         switch model {
-        case .canadaHighRes, .usBlend, .europeHighRes: return 0.18
+        case .canadaHighRes, .usBlend, .europeHighRes, .swiss: return 0.18
         case .usHighRes: return 0.16
         case .europe, .japan: return 0.14
         case .germany, .france, .netherlands, .denmark, .norway: return 0.12
@@ -299,12 +336,26 @@ public enum ModelBlend {
     /// 2,000 rain and snow hours (Nov 2025-Apr 2026, tools/score_ptype.py), this was right 97% of
     /// the time today and 95% two days out, against 95% and 90% for Open-Meteo's single
     /// best-match model, which the app used before.
+    /// Stull (2011) wet-bulb temperature (°C) from air temperature and dew point.
+    static func wetBulbCelsius(temperature t: Double, dewPoint td: Double?) -> Double {
+        guard let td, td.isFinite, t.isFinite else { return t }
+        let a = 17.625, b = 243.04
+        let rh = min(100.0, max(1.0, 100.0 * exp(a * td / (b + td) - a * t / (b + t))))
+        return t * atan(0.151977 * sqrt(rh + 8.313659))
+            + atan(t + rh)
+            - atan(rh - 1.676331)
+            + 0.00391838 * pow(rh, 1.5) * atan(0.023101 * rh)
+            - 4.686035
+    }
+
     /// Weighted snow share among wet models (0...1), or nil when no model is wet.
     static func precipitationSnowShare(temperature: Double,
                                        precipitation: [WeatherModel: Double],
-                                       snowfall: [WeatherModel: Double]) -> Double? {
-        if temperature >= 3 { return 0 }
-        if temperature <= -2 { return 1 }
+                                       snowfall: [WeatherModel: Double],
+                                       dewPoint: Double? = nil) -> Double? {
+        let effectiveT = wetBulbCelsius(temperature: temperature, dewPoint: dewPoint)
+        if effectiveT >= 3 { return 0 }
+        if effectiveT <= -2 { return 1 }
         var wetWeight = 0.0, snowWeight = 0.0
         for (m, p) in precipitation where p >= typeWetMm {
             guard let s = snowfall[m] else { continue }
@@ -318,15 +369,18 @@ public enum ModelBlend {
 
     public static func precipitationType(temperature: Double,
                                          precipitation: [WeatherModel: Double],
-                                         snowfall: [WeatherModel: Double]) -> PrecipitationKind {
-        if temperature >= 3 { return .rain }
-        if temperature <= -2 { return .snow }
-        if let share = precipitationSnowShare(temperature: temperature, precipitation: precipitation, snowfall: snowfall) {
+                                         snowfall: [WeatherModel: Double],
+                                         dewPoint: Double? = nil) -> PrecipitationKind {
+        let effectiveT = wetBulbCelsius(temperature: temperature, dewPoint: dewPoint)
+        if effectiveT >= 3 { return .rain }
+        if effectiveT <= -2 { return .snow }
+        if let share = precipitationSnowShare(temperature: temperature, precipitation: precipitation,
+                                              snowfall: snowfall, dewPoint: dewPoint) {
             if share >= 0.7 { return .snow }
             if share <= 0.3 { return .rain }
             return .mixed
         }
-        return temperature <= 1 ? .snow : .rain
+        return effectiveT <= 1 ? .snow : .rain
     }
 
     // MARK: Chance of rain

@@ -394,6 +394,26 @@ class OpenMeteoProviderTest {
         close(0.3, obs.temperature, 0.001)
     }
 
+    @Test fun wetBulbAllowsSnowAboveThreeCelsiusInDryAir() {
+        val precip = mapOf(WeatherModel.canadaHighRes to 1.0, WeatherModel.europeHighRes to 1.0)
+        val snow = mapOf(WeatherModel.canadaHighRes to 1.0, WeatherModel.europeHighRes to 1.0)
+        assertEquals(PrecipitationKind.rain, ModelBlend.precipitationType(3.5, precip, snow))
+        assertEquals(PrecipitationKind.snow, ModelBlend.precipitationType(3.5, precip, snow, dewPoint = -7.0))
+    }
+
+    @Test fun leadSpecificWeightsDifferentiateShortAndMediumRange() {
+        val zurich = Coordinate(47.37, 8.54)
+        ModelBlend.setRegionalWeights(
+            mapOf("germany" to 0.5, "europeAI" to 0.5),
+            zurich,
+            day1 = mapOf("swiss" to 0.9, "europeAI" to 0.1),
+            day3 = mapOf("swiss" to 0.1, "europeAI" to 0.9),
+        )
+        val region = BlendRegion.at(zurich)
+        assertTrue(ModelBlend.weight(WeatherModel.swiss, 12.0, region, zurich) >
+            ModelBlend.weight(WeatherModel.swiss, 84.0, region, zurich))
+    }
+
     private val testRegion get() = Regions.testRegion
 
     object Regions {

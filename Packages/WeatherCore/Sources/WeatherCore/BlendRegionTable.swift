@@ -37,6 +37,19 @@ extension BlendRegion {
                 [.europeAI: 0.44, .germany: 0.184, .europeHighRes: 0.146, .us: 0.117, .uk: 0.113],
             ]),
         BlendRegion(
+            id: "europe_alps", name: "Alps and Central Europe",
+            boxes: [Box(45.2, 48.2, 5.5, 17.5)],
+            useBlend: true,
+            models: [.europe, .europeAI, .germany, .uk, .europeHighRes, .france, .swiss],
+            byDay: [
+                [.swiss: 0.34, .germany: 0.2, .europeAI: 0.16, .france: 0.14, .europeHighRes: 0.1, .uk: 0.06],
+                [.swiss: 0.26, .europeAI: 0.25, .germany: 0.2, .europeHighRes: 0.17, .uk: 0.12],
+                [.swiss: 0.18, .europeAI: 0.34, .germany: 0.2, .europeHighRes: 0.16, .uk: 0.12],
+                [.europeAI: 0.45, .europeHighRes: 0.2, .germany: 0.18, .uk: 0.17],
+                [.europeAI: 0.48, .europeHighRes: 0.19, .germany: 0.17, .uk: 0.16],
+                [.europeAI: 0.48, .germany: 0.21, .europeHighRes: 0.18, .uk: 0.13],
+            ]),
+        BlendRegion(
             id: "europe", name: "Europe",
             boxes: [Box(34, 72, -25, 45)],
             useBlend: true,

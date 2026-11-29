@@ -50,6 +50,8 @@ final class BlendRegionTests: XCTestCase {
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 43.52, longitude: -79.88)).id, "na_east")   // Milton
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 49.28, longitude: -123.12)).id, "na_west")  // Vancouver
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 51.5, longitude: -0.12)).id, "europe")      // London
+        XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 47.37, longitude: 8.54)).id, "europe_alps") // Zurich
+        XCTAssertTrue(BlendRegion.at(Coordinate(latitude: 47.37, longitude: 8.54)).models.contains(.swiss))
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 24.86, longitude: 67.0)).id, "sw_asia")     // Karachi
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 35.68, longitude: 139.7)).id, "east_asia")  // Tokyo
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: -33.87, longitude: 151.2)).id, "oceania")   // Sydney

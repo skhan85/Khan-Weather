@@ -339,10 +339,12 @@ fun Forecast.nudged(observation: Observation, fadeHours: Double = nudgeHours): L
         val share = max(0.0, 1 - max(hoursAhead, 0.0) / fadeHours)
         if (share <= 0) return@map hour
         val h = hour.copy()
-        h.temperature += tempGap * share
-        h.feelsLike = h.feelsLike?.let { it + tempGap * share }
-        h.modelLow = h.modelLow?.let { it + tempGap * share }
-        h.modelHigh = h.modelHigh?.let { it + tempGap * share }
+        val regimeShift = if (current.isDay != hour.isDay) 0.5 else 1.0
+        val tempShare = share * regimeShift
+        h.temperature += tempGap * tempShare
+        h.feelsLike = h.feelsLike?.let { it + tempGap * tempShare }
+        h.modelLow = h.modelLow?.let { it + tempGap * tempShare }
+        h.modelHigh = h.modelHigh?.let { it + tempGap * tempShare }
         val dp = h.dewPoint
         val hum = h.humidity
         if (dewPointGap != null && dp != null) {

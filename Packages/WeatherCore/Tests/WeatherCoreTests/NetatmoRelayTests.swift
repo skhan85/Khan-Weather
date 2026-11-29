@@ -190,4 +190,21 @@ final class NetatmoRelayTests: XCTestCase {
         XCTAssertEqual(mild.current.temperature, 5)
         XCTAssertEqual(mild.observation?.dataProvider, "NETATMO")
     }
+
+    func testShadedStationIsPreservedWhenNeighborsSitInSun() throws {
+        let json = #"""
+        {"stations":[
+          {"lat":43.513,"lon":-79.882,"city":"Milton","temperature":28.5,"observed":1794580700},
+          {"lat":43.514,"lon":-79.881,"city":"Milton","temperature":29.0,"observed":1794580700},
+          {"lat":43.515,"lon":-79.880,"city":"Milton","temperature":23.1,"observed":1794580700}
+        ]}
+        """#
+        let pws = try XCTUnwrap(NetatmoRelayProvider.parse(Data(json.utf8), near: milton, now: now, radiusKm: 5, maxAge: 3600))
+        XCTAssertTrue(pws.stationTemperatures?.contains(23.1) == true)
+        let forecast = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                                current: CurrentConditions(time: now, temperature: 22.5, feelsLike: 22.5,
+                                                           feelsLikeKind: .apparent, condition: .clear, isDay: true),
+                                hourly: [], daily: [], source: "t", fetchedAt: now).applying(pws)
+        XCTAssertEqual(forecast.current.temperature, 23.1, accuracy: 0.01)
+    }
 }

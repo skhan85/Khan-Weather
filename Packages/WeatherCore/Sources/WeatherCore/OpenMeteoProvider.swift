@@ -232,8 +232,10 @@ public struct OpenMeteoProvider: ForecastProvider {
             let values = Array(correctedTemps.values)
             let hourPrecip = at(precip).filter { correctedTemps[$0.key] != nil }
             let hourSnow = at(snow).filter { correctedTemps[$0.key] != nil }
+            let hourDew = ModelBlend.blend(at(dews), leadHours: lead, region: region, coordinate: coordinate)
             let wet = hourPrecip.filter { $0.value >= ModelBlend.wetHourMm }.count
-            let snowShare = ModelBlend.precipitationSnowShare(temperature: temp, precipitation: hourPrecip, snowfall: hourSnow)
+            let snowShare = ModelBlend.precipitationSnowShare(temperature: temp, precipitation: hourPrecip,
+                                                              snowfall: hourSnow, dewPoint: hourDew)
             out.hourly[t.intValue] = .init(temperature: temp,
                                            feelsLike: ModelBlend.blend(at(feels),
                                                                        leadHours: lead,
@@ -248,11 +250,11 @@ public struct OpenMeteoProvider: ForecastProvider {
                                            snowfallMean: ModelBlend.blendedPrecipitation(hourSnow, leadHours: lead, region: region, coordinate: coordinate),
                                            type: ModelBlend.precipitationType(
                                                temperature: temp, precipitation: hourPrecip,
-                                               snowfall: hourSnow),
+                                               snowfall: hourSnow, dewPoint: hourDew),
                                            snowShare: snowShare,
                                            windSpeed: ModelBlend.blend(at(winds), leadHours: lead, region: region, coordinate: coordinate),
                                            windGusts: ModelBlend.blend(at(gusts), leadHours: lead, region: region, coordinate: coordinate),
-                                           dewPoint: ModelBlend.blend(at(dews), leadHours: lead, region: region, coordinate: coordinate),
+                                           dewPoint: hourDew,
                                            modelTemperatures: correctedTemps,
                                            cloudCover: blendSky && at(clouds).count >= 3
                                                ? ModelBlend.blend(at(clouds), leadHours: lead, region: region, coordinate: coordinate).map { min(100, max(0, $0)) }

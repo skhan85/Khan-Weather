@@ -26,7 +26,8 @@ enum class WeatherModel(val raw: String, val displayName: String) {
     netherlands("knmi_seamless", "Dutch KNMI (HARMONIE)"),
     denmark("dmi_seamless", "Danish DMI (HARMONIE)"),
     norway("metno_seamless", "MET Norway"),
-    japan("jma_seamless", "JMA (Japan)");
+    japan("jma_seamless", "JMA (Japan)"),
+    swiss("meteoswiss_icon_seamless", "MeteoSwiss (ICON-CH)");
 
     companion object {
         fun usedForTemperatures(c: Coordinate): WeatherModel =
@@ -57,6 +58,8 @@ object ModelBlend {
 
     /** The weight of `model` at `leadHours` from now, in `region`. */
     @Volatile private var regional: Map<String, Map<WeatherModel, Double>> = emptyMap()
+    @Volatile private var regionalDay1: Map<String, Map<WeatherModel, Double>> = emptyMap()
+    @Volatile private var regionalDay3: Map<String, Map<WeatherModel, Double>> = emptyMap()
     @Volatile private var diurnalBiasMap: Map<String, List<Double>> = emptyMap()
     @Volatile private var learnedMap: Map<String, LearnedCorrections> = emptyMap()
 
@@ -86,20 +89,33 @@ object ModelBlend {
 
     fun spotKey(c: Coordinate): String = "${(c.latitude * 10).rndInt()},${(c.longitude * 10).rndInt()}"
 
-    fun setRegionalWeights(raw: Map<String, Double>, coordinate: Coordinate? = null) {
-        val map = mapOf(
-            "europeAI" to WeatherModel.europeAI, "europe" to WeatherModel.europe,
-            "germany" to WeatherModel.germany, "canada" to WeatherModel.canada,
-            "us" to WeatherModel.us, "uk" to WeatherModel.uk,
-            "canadaHighRes" to WeatherModel.canadaHighRes, "usHighRes" to WeatherModel.usHighRes,
-        )
-        val parsed = buildMap {
-            for ((k, v) in raw) if (v > 0.0) map[k]?.let { put(it, v) }
-        }
-        if (parsed.isNotEmpty()) {
-            val key = coordinate?.let(::gridKey) ?: "default"
-            regional = regional + (key to parsed)
-        }
+    private val modelKeyMap = mapOf(
+        "europeAI" to WeatherModel.europeAI, "europe" to WeatherModel.europe,
+        "germany" to WeatherModel.germany, "canada" to WeatherModel.canada,
+        "us" to WeatherModel.us, "uk" to WeatherModel.uk,
+        "canadaHighRes" to WeatherModel.canadaHighRes, "usHighRes" to WeatherModel.usHighRes,
+        "usBlend" to WeatherModel.usBlend, "europeHighRes" to WeatherModel.europeHighRes,
+        "france" to WeatherModel.france, "netherlands" to WeatherModel.netherlands,
+        "denmark" to WeatherModel.denmark, "norway" to WeatherModel.norway,
+        "japan" to WeatherModel.japan, "swiss" to WeatherModel.swiss,
+    )
+
+    private fun parseWeights(raw: Map<String, Double>): Map<WeatherModel, Double> = buildMap {
+        for ((k, v) in raw) if (v > 0.0) modelKeyMap[k]?.let { put(it, v) }
+    }
+
+    fun setRegionalWeights(
+        raw: Map<String, Double>,
+        coordinate: Coordinate? = null,
+        day1: Map<String, Double>? = null,
+        day3: Map<String, Double>? = null,
+    ) {
+        val parsed = parseWeights(raw)
+        if (parsed.isEmpty()) return
+        val key = coordinate?.let(::gridKey) ?: "default"
+        regional = regional + (key to parsed)
+        day1?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (key to it) }
+        day3?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (key to it) }
     }
 
     /** Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm). */
@@ -162,12 +178,32 @@ object ModelBlend {
         val byDay = region.byDay
         if (byDay.isEmpty()) return 1.0
         val prior = tablePrior(model, leadHours, region)
-        val regMap = coordinate?.let { regional[gridKey(it)] } ?: regional["default"]
+        val gk = coordinate?.let(::gridKey)
+        val regBase = gk?.let { regional[it] } ?: regional["default"]
+        val regD1 = gk?.let { regionalDay1[it] } ?: regionalDay1["default"]
+        val regD3 = gk?.let { regionalDay3[it] } ?: regionalDay3["default"]
+        val regMap = if (regD1 != null && regD3 != null) {
+            val t = min(1.0, max(0.0, (leadHours - 24.0) / 48.0))
+            buildMap {
+                for (m in regD1.keys + regD3.keys) {
+                    val w1 = regD1[m] ?: regD3[m] ?: 0.0
+                    val w3 = regD3[m] ?: 0.0
+                    val v = w1 * (1.0 - t) + w3 * t
+                    if (v > 0.0) put(m, v)
+                }
+            }.ifEmpty { regBase }
+        } else if (regD1 != null && leadHours <= 36.0) {
+            regD1
+        } else {
+            regBase
+        }
         if (regMap != null) {
-            val regTotal = regMap.entries.sumOf { (k, v) -> if (k in synopticModels && k in region.models) v else 0.0 }
+            val hasNonSynoptic = regMap.keys.any { it !in synopticModels }
+            val eligible = if (hasNonSynoptic) region.models.toSet() else synopticModels.intersect(region.models.toSet())
+            val regTotal = regMap.entries.sumOf { (k, v) -> if (k in eligible) v else 0.0 }
             if (regTotal > 0.0) {
                 val reg = regMap[model]
-                if (reg != null && model in synopticModels && model in region.models) {
+                if (reg != null && model in eligible) {
                     return 0.5 * prior + 0.5 * (reg / regTotal)
                 }
                 return 0.5 * prior
@@ -219,7 +255,7 @@ object ModelBlend {
     }
 
     fun precipitationWeight(model: WeatherModel): Double = when (model) {
-        WeatherModel.canadaHighRes, WeatherModel.usBlend, WeatherModel.europeHighRes -> 0.18
+        WeatherModel.canadaHighRes, WeatherModel.usBlend, WeatherModel.europeHighRes, WeatherModel.swiss -> 0.18
         WeatherModel.usHighRes -> 0.16
         WeatherModel.europe, WeatherModel.japan -> 0.14
         WeatherModel.germany, WeatherModel.france, WeatherModel.netherlands, WeatherModel.denmark, WeatherModel.norway -> 0.12
@@ -268,11 +304,24 @@ object ModelBlend {
     /** A model hour counts as wet for its rain-or-snow call from this much (mm). */
     const val typeWetMm = 0.05
 
+    /** Stull (2011) wet-bulb temperature (°C) from air temperature and dew point. */
+    fun wetBulbCelsius(temperature: Double, dewPoint: Double?): Double {
+        if (dewPoint == null || !dewPoint.isFinite() || !temperature.isFinite()) return temperature
+        val a = 17.625; val b = 243.04
+        val rh = min(100.0, max(1.0, 100.0 * kotlin.math.exp(a * dewPoint / (b + dewPoint) - a * temperature / (b + temperature))))
+        return temperature * kotlin.math.atan(0.151977 * kotlin.math.sqrt(rh + 8.313659)) +
+            kotlin.math.atan(temperature + rh) -
+            kotlin.math.atan(rh - 1.676331) +
+            0.00391838 * Math.pow(rh, 1.5) * kotlin.math.atan(0.023101 * rh) -
+            4.686035
+    }
+
     /** Weighted snow share among wet models (0..1), or null when no model is wet. */
     fun precipitationSnowShare(temperature: Double, precipitation: Map<WeatherModel, Double>,
-                               snowfall: Map<WeatherModel, Double>): Double? {
-        if (temperature >= 3) return 0.0
-        if (temperature <= -2) return 1.0
+                               snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): Double? {
+        val effectiveT = wetBulbCelsius(temperature, dewPoint)
+        if (effectiveT >= 3) return 0.0
+        if (effectiveT <= -2) return 1.0
         var wetWeight = 0.0
         var snowWeight = 0.0
         for ((m, p) in precipitation) {
@@ -288,10 +337,11 @@ object ModelBlend {
 
     /** Rain or snow this hour, from the blend's models (preserving mixed transitions). */
     fun precipitationType(temperature: Double, precipitation: Map<WeatherModel, Double>,
-                          snowfall: Map<WeatherModel, Double>): PrecipitationKind {
-        if (temperature >= 3) return PrecipitationKind.rain
-        if (temperature <= -2) return PrecipitationKind.snow
-        val share = precipitationSnowShare(temperature, precipitation, snowfall)
+                          snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): PrecipitationKind {
+        val effectiveT = wetBulbCelsius(temperature, dewPoint)
+        if (effectiveT >= 3) return PrecipitationKind.rain
+        if (effectiveT <= -2) return PrecipitationKind.snow
+        val share = precipitationSnowShare(temperature, precipitation, snowfall, dewPoint)
         if (share != null) {
             return when {
                 share >= 0.7 -> PrecipitationKind.snow
@@ -299,7 +349,7 @@ object ModelBlend {
                 else -> PrecipitationKind.mixed
             }
         }
-        return if (temperature <= 1) PrecipitationKind.snow else PrecipitationKind.rain
+        return if (effectiveT <= 1) PrecipitationKind.snow else PrecipitationKind.rain
     }
 
     const val wetHourMm = 0.2

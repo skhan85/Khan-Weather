@@ -15,6 +15,8 @@ object Region {
     fun inGermany(c: Coordinate): Boolean = c.latitude in 47.2..55.1 && c.longitude in 5.8..15.1
     fun inCanada(c: Coordinate): Boolean = c.latitude in 41.6..84.0 && c.longitude in -141.0..-52.0
     fun inEuropeNational(c: Coordinate): Boolean = c.latitude in 45.7..70.1 && c.longitude in 5.9..31.6 && !inGermany(c)
+    fun inJapan(c: Coordinate): Boolean = c.latitude in 24.0..46.0 && c.longitude in 122.0..146.0
+    fun inRelayOfficial(c: Coordinate): Boolean = inEuropeNational(c) || inJapan(c)
 }
 
 /** Netatmo personal weather stations, served by the family relay (it holds the Netatmo key). */
@@ -103,7 +105,8 @@ class NetatmoRelayProvider(
                 windSpeed = wind?.wind, windDirection = wind?.angle, windGusts = wind?.gust,
                 distanceKm = first.second,
                 dataProvider = "NETATMO",
-                stationTemperatures = agreeing.take(5).mapNotNull { it.first.temperature },
+                // Preserve all nearby fresh readings (including shaded ones) for downstream model/official checks.
+                stationTemperatures = fresh.take(8).mapNotNull { it.first.temperature },
                 rainGauges = if (gauges.isEmpty()) null else gauges.size,
                 rainLastHourMm = gauges.maxOrNull(),
             )
@@ -304,7 +307,7 @@ class RelayOfficialProvider(
     private val loader: HttpLoader = defaultLoader,
 ) : ObservationProvider {
     override suspend fun observation(near: Coordinate): Observation? {
-        if (!Region.inEuropeNational(near)) return null
+        if (!Region.inRelayOfficial(near)) return null
         val url = buildUrl(baseURL, "lat" to fmt("%.3f", near.latitude), "lon" to fmt("%.3f", near.longitude))
         return parse(loader.fetch(url, timeoutSeconds = 4))
     }

@@ -643,10 +643,13 @@ public extension Forecast {
             let share = max(0, 1 - max(hoursAhead, 0) / fadeHours)
             guard share > 0 else { return hour }
             var h = hour
-            h.temperature += tempGap * share
-            h.feelsLike = h.feelsLike.map { $0 + tempGap * share }
-            h.modelLow = h.modelLow.map { $0 + tempGap * share }
-            h.modelHigh = h.modelHigh.map { $0 + tempGap * share }
+            // When crossing sunrise or sunset (inversion breakup / evening cooling), damp the station offset faster.
+            let regimeShift = (current.isDay != hour.isDay) ? 0.5 : 1.0
+            let tempShare = share * regimeShift
+            h.temperature += tempGap * tempShare
+            h.feelsLike = h.feelsLike.map { $0 + tempGap * tempShare }
+            h.modelLow = h.modelLow.map { $0 + tempGap * tempShare }
+            h.modelHigh = h.modelHigh.map { $0 + tempGap * tempShare }
 
             if let dpGap = dewPointGap, let dp = h.dewPoint {
                 let nudgedDP = min(h.temperature, dp + dpGap * share)
