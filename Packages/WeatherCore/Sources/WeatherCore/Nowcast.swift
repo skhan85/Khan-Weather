@@ -193,7 +193,9 @@ public extension Forecast {
             let km = observation?.nearbyDrizzleKm.map { ", \(WeatherFormat.roughDistance($0)) away" } ?? ""
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
         } else if let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
-                  current.temperature > 1, rh >= Self.damperDrizzleHumidity, current.condition != .partlyCloudy {
+                  current.temperature > 1,
+                  rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
+                  current.condition != .partlyCloudy {
             source = "light rain reported at \(wet.prefix(2).joined(separator: " and ")) (radar can't see it here)"
         } else if rainSoon, rh >= Self.damperDrizzleHumidity, current.condition != .partlyCloudy {
             source = "damp air with rain due within the hour (radar can't see drizzle)"
@@ -231,6 +233,8 @@ public extension Forecast {
     static let drizzleLeadSlots = 4
     /// Without a nearby drizzle report, the air must be at least this damp (%).
     static let damperDrizzleHumidity: Double = 90
+    /// When two or more nearby stations report rain, slightly lower surface RH (e.g. home sensors reading 86-89%) still counts.
+    static let regionalWetHumidity: Double = 86
 
     /// What precipitation is doing over the next two hours, or nil when it stays dry
     /// (or the 15-minute data is missing or stale).

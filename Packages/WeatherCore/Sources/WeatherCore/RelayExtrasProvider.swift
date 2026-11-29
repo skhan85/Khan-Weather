@@ -136,6 +136,8 @@ public extension Forecast {
         let temp: Double
         let dewPoint: Double?
         let windKmh: Double?
+        let pop: Double?
+        let precipMm: Double?
     }
 
     /// Blends DWD MOSMIX calibrated station hourly temperatures (up to `ModelBlend.mosmixWeight`,
@@ -145,19 +147,19 @@ public extension Forecast {
         let dist = mx.distance_km ?? 0
         let weight = ModelBlend.mosmixWeight * max(0, 1 - dist / 25.0)
         guard weight > 0.005 else { return self }
-        let items = mx.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh) }
+        let items = mx.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh, pop: nil, precipMm: $0.precip_mm) }
         return applyingHourlySupplement(items, weight: weight, horizonHours: ModelBlend.mosmixHorizonHours)
     }
 
-    /// Blends Google Weather's hourly forecast (`ModelBlend.googleWeight` over `ModelBlend.googleHorizonHours`)
-    /// into `hourly` and updates daily high/low and feels-like consistently.
+    /// Blends Google Weather's hourly forecast (`ModelBlend.googleWeight` over `ModelBlend.googleHorizonHours`,
+    /// plus its precipitation probability and amount) into `hourly` and updates daily high/low and feels-like.
     func applyingGoogleHourly(_ gh: RelayGoogleHourly?) -> Forecast {
         guard let gh, !gh.hours.isEmpty else { return self }
-        let items = gh.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh) }
-        return applyingHourlySupplement(items, weight: ModelBlend.googleWeight, horizonHours: ModelBlend.googleHorizonHours)
+        let items = gh.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh, pop: $0.pop, precipMm: $0.precip_mm) }
+        return applyingHourlySupplement(items, weight: ModelBlend.googleWeight, horizonHours: ModelBlend.googleHorizonHours, popWeight: 0.25)
     }
 
-    private func applyingHourlySupplement(_ items: [SupplementHour], weight: Double, horizonHours: Double) -> Forecast {
+    private func applyingHourlySupplement(_ items: [SupplementHour], weight: Double, horizonHours: Double, popWeight: Double = 0) -> Forecast {
         guard !items.isEmpty, !hourly.isEmpty, weight > 0 else { return self }
         var byHour: [Int: SupplementHour] = [:]
         for g in items {
@@ -180,6 +182,25 @@ public extension Forecast {
             }
             if let w = h.windSpeed, let gw = g.windKmh {
                 h.windSpeed = max(0, baseWeight * w + weight * gw)
+            }
+            if popWeight > 0, let gp = g.pop, gp.isFinite {
+                let pBase = h.precipitationProbability ?? gp
+                h.precipitationProbability = min(100, max(0, ((1 - popWeight) * pBase + popWeight * gp).rounded()))
+            }
+            if let gmm = g.precipMm, gmm.isFinite, gmm >= 0 {
+                let pBase = h.precipitation ?? 0
+                let blendedMm = max(0, baseWeight * pBase + weight * gmm)
+                h.precipitation = blendedMm
+                if (h.snowfall ?? 0) <= 0 && h.temperature > 1 {
+                    h.rain = blendedMm
+                } else if pBase > 0 {
+                    let ratio = blendedMm / pBase
+                    h.rain = h.rain.map { max(0, $0 * ratio) }
+                    h.snowfall = h.snowfall.map { max(0, $0 * ratio) }
+                }
+            }
+            if popWeight > 0 || g.precipMm != nil {
+                h.promoteLikelyPrecipitation()
             }
             touchedHours.insert(Int(hour.time.timeIntervalSince1970))
             changed = true

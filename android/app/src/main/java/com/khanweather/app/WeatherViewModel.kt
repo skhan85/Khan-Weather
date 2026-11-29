@@ -209,7 +209,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         launch { val a = airTask.await(); if (a != null && gen == generation) airQuality = a }
         launch { val n = normalsTask.await(); if (n != null && gen == generation) normals = n }
         val observed = observedTask.await()
+        val nearbyReports = reportsTask.await()
         if (gen != generation) return@coroutineScope
+        if (nearbyReports != null) relayReports = nearbyReports
         if (observed != null) {
             ObservationMemory.remember(target, observed)
             show(with(WeatherLoader) { base.applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast() })
@@ -223,10 +225,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             })
         }
         val radar = radarTask.await()
-        val radarNowcast = nowcastTask.await()
-        val nearbyReports = reportsTask.await()
         if (gen != generation) return@coroutineScope
-        if (nearbyReports != null) relayReports = nearbyReports
+        if (radar != null) {
+            show(with(WeatherLoader) {
+                base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).calibratingEnsemblePop().agreeingNowWithNowcast()
+            })
+        }
+        val radarNowcast = nowcastTask.await()
+        if (gen != generation) return@coroutineScope
         show(with(WeatherLoader) {
             base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radar).calibratingEnsemblePop().agreeingNowWithNowcast()
         })

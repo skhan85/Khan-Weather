@@ -266,6 +266,8 @@ object WeatherLoader {
         val temp: kotlin.Double,
         val dewPoint: kotlin.Double?,
         val windKmh: kotlin.Double?,
+        val pop: kotlin.Double? = null,
+        val precipMm: kotlin.Double? = null,
     )
 
     suspend fun googleHourly(target: Coordinate): RelayGoogleHourly? = deadline(3.0) {
@@ -315,20 +317,21 @@ object WeatherLoader {
         val dist = mx.distance_km ?: 0.0
         val weight = ModelBlend.mosmixWeight * maxOf(0.0, 1.0 - dist / 25.0)
         if (weight <= 0.005) return this
-        val items = mx.hours.map { SupplementHour(it.epoch, it.temp, it.dew_point, it.wind_kmh) }
+        val items = mx.hours.map { SupplementHour(it.epoch, it.temp, it.dew_point, it.wind_kmh, precipMm = it.precip_mm) }
         return applyingHourlySupplement(items, weight, ModelBlend.mosmixHorizonHours)
     }
 
     fun Forecast.applyingGoogleHourly(gh: RelayGoogleHourly?): Forecast {
         if (gh == null || gh.hours.isEmpty()) return this
-        val items = gh.hours.map { SupplementHour(it.epoch, it.temp, it.dew_point, it.wind_kmh) }
-        return applyingHourlySupplement(items, ModelBlend.googleWeight, ModelBlend.googleHorizonHours)
+        val items = gh.hours.map { SupplementHour(it.epoch, it.temp, it.dew_point, it.wind_kmh, pop = it.pop, precipMm = it.precip_mm) }
+        return applyingHourlySupplement(items, ModelBlend.googleWeight, ModelBlend.googleHorizonHours, popWeight = 0.25)
     }
 
     private fun Forecast.applyingHourlySupplement(
         items: List<SupplementHour>,
         weight: kotlin.Double,
         horizonHours: kotlin.Double,
+        popWeight: kotlin.Double = 0.0,
     ): Forecast {
         if (items.isEmpty() || hourly.isEmpty() || weight <= 0.0) return this
         val byHour = items.associateBy { kotlin.math.round(it.epoch / 3600.0).toLong() * 3600L }
@@ -346,6 +349,27 @@ object WeatherLoader {
             if (dp != null && gdp != null) h.dewPoint = minOf(h.temperature, baseWeight * dp + weight * gdp)
             val w = h.windSpeed; val gw = g.windKmh
             if (w != null && gw != null) h.windSpeed = maxOf(0.0, baseWeight * w + weight * gw)
+            if (popWeight > 0.0) {
+                g.pop?.takeIf { it.isFinite() }?.let { gp ->
+                    val pBase = h.precipitationProbability ?: gp
+                    h.precipitationProbability = minOf(100.0, maxOf(0.0, ((1.0 - popWeight) * pBase + popWeight * gp).roundToInt().toDouble()))
+                }
+            }
+            g.precipMm?.takeIf { it.isFinite() && it >= 0.0 }?.let { gmm ->
+                val pBase = h.precipitation ?: 0.0
+                val blendedMm = maxOf(0.0, baseWeight * pBase + weight * gmm)
+                h.precipitation = blendedMm
+                if ((h.snowfall ?: 0.0) <= 0.0 && h.temperature > 1.0) {
+                    h.rain = blendedMm
+                } else if (pBase > 0.0) {
+                    val ratio = blendedMm / pBase
+                    h.rain = h.rain?.let { maxOf(0.0, it * ratio) }
+                    h.snowfall = h.snowfall?.let { maxOf(0.0, it * ratio) }
+                }
+            }
+            if (popWeight > 0.0 || g.precipMm != null) {
+                h.promoteLikelyPrecipitation()
+            }
             touchedHours.add(hour.time.toLong())
             changed = true
             h

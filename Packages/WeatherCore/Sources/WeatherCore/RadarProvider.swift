@@ -126,8 +126,6 @@ public struct ECCCRadarProvider: Sendable {
         let readings = try await withThrowingTaskGroup(of: (Int, (value: Double, time: Date)?).self) { group in
             for (i, p) in points.enumerated() {
                 group.addTask {
-                    // A neighbour that fails just drops out; only the spot itself must answer.
-                    if i == 0 { return (i, try await self.sample(layer, at: p)) }
                     return (i, try? await self.sample(layer, at: p))
                 }
             }
@@ -135,11 +133,12 @@ public struct ECCCRadarProvider: Sendable {
             for try await (i, r) in group { if let r { out[i] = r } }
             return out
         }
-        guard let centre = readings[0] else { return nil }
+        guard let anchor = readings[0] ?? readings.values.max(by: { $0.time < $1.time }) else { return nil }
         // Only neighbours from the same frame vote.
-        let sameFrame = readings.values.filter { abs($0.time.timeIntervalSince(centre.time)) < 60 }.map(\.value)
-        guard sameFrame.count >= 3 else { return centre }
-        return (Self.median(sameFrame), centre.time)
+        let sameFrame = readings.values.filter { abs($0.time.timeIntervalSince(anchor.time)) < 60 }.map(\.value)
+        if readings[0] == nil && sameFrame.count < 3 { return nil }
+        guard sameFrame.count >= 3 else { return anchor }
+        return (Self.median(sameFrame), anchor.time)
     }
 
     /// Environment Canada's mosaic covers Canada and the northern/central US.
@@ -249,16 +248,19 @@ public extension Forecast {
                                        models: modelPrecipitationKind(at: current.time)) else { return self }
         // Virga guard: in dry surface air, weak overhead radar (< 1.0 mm/h) evaporates before
         // reaching the ground, and below 0.5 mm/h it can be clutter. In saturated air (RH >= 90%)
-        // nothing evaporates on the way down, and a light echo there is drizzle or light rain:
-        // the radar's lightest echoes were the ones the app threw away while it drizzled.
+        // or when nearby surface stations already report rain, light echoes reach the ground.
         let damp = (current.humidity ?? 0) >= Self.dampEchoHumidity
-        if current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
-            if radar.isPrecipitating { return self }
-        }
-        if let rh = current.humidity, radar.isRaining, !radar.isSnowing, current.temperature > 1,
-           (observation?.rainLastHourMm ?? 0) < 0.1,
-           (rh < 90 && radar.rainMmPerHour < 1.0) || (!damp && radar.rainMmPerHour < 0.5) {
-            return self
+        let groundConfirmed = !(observation?.nearbyWetStations?.isEmpty ?? true)
+            || observation?.nearbyDrizzleStation != nil
+        if !(groundConfirmed && radar.rainMmPerHour >= 0.2) {
+            if current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
+                if radar.isPrecipitating { return self }
+            }
+            if let rh = current.humidity, radar.isRaining, !radar.isSnowing, current.temperature > 1,
+               (observation?.rainLastHourMm ?? 0) < 0.1,
+               (rh < 80 && radar.rainMmPerHour < 1.0) || (!damp && radar.rainMmPerHour < 0.5) {
+                return self
+            }
         }
         guard let condition = radar.condition else {
             // Dry radar overhead, yet "rain" from a station far away or the model: it isn't raining

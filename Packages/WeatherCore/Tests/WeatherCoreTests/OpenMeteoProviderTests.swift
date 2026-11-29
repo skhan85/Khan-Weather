@@ -317,6 +317,20 @@ final class OpenMeteoProviderTests: XCTestCase {
                                     ])
         // Interpolated Google at midpoint is 4.0°C -> 0.85 * 0.0 + 0.15 * 4.0 = 0.6°C
         XCTAssertEqual(fMid.applyingGoogleHourly(gh2).current.temperature, 0.6, accuracy: 0.001)
+
+        // Google hourly PoP and precipitation blend into forecast hours and promote rain icons when likely.
+        var fRain = f
+        fRain.hourly[0].precipitationProbability = 42
+        fRain.hourly[0].precipitation = 0.1
+        fRain.hourly[0].condition = .overcast
+        let ghRain = RelayGoogleHourly(generated: t0, provider: "Google Weather",
+                                       hours: [RelayGoogleHourly.Hour(epoch: t0, temp: -2.0, feels_like: nil,
+                                                                      dew_point: nil, wind_kmh: nil, gust_kmh: nil,
+                                                                      pop: 86, precip_mm: 1.1, snow_mm: 0)])
+        let blendedRain = fRain.applyingGoogleHourly(ghRain)
+        XCTAssertEqual(blendedRain.hourly[0].precipitationProbability ?? 0, 53, accuracy: 0.5)
+        XCTAssertEqual(blendedRain.hourly[0].precipitation ?? 0, 0.25, accuracy: 0.01)
+        XCTAssertEqual(blendedRain.hourly[0].condition, .rain)
     }
 
     func testImplausibleHomeStationAnchorDoesNotSkewBlend() throws {

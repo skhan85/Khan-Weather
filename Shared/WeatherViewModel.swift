@@ -233,7 +233,11 @@ final class WeatherViewModel: ObservableObject {
             await Deadline.run(8) { try? await observations.observation(near: target) }?
                 .smoothed(after: previous)
         }
-        let radarTask = Task { ECCCRadarProvider.covers(target) ? (try? await ECCCRadarProvider().now(at: target)) : nil }
+        let radarTask = Task {
+            ECCCRadarProvider.covers(target)
+                ? (await Deadline.run(6) { try? await ECCCRadarProvider().now(at: target) } ?? nil)
+                : nil
+        }
         let nowcastTask = Task { await RelayExtrasProvider().nowcast(near: target, cold: likelyCold) }
         let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
         let googleTask = Task { await Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) } }
@@ -302,7 +306,9 @@ final class WeatherViewModel: ObservableObject {
             }
             group.addTask { @MainActor in
                 let observed = await observedTask.value
+                let nearbyReports = await reportsTask.value
                 guard gen == self.generation else { return }
+                if let nearbyReports { self.relayReports = nearbyReports }
                 if let observed {
                     self.lastObservation[spot] = observed
                     self.show(base.applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
@@ -313,11 +319,13 @@ final class WeatherViewModel: ObservableObject {
                 if googleHourly != nil || mosmixHourly != nil {
                     self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
                 }
-                let radar = await radarTask.value ?? nil
-                let radarNowcast = await nowcastTask.value
-                let nearbyReports = await reportsTask.value
+                let radar = await radarTask.value
                 guard gen == self.generation else { return }
-                if let nearbyReports { self.relayReports = nearbyReports }
+                if radar != nil {
+                    self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).calibratingEnsemblePop().agreeingNowWithNowcast())
+                }
+                let radarNowcast = await nowcastTask.value
+                guard gen == self.generation else { return }
                 self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radarNow: radar).calibratingEnsemblePop().agreeingNowWithNowcast())
             }
         }

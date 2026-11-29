@@ -154,6 +154,8 @@ const val modelsWetDrizzleShare = 0.5
 const val drizzleLeadSlots = 4
 /** Without a nearby drizzle report, the air must be at least this damp (%). */
 const val damperDrizzleHumidity = 90.0
+/** When two or more nearby stations report rain, slightly lower surface RH still counts. */
+const val regionalWetHumidity = 86.0
 
 /**
  * Drizzle that neither the radar nor the 15-minute data shows (27 Nov, 10:36 am in Milton: drizzling,
@@ -172,7 +174,8 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
     } else if ((observation?.nearbyWetStations?.size ?: 0) >= widespreadWetReports && current.temperature > 1 &&
-        rh >= damperDrizzleHumidity && c != WeatherCondition.partlyCloudy) {
+        rh >= (if ((observation?.nearbyWetStations?.size ?: 0) >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
+        c != WeatherCondition.partlyCloudy) {
         "light rain reported at ${observation!!.nearbyWetStations!!.take(2).joinToString(" and ")} (radar can't see it here)"
     } else if (rainSoon && rh >= damperDrizzleHumidity && c != WeatherCondition.partlyCloudy) {
         "damp air with rain due within the hour (radar can't see drizzle)"
