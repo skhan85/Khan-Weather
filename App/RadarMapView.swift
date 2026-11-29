@@ -301,88 +301,43 @@ private struct RadarChip: View {
     }
 }
 
-/// A small looping radar map for the main screen, with a storm heads-up line when one is
-/// coming. Tapping it opens the full radar.
+/// Lightweight home-screen radar row: skips heavy MapKit tile overlays and animation loops
+/// until tapped, while still checking upwind storms (`StormWatchProvider`).
 struct RadarPreviewCard: View {
     let center: Coordinate
     let timeZone: TimeZone
-    /// Changes when the forecast reloads, to refresh the loop and the storm check.
+    /// Changes when the forecast reloads, to refresh the storm check.
     let refreshKey: Date
 
-    @State private var frames: [RadarFrame] = []
-    @State private var index = 0
-    @State private var hold = 0
     @State private var storm: StormHeadsUp?
-    @State private var loaded = false
-    private let timer = Timer.publish(every: RadarLoop.tick, on: .main, in: .common).autoconnect()
-
-    private var latestPast: Int { frames.lastIndex(where: { !$0.isForecast }) ?? max(0, frames.count - 1) }
 
     var body: some View {
-        Group {
-            if !frames.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    RadarMap(center: center, frames: frames, index: min(index, frames.count - 1),
-                             span: 160_000, interactive: false, rings: true)
-                        .frame(height: 210)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(alignment: .topLeading) {
-                            // Top corner: the bottom one holds the Maps logo and Legal link.
-                            let frame = frames[min(index, frames.count - 1)]
-                            HStack(spacing: 4) {
-                                if frame.isForecast { Image(systemName: "clock.arrow.circlepath") }
-                                Text("\(TimeText.time(frame.time, timeZone)) · \(RadarLoop.relative(frame, latest: frames[latestPast].time))")
-                            }
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(frame.isForecast ? Color.orange.opacity(0.85) : .black.opacity(0.55)))
-                            .padding(8)
-                        }
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
-                        .accessibilityHidden(true)
-                    if let storm {
-                        Label {
-                            Text(storm.shortText(timeZone: timeZone, distance: { WeatherFormat.distance($0) ?? "\(Int($0)) km" }))
-                                .font(.subheadline.weight(.bold))
-                        } icon: {
-                            Image(systemName: storm.kind == .snowSquall ? "cloud.snow.fill" : storm.kind == .thunderstorm ? "cloud.bolt.rain.fill" : "cloud.heavyrain.fill")
-                                .foregroundStyle(Brand.gold)
-                        }
-                    }
-                    let newest = frames[latestPast].time
-                    let level = RadarFreshness.level(latest: newest)
-                    Label {
-                        Text(RadarFreshness.text(latest: newest))
-                    } icon: {
-                        Image(systemName: level == .fresh ? "dot.radiowaves.left.and.right" : "exclamationmark.triangle.fill")
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(level == .fresh ? Color.white.opacity(0.85) : Color.orange)
-                    Text(ECCCRadarProvider.covers(center)
-                         ? "Rain and snow, last hour\(frames.contains(where: \.isForecast) ? " and next half hour" : ""). Tap for the full map."
-                         : "Rain and snow, last 2 hours. Tap for the full map.")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.85))
+        VStack(alignment: .leading, spacing: 6) {
+            if let storm {
+                Label {
+                    Text(storm.shortText(timeZone: timeZone, distance: { WeatherFormat.distance($0) ?? "\(Int($0)) km" }))
+                        .font(.subheadline.weight(.bold))
+                } icon: {
+                    Image(systemName: storm.kind == .snowSquall ? "cloud.snow.fill" : storm.kind == .thunderstorm ? "cloud.bolt.rain.fill" : "cloud.heavyrain.fill")
+                        .foregroundStyle(Brand.gold)
                 }
-                .padding(.vertical, 4)
-            } else if !loaded {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
-            } else {
-                Label("Radar, temperature, wind and cloud maps", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.body.weight(.medium))
             }
+            Label {
+                Text(ECCCRadarProvider.covers(center)
+                     ? "Live radar, lightning & home stations"
+                     : "Live radar, temp, wind & cloud maps")
+                    .font(.body.weight(.medium))
+            } icon: {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .foregroundStyle(.cyan)
+            }
+            Text(storm == nil ? "Tap to open the animated map loop." : "Tap to track it on the live radar map.")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.8))
         }
+        .padding(.vertical, 4)
         .task(id: refreshKey) {
-            frames = await RadarFrames.load(for: center)
-            index = latestPast
-            loaded = true
             storm = await StormWatchProvider().check(at: center)
-        }
-        .onReceive(timer) { _ in
-            guard !frames.isEmpty else { return }
-            RadarLoop.advance(&index, hold: &hold, count: frames.count, latest: latestPast)
         }
     }
 }
@@ -659,7 +614,7 @@ private struct RadarMap: UIViewRepresentable {
             coordinator.extrasShown = extras
             coordinator.ringsShown = nil
         }
-        let stationKey = stations.map { "\($0.lat),\($0.lon),\($0.temperature ?? -999)" }.joined(separator: ";")
+        let stationKey = stations.isEmpty ? "" : stations.map { "\($0.lat),\($0.lon),\($0.temperature ?? -999)" }.joined(separator: ";")
         if coordinator.stationKey != stationKey {
             map.removeAnnotations(coordinator.stationPins)
             let pins: [MKPointAnnotation] = stations.compactMap { st in

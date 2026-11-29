@@ -152,7 +152,7 @@ struct ContentView: View {
         AlertNotifier.markSeen(model.alerts)
         // After a failed load, skip the widget reload and prefetch: more requests would only add to a 429.
         guard case .loaded(let f) = model.state else { return }
-        if places.selected == nil { AlertNotifier.markRainSeen(f.nowcast()) }
+        if places.selected == nil { await AlertNotifier.planHeadsUps(using: f, foreground: true) }
         WidgetCenter.shared.reloadAllTimelines()
         // Warm up the saved places so the first switch to one is quick.
         Task { await model.prefetch(places.places) }

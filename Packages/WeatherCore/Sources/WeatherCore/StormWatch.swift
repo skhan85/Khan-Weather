@@ -226,8 +226,9 @@ public enum StormWatch {
         return nil
     }
 
-    /// Whether to send it: not when one went out in the last few hours.
-    public static func shouldNotify(_ storm: StormHeadsUp?, lastNotified: Date?, now: Date = Date()) -> StormHeadsUp? {
+    /// Whether to send it: not when one went out within `quietPeriod`.
+    public static func shouldNotify(_ storm: StormHeadsUp?, lastNotified: Date?,
+                                    quietPeriod: TimeInterval = quietPeriod, now: Date = Date()) -> StormHeadsUp? {
         guard let storm else { return nil }
         if let lastNotified, now.timeIntervalSince(lastNotified) < quietPeriod { return nil }
         return storm

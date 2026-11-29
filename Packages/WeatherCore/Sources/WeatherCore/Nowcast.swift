@@ -285,17 +285,18 @@ public enum RainHeadsUp {
     public static let quietPeriod: TimeInterval = 3 * 3600
 
     /// The nowcast to announce, or nil when it's dry, already wet, too far off, or we just told them.
-    public static func shouldNotify(_ nowcast: Nowcast?, lastNotified: Date?, now: Date = Date()) -> Nowcast? {
+    public static func shouldNotify(_ nowcast: Nowcast?, lastNotified: Date?,
+                                    quietPeriod: TimeInterval = quietPeriod, now: Date = Date()) -> Nowcast? {
         guard let nowcast, case .starting(let minutes) = nowcast.change, minutes <= lookAhead else { return nil }
         if let lastNotified, now.timeIntervalSince(lastNotified) < quietPeriod { return nil }
         return nowcast
     }
 
-    /// The first hour, between `from` and `within` hours ahead, when rain or snow is forecast and most
-    /// models agree (at least 60 %, or no model counts to go on), as long as it isn't wet now.
-    /// Lets the app schedule a heads-up ahead of time, since iOS may not wake it again before then.
-    public static func upcomingWetHour(_ hourly: [HourlyForecast], now: Date = Date(),
-                                       from: TimeInterval = 0, within hours: Int = 6) -> (time: Date, snow: Bool)? {
+    /// Up to `maxCount` distinct upcoming wet windows between `from` and `within` hours ahead,
+    /// separated by at least `gap` dry time so multi-day or split storms schedule cleanly.
+    public static func upcomingWetWindows(_ hourly: [HourlyForecast], now: Date = Date(),
+                                          from: TimeInterval = 0, within hours: Int = 24,
+                                          gap: TimeInterval = 2 * 3600, maxCount: Int = 3) -> [(time: Date, snow: Bool)] {
         func wet(_ h: HourlyForecast) -> Bool {
             let amount = (h.precipitation ?? 0) >= 0.3 || (h.rain ?? 0) >= 0.3 || (h.snowfall ?? 0) >= 0.3
             guard amount else { return false }
@@ -303,13 +304,39 @@ public enum RainHeadsUp {
             return (h.precipitationProbability ?? 100) >= 60
         }
         let sorted = hourly.sorted { $0.time < $1.time }
-        // Already wet this hour: nothing is "starting".
-        if let current = sorted.last(where: { $0.time <= now }), current.time.addingTimeInterval(3600) > now, wet(current) {
-            return nil
-        }
+        let startAfter = now.addingTimeInterval(from)
         let end = now.addingTimeInterval(Double(hours) * 3600)
-        guard let h = sorted.first(where: { $0.time > now.addingTimeInterval(from) && $0.time <= end && wet($0) }) else { return nil }
-        return (h.time, (h.snowfall ?? 0) > 0 && (h.rain ?? 0) < 0.3)
+        var result: [(time: Date, snow: Bool)] = []
+        var wasWet = false
+        var lastDryAt: Date? = now
+        if let current = sorted.last(where: { $0.time <= now }), current.time.addingTimeInterval(3600) > now {
+            wasWet = wet(current)
+            if wasWet { lastDryAt = nil }
+        }
+        for h in sorted where h.time > now && h.time <= end {
+            let isWet = wet(h)
+            if isWet {
+                let enoughDryGap = lastDryAt.map { h.time.timeIntervalSince($0) >= gap } ?? false
+                if !wasWet && h.time > startAfter && (result.isEmpty || enoughDryGap) {
+                    result.append((h.time, (h.snowfall ?? 0) > 0 && (h.rain ?? 0) < 0.3))
+                    if result.count >= maxCount { break }
+                }
+                wasWet = true
+                lastDryAt = nil
+            } else {
+                if wasWet || lastDryAt == nil { lastDryAt = h.time }
+                wasWet = false
+            }
+        }
+        return result
+    }
+
+    /// The first hour, between `from` and `within` hours ahead, when rain or snow is forecast and most
+    /// models agree (at least 60 %, or no model counts to go on), as long as it isn't wet now.
+    /// Lets the app schedule a heads-up ahead of time, since iOS may not wake it again before then.
+    public static func upcomingWetHour(_ hourly: [HourlyForecast], now: Date = Date(),
+                                       from: TimeInterval = 0, within hours: Int = 6) -> (time: Date, snow: Bool)? {
+        upcomingWetWindows(hourly, now: now, from: from, within: hours, maxCount: 1).first
     }
 
     /// "Rain starting in about 25 min" plus the time, e.g. "around 3:40 PM".
@@ -321,5 +348,45 @@ public enum RainHeadsUp {
         f.timeStyle = .short
         f.dateStyle = .none
         return "\(nowcast.text), around \(f.string(from: start))."
+    }
+}
+
+/// Daily morning forecast briefing scheduled ahead for the next 7:30 AM local window.
+public enum MorningBriefing {
+    public struct Message: Equatable, Sendable {
+        public let title: String
+        public let body: String
+        public let dayKey: String
+        public let fireAt: Date
+    }
+
+    public static func next(_ forecast: Forecast, hour: Int = 7, minute: Int = 30, now: Date = Date()) -> Message? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = forecast.timeZone
+        guard let todayTarget = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now) else { return nil }
+        let fireAt = todayTarget > now.addingTimeInterval(60)
+            ? todayTarget
+            : calendar.date(byAdding: .day, value: 1, to: todayTarget)
+        guard let fireAt,
+              let day = forecast.daily.first(where: { calendar.isDate($0.date, inSameDayAs: fireAt) }) else { return nil }
+        let dayKey = AccuracyLog.dayString(fireAt, timeZone: forecast.timeZone)
+        let title = "Today: \(day.summary ?? day.condition.description) · \(WeatherFormat.temperature(day.high)) / \(WeatherFormat.temperature(day.low))"
+        var notes: [String] = []
+        if let pop = day.precipitationProbability, pop >= 20 {
+            let rounded = Int((pop / 10).rounded()) * 10
+            notes.append("\(rounded)% chance of \(day.precipitationKind.noun)")
+        } else {
+            notes.append("Dry day expected")
+        }
+        if let gust = day.windGustsMax, gust >= 45 {
+            notes.append("gusts to \(WeatherFormat.wind(gust))")
+        }
+        if day.low <= 0 {
+            notes.append("freezing tonight")
+        } else if let uv = day.uvIndexMax, uv >= 6 {
+            notes.append("high UV (\(Int(uv.rounded())))")
+        }
+        return Message(title: title, body: notes.joined(separator: " · ").prefix(1).uppercased() + notes.joined(separator: " · ").dropFirst() + ".",
+                       dayKey: dayKey, fireAt: fireAt)
     }
 }
