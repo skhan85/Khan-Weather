@@ -662,7 +662,7 @@ struct CurrentConditionsView: View {
     @ViewBuilder private func reportRow(_ tap: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button(action: tap) {
-                Label(ownReport == nil ? "What's it doing outside?" : "Changed? Report again",
+                Label(ownReport == nil ? "Wrong Weather Condition?" : "Changed? Report again",
                       systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12)
@@ -878,7 +878,7 @@ struct ReportSheet: View {
                 }
                 .padding()
             }
-            .navigationTitle("What's it doing now?")
+            .navigationTitle("Report Weather Condition")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
