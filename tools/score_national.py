@@ -63,7 +63,17 @@ MOS = {
     "mos_nbe": "NBE",      # National Blend extended station text, to 8 days
 }
 MOS_SKIP = set()           # (station, model) the archive doesn't have
-EXTRA_STATIONS = os.environ.get("NAT_EXTRA_STATIONS", "KHIO,KPDX,KMCO,KSFB").split(",")
+EXTRA_STATIONS = os.environ.get("NAT_EXTRA_STATIONS", "KHIO,KPDX,KMCO,KSFB,KORL").split(",")
+# What the app would use: one hourly NOAA series, LAMP to 25 h, then GFS MOS to 72 h, then
+# extended MOS, each filled in hour by hour between its 1/3/6-hourly steps ("mos_chain").
+# And the same series from a nearby airport instead ("mos_near_<band>"), to see how far from
+# an airport its station forecast still helps. km are airport-to-airport.
+NEIGHBOURS = {"KORD": ("KMDW", 16), "KSEA": ("KBFI", 12), "KSFO": ("KOAK", 18), "KDFW": ("KDAL", 18),
+              "KMSP": ("KSTP", 14), "KPHX": ("KSDL", 21), "KLAX": ("KSMO", 11), "KATL": ("KPDK", 30),
+              "KBOS": ("KBED", 24), "KMIA": ("KFLL", 33), "KDCA": ("KIAD", 37), "KDEN": ("KAPA", 33),
+              "KHIO": ("KPDX", 28), "KPDX": ("KHIO", 28), "KMCO": ("KORL", 13), "KORL": ("KMCO", 13),
+              "KSFB": ("KORL", 26), "KSLC": ("KOGD", 50)}
+BANDS_KM = [(0, 15), (15, 25), (25, 40), (40, 60)]
 MIN_STATIONS = sr.MIN_STATIONS
 WIN = 0.99
 
@@ -130,6 +140,28 @@ def mos_series(icao, model, runtime):
     return out
 
 
+def fill(series, max_gap=6):
+    """Hourly values between a forecast's steps, straight-line, gaps up to max_gap hours."""
+    pts = sorted((datetime.strptime(t, "%Y-%m-%dT%H:00"), v) for t, v in series.items())
+    out = {}
+    for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+        gap = int((t1 - t0).total_seconds() // 3600)
+        if gap > max_gap:
+            continue
+        for k in range(gap):
+            out[(t0 + timedelta(hours=k)).strftime("%Y-%m-%dT%H:00")] = v0 + (v1 - v0) * k / gap
+    if pts:
+        out[pts[-1][0].strftime("%Y-%m-%dT%H:00")] = pts[-1][1]
+    return out
+
+
+def mos_chain(icao, run):
+    out = {}
+    for model, gap in (("MEX", 12), ("GFS", 6), ("LAV", 3)):    # later ones win
+        out.update(fill(mos_series(icao, model, run), gap))
+    return out
+
+
 def main():
     regs = table()
     stations = []
@@ -189,6 +221,15 @@ def main():
                     ms = mos_series(icao, model, run)
                     if ms:
                         s[name] = ms
+                ch = mos_chain(icao, run)
+                if ch:
+                    s["mos_chain"] = ch
+                if icao in NEIGHBOURS:
+                    other, km = NEIGHBOURS[icao]
+                    ch = mos_chain(other, run)
+                    band = next((f"{a}_{b}" for a, b in BANDS_KM if a <= km < b), None)
+                    if ch and band:
+                        s[f"mos_near_{band}"] = ch
             return run, s
 
         # A station the archive has no MOS for at all: don't ask for every run.
