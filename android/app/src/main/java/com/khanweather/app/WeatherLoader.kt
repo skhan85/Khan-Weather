@@ -153,7 +153,7 @@ object WeatherLoader {
             // No echo anywhere in the tiles: likely no radar there, so "dry" would mean nothing.
             if (new.dbz.all { it.isNaN() }) return@runCatching null
             val slots = RadarMotion.nowcast(old, new, newT, (newT - oldT) / 60, t.x, t.y, RadarMotion.pixelKm(target))
-            RelayNowcast(slots.map { RelayNowcastSlot(it.epoch, it.rainMmh, it.rainMmh, it.snowCmh) })
+            RelayNowcast(source = "rainviewer-motion", slots = slots.map { RelayNowcastSlot(it.epoch, it.rainMmh, it.rainMmh, it.snowCmh) })
         }.getOrNull()
     }
 
