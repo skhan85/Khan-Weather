@@ -76,6 +76,7 @@ NEIGHBOURS = {"KORD": ("KMDW", 16), "KSEA": ("KBFI", 12), "KSFO": ("KOAK", 18), 
 BANDS_KM = [(0, 15), (15, 25), (25, 40), (40, 60)]
 MIN_STATIONS = sr.MIN_STATIONS
 WIN = 0.99
+FIXED_W = [0.1, 0.2, 0.3, 0.4, 0.5]
 
 
 def table():
@@ -156,9 +157,10 @@ def fill(series, max_gap=6):
 
 
 def mos_chain(icao, run):
-    out = {}
-    for model, gap in (("MEX", 12), ("GFS", 6), ("LAV", 3)):    # later ones win
-        out.update(fill(mos_series(icao, model, run), gap))
+    """LAMP (hourly, to 25 h), then GFS MOS (3-hourly, filled in) to 72 h. Extended MOS gives
+    only 12-hourly temperatures, too coarse for hourly use, so the chain stops at 72 h."""
+    out = fill(mos_series(icao, "GFS", run), 3)
+    out.update(fill(mos_series(icao, "LAV", run), 3))
     return out
 
 
@@ -307,7 +309,19 @@ def main():
                         p_ = sr.mae(test, w_plus)
                         tot["plus"] += p_ * hn
                         better += p_ < sr.mae(test, w_refit)
+                # As the app applies a station forecast: (1 - w) x app blend + w x source.
+                # No fitting, so no held-out step needed; one line per weight.
+                fixed = {}
+                for w in FIXED_W:
+                    err = sum(abs((1 - w) * sr.blend_err(e, app_w) + w * e[src]) for x in have for e in with_src[x])
+                    fixed[str(w)] = round(err / hours, 3)
                 r = {k: round(v / hours, 3) for k, v in tot.items() if v or k != "plus"}
+                r["fixed"] = fixed
+                # Airports where the best fixed weight beats the app alone.
+                bw = min(FIXED_W, key=lambda w: fixed[str(w)])
+                r["fixed_better_at"] = round(sum(
+                    sum(abs((1 - bw) * sr.blend_err(e, app_w) + bw * e[src]) for e in with_src[x])
+                    < sum(abs(sr.blend_err(e, app_w)) for e in with_src[x]) for x in have) / len(have), 2)
                 r["hours"] = hours
                 r["stations"] = len(have)
                 r["bias"] = round(sum(e[src] for s in have for e in with_src[s]) / hours, 3)
@@ -333,6 +347,8 @@ def main():
                 print(f"  day{n} {flag} {src:28s} app={r['app']:.3f} refit={r['refit']:.3f} "
                       f"plus={r.get('plus', float('nan')):.3f} alone={r['alone']:.3f} bias={r['bias']:+.2f} "
                       f"w={r.get('weight', '-')} better_at={r.get('better_at', '-')} n={r['hours']} st={r['stations']}")
+                if src.startswith("mos_"):
+                    print(f"        fixed {r['fixed']} better_at={r['fixed_better_at']}")
     print("\nNATIONAL-REPORT-JSON")
     print(json.dumps(report["regions"]))
 
