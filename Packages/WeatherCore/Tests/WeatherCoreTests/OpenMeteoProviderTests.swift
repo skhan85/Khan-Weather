@@ -320,11 +320,12 @@ final class OpenMeteoProviderTests: XCTestCase {
 
         // Google hourly PoP and precipitation blend into forecast hours and promote rain icons when likely.
         var fRain = f
+        fRain.hourly[0].temperature = 6.0
         fRain.hourly[0].precipitationProbability = 42
         fRain.hourly[0].precipitation = 0.1
         fRain.hourly[0].condition = .overcast
         let ghRain = RelayGoogleHourly(generated: t0, provider: "Google Weather",
-                                       hours: [RelayGoogleHourly.Hour(epoch: t0, temp: -2.0, feels_like: nil,
+                                       hours: [RelayGoogleHourly.Hour(epoch: t0, temp: 6.0, feels_like: nil,
                                                                       dew_point: nil, wind_kmh: nil, gust_kmh: nil,
                                                                       pop: 86, precip_mm: 1.1, snow_mm: 0)])
         let blendedRain = fRain.applyingGoogleHourly(ghRain)
