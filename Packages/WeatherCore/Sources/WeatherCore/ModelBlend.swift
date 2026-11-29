@@ -36,6 +36,7 @@ public enum ModelBlend {
     nonisolated(unsafe) private static var _regionalDay3: [String: [WeatherModel: Double]] = [:]
     nonisolated(unsafe) private static var _diurnalBias: [String: [Double]] = [:]
     nonisolated(unsafe) private static var _learned: [String: LearnedCorrections] = [:]
+    nonisolated(unsafe) private static var _targetElevation: [String: Double] = [:]
 
     private static let synopticModels: Set<WeatherModel> = [
         .europeAI, .europe, .germany, .canada, .us, .uk,
@@ -84,6 +85,32 @@ public enum ModelBlend {
         lock.unlock()
     }
 
+    /// Registers the true ground elevation (m) for a spot so model-grid DEM offsets can be removed.
+    public static func setTargetElevation(_ meters: Double, for coordinate: Coordinate) {
+        guard meters.isFinite else { return }
+        let key = spotKey(coordinate)
+        lock.lock(); _targetElevation[key] = meters; lock.unlock()
+    }
+
+    static func targetElevation(for coordinate: Coordinate) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return _targetElevation[spotKey(coordinate)]
+    }
+
+    /// Lapse-rate adjustment (°C) from model grid elevation down to target DEM elevation, damped on calm nights.
+    static func elevationAdjustment(modelElevation: Double?,
+                                    coordinate: Coordinate?,
+                                    windSpeed: Double? = nil,
+                                    isDay: Bool? = nil) -> Double {
+        guard let modelElevation, modelElevation.isFinite,
+              let coordinate, let targetElev = targetElevation(for: coordinate) else { return 0 }
+        let diff = modelElevation - targetElev
+        guard abs(diff) >= 30 else { return 0 }
+        let calmNight = (isDay == false) && (windSpeed ?? 99) < 8.0
+        let rate = calmNight ? 0.0020 : 0.0065
+        return min(5.0, max(-5.0, diff * rate))
+    }
+
     /// Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm).
     public static func setDiurnalBias(_ bias3h: [Double], for coordinate: Coordinate? = nil) {
         guard bias3h.count == 8, bias3h.allSatisfy(\.isFinite) else { return }
@@ -117,8 +144,13 @@ public enum ModelBlend {
         return max(0, min(1, 1 - max(leadHours, 0) / liveWeightHours))
     }
 
-    /// Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`.
-    static func diurnalBias(at epoch: Double, leadHours: Double, coordinate: Coordinate? = nil) -> Double {
+    /// Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`,
+    /// attenuated under windy/overcast regimes where clear-sky radiative biases wash out.
+    static func diurnalBias(at epoch: Double,
+                            leadHours: Double,
+                            coordinate: Coordinate? = nil,
+                            cloudCover: Double? = nil,
+                            windSpeed: Double? = nil) -> Double {
         lock.lock()
         let learnedBins = coordinate.flatMap { _learned[spotKey($0)]?.temperature?.provenBins }
         let bins = learnedBins ?? coordinate.flatMap { _diurnalBias[spotKey($0)] } ?? _diurnalBias["default"]
@@ -132,7 +164,9 @@ public enum ModelBlend {
         let i1 = (i0 + 1) % 8
         let raw = bins[i0] * (1 - frac) + bins[i1] * frac
         let leadScale = leadHours <= 120 ? 1.0 : max(0.6, 1.0 - 0.4 * (leadHours - 120) / 96)
-        return raw * leadScale
+        let windyOrOvercast = (windSpeed ?? 0) >= 22.0 || ((cloudCover ?? 0) >= 85.0 && (windSpeed ?? 0) >= 12.0)
+        let regimeScale = windyOrOvercast ? 0.5 : 1.0
+        return raw * leadScale * regimeScale
     }
 
     /// The weight from the region's table at `leadHours`: the short-range bands for the next 12
@@ -277,8 +311,15 @@ public enum ModelBlend {
             sum += max(0, value) * w
             total += w
         }
-        if total > 0 { return sum / total }
-        return present.values.map { max(0, $0) }.reduce(0, +) / Double(present.count)
+        let mean = total > 0
+            ? sum / total
+            : present.values.map { max(0, $0) }.reduce(0, +) / Double(present.count)
+        let wetValues = present.values.map { max(0.0, $0) }.filter { $0 >= wetHourMm }.sorted(by: >)
+        if present.count >= 4, wetValues.count >= 2, mean >= 0.1 {
+            let top2Mean = (wetValues[0] + wetValues[1]) * 0.5
+            return 0.7 * mean + 0.3 * top2Mean
+        }
+        return mean
     }
 
     // MARK: Daily high and low

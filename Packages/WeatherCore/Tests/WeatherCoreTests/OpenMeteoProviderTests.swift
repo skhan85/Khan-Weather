@@ -508,4 +508,25 @@ final class OpenMeteoProviderTests: XCTestCase {
             ModelBlend.weight(.swiss, leadHours: 84, region: region, coordinate: zurich)
         )
     }
+
+    func testElevationCorrectionWindyBiasDampingAndConvectivePrecipPeak() throws {
+        let valley = Coordinate(latitude: 46.81, longitude: 9.83)
+        ModelBlend.setTargetElevation(500.0, for: valley)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 15.0, isDay: true), 3.25, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 4.0, isDay: false), 1.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 520.0, coordinate: valley), 0.0, accuracy: 0.001)
+
+        ModelBlend.setDiurnalBias([2.0, 0, 0, 0, 0, 0, 0, 0], for: valley)
+        let h0130 = Double(1728000000 + 5400)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 10, windSpeed: 5), 2.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 90, windSpeed: 15), 1.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 0, windSpeed: 25), 1.0, accuracy: 0.001)
+
+        let convective: [WeatherModel: Double] = [.canadaHighRes: 4.0, .usHighRes: 4.0, .germany: 0.0, .uk: 0.0]
+        let singleSpike: [WeatherModel: Double] = [.canadaHighRes: 4.0, .usHighRes: 0.0, .germany: 0.0, .uk: 0.0]
+        let convMean = try XCTUnwrap(ModelBlend.blendedPrecipitation(convective, leadHours: 6, region: .home))
+        let spikeMean = try XCTUnwrap(ModelBlend.blendedPrecipitation(singleSpike, leadHours: 6, region: .home))
+        XCTAssertGreaterThan(convMean, 2.7)
+        XCTAssertLessThan(spikeMean, 1.5)
+    }
 }

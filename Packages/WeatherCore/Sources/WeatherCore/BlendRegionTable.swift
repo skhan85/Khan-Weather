@@ -35,6 +35,11 @@ extension BlendRegion {
                 [.europeAI: 0.42, .europeHighRes: 0.174, .germany: 0.165, .uk: 0.157, .us: 0.084],
                 [.europeAI: 0.443, .europeHighRes: 0.163, .germany: 0.151, .uk: 0.145, .us: 0.098],
                 [.europeAI: 0.44, .germany: 0.184, .europeHighRes: 0.146, .us: 0.117, .uk: 0.113],
+            ],
+            shortRange: [
+                [.usHighRes: 0.34, .usBlend: 0.34, .uk: 0.14, .germany: 0.1, .europeAI: 0.08],
+                [.usBlend: 0.36, .usHighRes: 0.22, .uk: 0.16, .germany: 0.13, .europeAI: 0.1, .europeHighRes: 0.03],
+                [.usBlend: 0.38, .uk: 0.171, .germany: 0.151, .europeAI: 0.116, .usHighRes: 0.116, .europeHighRes: 0.067],
             ]),
         BlendRegion(
             id: "europe_alps", name: "Alps and Central Europe",
@@ -44,10 +49,15 @@ extension BlendRegion {
             byDay: [
                 [.swiss: 0.34, .germany: 0.2, .europeAI: 0.16, .france: 0.14, .europeHighRes: 0.1, .uk: 0.06],
                 [.swiss: 0.26, .europeAI: 0.25, .germany: 0.2, .europeHighRes: 0.17, .uk: 0.12],
-                [.swiss: 0.18, .europeAI: 0.34, .germany: 0.2, .europeHighRes: 0.16, .uk: 0.12],
+                [.europeAI: 0.34, .germany: 0.2, .swiss: 0.18, .europeHighRes: 0.16, .uk: 0.12],
                 [.europeAI: 0.45, .europeHighRes: 0.2, .germany: 0.18, .uk: 0.17],
                 [.europeAI: 0.48, .europeHighRes: 0.19, .germany: 0.17, .uk: 0.16],
                 [.europeAI: 0.48, .germany: 0.21, .europeHighRes: 0.18, .uk: 0.13],
+            ],
+            shortRange: [
+                [.swiss: 0.45, .germany: 0.22, .france: 0.15, .europeAI: 0.1, .europeHighRes: 0.08],
+                [.swiss: 0.39, .germany: 0.21, .france: 0.14, .europeAI: 0.13, .europeHighRes: 0.09, .uk: 0.04],
+                [.swiss: 0.34, .germany: 0.2, .europeAI: 0.16, .france: 0.14, .europeHighRes: 0.1, .uk: 0.06],
             ]),
         BlendRegion(
             id: "europe", name: "Europe",
@@ -61,6 +71,11 @@ extension BlendRegion {
                 [.europeAI: 0.45, .europeHighRes: 0.2, .germany: 0.18, .uk: 0.17],
                 [.europeAI: 0.48, .europeHighRes: 0.19, .germany: 0.17, .uk: 0.16],
                 [.europeAI: 0.48, .germany: 0.21, .europeHighRes: 0.18, .uk: 0.13],
+            ],
+            shortRange: [
+                [.france: 0.28, .germany: 0.24, .uk: 0.16, .europeAI: 0.14, .norway: 0.1, .netherlands: 0.08],
+                [.france: 0.26, .germany: 0.22, .europeAI: 0.17, .uk: 0.15, .norway: 0.09, .europeHighRes: 0.06, .netherlands: 0.05],
+                [.france: 0.25, .germany: 0.2, .europeAI: 0.2, .uk: 0.14, .europeHighRes: 0.1, .norway: 0.07, .netherlands: 0.04],
             ]),
         BlendRegion(
             id: "sw_asia", name: "Middle East and South Asia",
@@ -74,6 +89,11 @@ extension BlendRegion {
                 [.europeAI: 0.42, .europeHighRes: 0.174, .germany: 0.165, .uk: 0.157, .us: 0.084],
                 [.europeAI: 0.443, .europeHighRes: 0.163, .germany: 0.151, .uk: 0.145, .us: 0.098],
                 [.europeAI: 0.44, .germany: 0.184, .europeHighRes: 0.146, .us: 0.117, .uk: 0.113],
+            ],
+            shortRange: [
+                [.germany: 0.35, .europeHighRes: 0.27, .uk: 0.2, .europeAI: 0.18],
+                [.germany: 0.32, .europeHighRes: 0.26, .europeAI: 0.22, .uk: 0.2],
+                [.germany: 0.303, .europeAI: 0.26, .europeHighRes: 0.249, .uk: 0.188],
             ]),
         BlendRegion(
             id: "east_asia", name: "East Asia",
@@ -87,6 +107,11 @@ extension BlendRegion {
                 [.europeAI: 0.38, .europeHighRes: 0.17, .germany: 0.15, .uk: 0.13, .japan: 0.1, .us: 0.07],
                 [.europeAI: 0.41, .europeHighRes: 0.16, .germany: 0.14, .uk: 0.13, .us: 0.08, .japan: 0.08],
                 [.europeAI: 0.41, .germany: 0.17, .europeHighRes: 0.14, .uk: 0.1, .us: 0.1, .japan: 0.08],
+            ],
+            shortRange: [
+                [.japan: 0.36, .germany: 0.25, .europeHighRes: 0.15, .uk: 0.14, .europeAI: 0.1],
+                [.japan: 0.31, .germany: 0.25, .europeHighRes: 0.16, .europeAI: 0.14, .uk: 0.14],
+                [.japan: 0.26, .germany: 0.24, .europeAI: 0.2, .europeHighRes: 0.16, .uk: 0.14],
             ]),
         BlendRegion(
             id: "oceania", name: "Australia and New Zealand",

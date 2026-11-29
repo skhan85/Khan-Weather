@@ -62,6 +62,7 @@ object ModelBlend {
     @Volatile private var regionalDay3: Map<String, Map<WeatherModel, Double>> = emptyMap()
     @Volatile private var diurnalBiasMap: Map<String, List<Double>> = emptyMap()
     @Volatile private var learnedMap: Map<String, LearnedCorrections> = emptyMap()
+    @Volatile private var targetElevationMap: Map<String, Double> = emptyMap()
 
     /**
      * Registers what the relay learned at this place. A proven temperature correction takes the place
@@ -118,6 +119,30 @@ object ModelBlend {
         day3?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (key to it) }
     }
 
+    /** Registers the true ground elevation (m) for a spot so model-grid DEM offsets can be removed. */
+    fun setTargetElevation(meters: Double, coordinate: Coordinate) {
+        if (!meters.isFinite()) return
+        targetElevationMap = targetElevationMap + (spotKey(coordinate) to meters)
+    }
+
+    fun targetElevation(coordinate: Coordinate): Double? = targetElevationMap[spotKey(coordinate)]
+
+    /** Lapse-rate adjustment (°C) from model grid elevation down to target DEM elevation, damped on calm nights. */
+    fun elevationAdjustment(
+        modelElevation: Double?,
+        coordinate: Coordinate?,
+        windSpeed: Double? = null,
+        isDay: Boolean? = null,
+    ): Double {
+        if (modelElevation == null || !modelElevation.isFinite() || coordinate == null) return 0.0
+        val targetElev = targetElevation(coordinate) ?: return 0.0
+        val diff = modelElevation - targetElev
+        if (abs(diff) < 30.0) return 0.0
+        val calmNight = (isDay == false) && (windSpeed ?: 99.0) < 8.0
+        val rate = if (calmNight) 0.0020 else 0.0065
+        return (diff * rate).coerceIn(-5.0, 5.0)
+    }
+
     /** Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm). */
     fun setDiurnalBias(bias3h: List<Double>, coordinate: Coordinate? = null) {
         if (bias3h.size != 8 || !bias3h.all { it.isFinite() }) return
@@ -131,8 +156,15 @@ object ModelBlend {
         return max(0.0, min(1.0, 1 - max(leadHours, 0.0) / liveWeightHours))
     }
 
-    /** Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`. */
-    fun diurnalBias(epoch: Double, leadHours: Double, coordinate: Coordinate? = null): Double {
+    /** Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`,
+     * attenuated under windy/overcast regimes where clear-sky radiative biases wash out. */
+    fun diurnalBias(
+        epoch: Double,
+        leadHours: Double,
+        coordinate: Coordinate? = null,
+        cloudCover: Double? = null,
+        windSpeed: Double? = null,
+    ): Double {
         val map = diurnalBiasMap
         val learnedBins = coordinate?.let { learnedMap[spotKey(it)]?.temperature?.provenBins }
         val bins = learnedBins ?: coordinate?.let { map[spotKey(it)] } ?: map["default"] ?: return 0.0
@@ -145,7 +177,9 @@ object ModelBlend {
         val i1 = (i0 + 1) % 8
         val raw = bins[i0] * (1 - frac) + bins[i1] * frac
         val leadScale = if (leadHours <= 120) 1.0 else max(0.6, 1.0 - 0.4 * (leadHours - 120) / 96.0)
-        return raw * leadScale
+        val windyOrOvercast = (windSpeed ?: 0.0) >= 22.0 || ((cloudCover ?: 0.0) >= 85.0 && (windSpeed ?: 0.0) >= 12.0)
+        val regimeScale = if (windyOrOvercast) 0.5 else 1.0
+        return raw * leadScale * regimeScale
     }
 
     /** Short-range bands for the next 12 hours (lines between centres, into day 0 at hour 12), then the day rows. */
@@ -276,8 +310,13 @@ object ModelBlend {
             sum += max(0.0, value) * w
             total += w
         }
-        if (total > 0) return sum / total
-        return present.values.sumOf { max(0.0, it) } / present.size
+        val mean = if (total > 0) sum / total else present.values.sumOf { max(0.0, it) } / present.size
+        val wetValues = present.values.map { max(0.0, it) }.filter { it >= wetHourMm }.sortedDescending()
+        if (present.size >= 4 && wetValues.size >= 2 && mean >= 0.1) {
+            val top2Mean = (wetValues[0] + wetValues[1]) * 0.5
+            return 0.7 * mean + 0.3 * top2Mean
+        }
+        return mean
     }
 
     // Daily high and low: the real high and low fall between hours. High +0.9 scored worldwide

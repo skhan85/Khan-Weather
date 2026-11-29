@@ -226,6 +226,7 @@ object WeatherLoader {
         val weights_d1: Map<String, kotlin.Double>? = null,
         val weights_d3: Map<String, kotlin.Double>? = null,
         val diurnal_bias_3h: List<kotlin.Double>? = null,
+        val elevation: kotlin.Double? = null,
     )
 
     @Serializable
@@ -436,6 +437,7 @@ object WeatherLoader {
                 try {
                     if (conn.responseCode != 200) return@runCatching null
                     val decoded = relayJson.decodeFromString(RelayWeights.serializer(), conn.inputStream.bufferedReader().readText())
+                    decoded.elevation?.let { ModelBlend.setTargetElevation(it, target) }
                     decoded.diurnal_bias_3h?.takeIf { it.size == 8 }?.let { ModelBlend.setDiurnalBias(it, target) }
                     val w = decoded.weights
                     if (w.isNotEmpty()) w.also { ModelBlend.setRegionalWeights(it, target, decoded.weights_d1, decoded.weights_d3) } else null

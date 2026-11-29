@@ -432,10 +432,14 @@ public struct RelayExtrasProvider: Sendable {
             let weights_d1: [String: Double]?
             let weights_d3: [String: Double]?
             let diurnal_bias_3h: [Double]?
+            let elevation: Double?
         }
         guard let url = parts.url, let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(R.self, from: data) else { return nil }
+        if let elev = decoded.elevation {
+            ModelBlend.setTargetElevation(elev, for: c)
+        }
         if let w = decoded.weights, !w.isEmpty {
             ModelBlend.setRegionalWeights(w, day1: decoded.weights_d1, day3: decoded.weights_d3, for: c)
         }

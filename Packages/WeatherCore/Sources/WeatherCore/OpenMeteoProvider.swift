@@ -50,7 +50,7 @@ public struct OpenMeteoProvider: ForecastProvider {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw ForecastError.httpStatus(http.statusCode)
         }
-        let forecast = try Self.parse(data, fetchedAt: Date())
+        let forecast = try Self.parse(data, fetchedAt: Date(), coordinate: coordinate)
         guard let temps = await blended else { return forecast }
         return forecast.applying(temps)
     }
@@ -190,12 +190,15 @@ public struct OpenMeteoProvider: ForecastProvider {
         let dews = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("dew_point_2m", $0)) })
         let blendSky = ModelBlend.skyBlendRegions.contains(region.id)
         let clouds = blendSky ? Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("cloud_cover", $0)) }) : [:]
+        let modelElev = (root["elevation"] as? NSNumber)?.doubleValue
 
         let nowEpoch = now.timeIntervalSince1970
         // Each model's temperature at the minute of the reading, read between the hours around it.
-        var currentModelTemps: [WeatherModel: Double]? = anchor.map { a in
+        let baseAnchorTemps: [WeatherModel: Double]? = anchor.map { a in
             Self.valuesAt(a.time.timeIntervalSince1970, times: times.map(\.doubleValue), series: temps)
         }
+        let anchorElevAdj = ModelBlend.elevationAdjustment(modelElevation: modelElev, coordinate: coordinate)
+        var currentModelTemps: [WeatherModel: Double]? = baseAnchorTemps?.mapValues { $0 + anchorElevAdj }
         var observedTemperature = anchor?.temperature
         // Drop a sun-heated or faulty home-station anchor before it pulls model weights toward an outlier.
         if let anchor, anchor.isHomeStation, let obs = observedTemperature,
@@ -218,11 +221,18 @@ public struct OpenMeteoProvider: ForecastProvider {
                 s.compactMapValues { i < $0.count ? $0[i] : nil }
             }
             let hourTemps = at(temps)
+            let hourWind = ModelBlend.blend(at(winds), leadHours: lead, region: region, coordinate: coordinate)
+            let hourCloud = blendSky && at(clouds).count >= 3
+                ? ModelBlend.blend(at(clouds), leadHours: lead, region: region, coordinate: coordinate).map { min(100, max(0, $0)) }
+                : nil
             let liveShare = ModelBlend.liveShare(leadHours: lead,
                                                  observedTemperature: observedTemperature,
                                                  currentModelTemps: currentModelTemps)
-            let mos = ModelBlend.diurnalBias(at: t.doubleValue, leadHours: lead, coordinate: coordinate) * (1 - liveShare)
-            let correctedTemps = mos == 0 ? hourTemps : hourTemps.mapValues { $0 - mos }
+            let mos = ModelBlend.diurnalBias(at: t.doubleValue, leadHours: lead, coordinate: coordinate,
+                                             cloudCover: hourCloud, windSpeed: hourWind) * (1 - liveShare)
+            let elevShift = ModelBlend.elevationAdjustment(modelElevation: modelElev, coordinate: coordinate, windSpeed: hourWind)
+            let tempAdjust = elevShift - mos
+            let correctedTemps = tempAdjust == 0 ? hourTemps : hourTemps.mapValues { $0 + tempAdjust }
             guard let temp = ModelBlend.blend(correctedTemps,
                                               leadHours: lead,
                                               region: region,
@@ -252,13 +262,11 @@ public struct OpenMeteoProvider: ForecastProvider {
                                                temperature: temp, precipitation: hourPrecip,
                                                snowfall: hourSnow, dewPoint: hourDew),
                                            snowShare: snowShare,
-                                           windSpeed: ModelBlend.blend(at(winds), leadHours: lead, region: region, coordinate: coordinate),
+                                           windSpeed: hourWind,
                                            windGusts: ModelBlend.blend(at(gusts), leadHours: lead, region: region, coordinate: coordinate),
                                            dewPoint: hourDew,
                                            modelTemperatures: correctedTemps,
-                                           cloudCover: blendSky && at(clouds).count >= 3
-                                               ? ModelBlend.blend(at(clouds), leadHours: lead, region: region, coordinate: coordinate).map { min(100, max(0, $0)) }
-                                               : nil)
+                                           cloudCover: hourCloud)
         }
         return out
     }
@@ -303,21 +311,27 @@ public struct OpenMeteoProvider: ForecastProvider {
         return components.url!
     }
 
-    static func parse(_ data: Data, fetchedAt: Date) throws -> Forecast {
+    static func parse(_ data: Data, fetchedAt: Date, coordinate: Coordinate? = nil) throws -> Forecast {
         let r = try JSONDecoder().decode(Response.self, from: data)
         guard let temperature = r.current.temperature else { throw ForecastError.missingData("current temperature") }
+        let targetCoord = coordinate ?? Coordinate(latitude: r.latitude, longitude: r.longitude)
+        let curIsDay = (r.current.isDay ?? 1) == 1
+        let curElevShift = ModelBlend.elevationAdjustment(modelElevation: r.elevation,
+                                                          coordinate: targetCoord,
+                                                          windSpeed: r.current.windSpeed,
+                                                          isDay: curIsDay)
 
         let current = CurrentConditions(
             time: Date(timeIntervalSince1970: TimeInterval(r.current.time)),
-            temperature: temperature,
-            feelsLike: r.current.apparentTemperature ?? temperature,
+            temperature: temperature + curElevShift,
+            feelsLike: (r.current.apparentTemperature ?? temperature) + curElevShift,
             feelsLikeKind: .apparent,
             humidity: r.current.relativeHumidity,
             windSpeed: r.current.windSpeed,
             windDirection: r.current.windDirection,
             precipitation: r.current.precipitation,
             condition: WeatherCondition(wmoCode: r.current.weatherCode),
-            isDay: (r.current.isDay ?? 1) == 1,
+            isDay: curIsDay,
             pressure: r.current.pressure,
             windGusts: r.current.windGusts
         )
@@ -326,20 +340,26 @@ public struct OpenMeteoProvider: ForecastProvider {
         if let h = r.hourly {
             for (i, time) in h.time.enumerated() {
                 guard let temp = h.temperature.value(at: i) else { continue }
+                let hrIsDay = (h.isDay.value(at: i) ?? 1) == 1
+                let hrWind = h.windSpeed.value(at: i)
+                let hrElevShift = ModelBlend.elevationAdjustment(modelElevation: r.elevation,
+                                                                 coordinate: targetCoord,
+                                                                 windSpeed: hrWind,
+                                                                 isDay: hrIsDay)
                 var hour = HourlyForecast(
                     time: Date(timeIntervalSince1970: TimeInterval(time)),
-                    temperature: temp,
-                    feelsLike: h.apparentTemperature.value(at: i),
+                    temperature: temp + hrElevShift,
+                    feelsLike: h.apparentTemperature.value(at: i).map { $0 + hrElevShift },
                     precipitationProbability: h.precipitationProbability.value(at: i),
                     precipitation: h.precipitation.value(at: i),
                     condition: WeatherCondition(wmoCode: h.weatherCode.value(at: i))
                         .ignoringTrace(probability: h.precipitationProbability.value(at: i),
                                        amountMm: h.precipitation.value(at: i)),
-                    isDay: (h.isDay.value(at: i) ?? 1) == 1
+                    isDay: hrIsDay
                 )
                 hour.humidity = h.relativeHumidity.value(at: i)
                 hour.dewPoint = h.dewPoint.value(at: i)
-                hour.windSpeed = h.windSpeed.value(at: i)
+                hour.windSpeed = hrWind
                 hour.windGusts = h.windGusts.value(at: i)
                 hour.windDirection = h.windDirection.value(at: i)
                 hour.uvIndex = h.uvIndex.value(at: i)
@@ -355,16 +375,20 @@ public struct OpenMeteoProvider: ForecastProvider {
         if let d = r.daily {
             for (i, time) in d.time.enumerated() {
                 guard let high = d.temperatureMax.value(at: i), let low = d.temperatureMin.value(at: i) else { continue }
+                let hiShift = ModelBlend.elevationAdjustment(modelElevation: r.elevation, coordinate: targetCoord,
+                                                             windSpeed: d.windSpeedMax.value(at: i), isDay: true)
+                let loShift = ModelBlend.elevationAdjustment(modelElevation: r.elevation, coordinate: targetCoord,
+                                                             windSpeed: d.windSpeedMax.value(at: i), isDay: false)
                 let rain = Self.sum(d.rainSum.value(at: i), d.showersSum.value(at: i))
                 let snow = d.snowfallSum.value(at: i)
                 // Snow cm and rain mm are added only to judge "is this a trace".
                 let total = rain == nil && snow == nil ? nil : (rain ?? 0) + (snow ?? 0)
                 var day = DailyForecast(
                     date: Date(timeIntervalSince1970: TimeInterval(time)),
-                    high: high,
-                    low: low,
-                    feelsLikeHigh: d.apparentTemperatureMax.value(at: i),
-                    feelsLikeLow: d.apparentTemperatureMin.value(at: i),
+                    high: high + hiShift,
+                    low: low + loShift,
+                    feelsLikeHigh: d.apparentTemperatureMax.value(at: i).map { $0 + hiShift },
+                    feelsLikeLow: d.apparentTemperatureMin.value(at: i).map { $0 + loShift },
                     precipitationProbability: d.precipitationProbabilityMax.value(at: i),
                     condition: WeatherCondition(wmoCode: d.weatherCode.value(at: i))
                         .ignoringTrace(probability: d.precipitationProbabilityMax.value(at: i), amountMm: total),
@@ -435,6 +459,7 @@ public struct OpenMeteoProvider: ForecastProvider {
     struct Response: Decodable {
         let latitude: Double
         let longitude: Double
+        let elevation: Double?
         let timezone: String?
         let current: Current
         let hourly: Hourly?
@@ -442,7 +467,7 @@ public struct OpenMeteoProvider: ForecastProvider {
         let minutely15: Minutely15?
 
         enum CodingKeys: String, CodingKey {
-            case latitude, longitude, timezone, current, hourly, daily
+            case latitude, longitude, elevation, timezone, current, hourly, daily
             case minutely15 = "minutely_15"
         }
     }
