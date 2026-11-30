@@ -15,6 +15,8 @@ import datetime as dt
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -24,10 +26,22 @@ OPEN_METEO_MODELS = ["gem_seamless", "gem_hrdps_continental", "gfs_seamless", "g
                      "ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "ukmo_seamless"]
 
 
-def get(url, headers=None):
+def get(url, headers=None, retries=2):
     req = urllib.request.Request(url, headers={"User-Agent": "khan-weather-forecast-log", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise
+        except urllib.error.URLError:
+            if attempt < retries:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise
 
 
 def hour_key(ts):
