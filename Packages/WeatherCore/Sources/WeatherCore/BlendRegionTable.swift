@@ -81,7 +81,7 @@ extension BlendRegion {
             id: "sw_asia", name: "Middle East and South Asia",
             boxes: [Box(5, 45, 34, 92)],
             useBlend: true,
-            models: [.us, .europe, .europeAI, .germany, .uk, .europeHighRes],
+            models: [.us, .europe, .europeAI, .germany, .uk, .europeHighRes, .usAI, .china, .japanGlobal],
             byDay: [
                 [.germany: 0.303, .europeAI: 0.26, .europeHighRes: 0.249, .uk: 0.188],
                 [.europeAI: 0.337, .germany: 0.271, .europeHighRes: 0.199, .uk: 0.193],
@@ -99,7 +99,7 @@ extension BlendRegion {
             id: "east_asia", name: "East Asia",
             boxes: [Box(18, 55, 92, 150)],
             useBlend: true,
-            models: [.japan, .us, .europe, .europeAI, .germany, .uk, .europeHighRes],
+            models: [.japan, .us, .europe, .europeAI, .germany, .uk, .europeHighRes, .usAI, .china, .japanGlobal],
             byDay: [
                 [.japan: 0.26, .germany: 0.24, .europeAI: 0.2, .europeHighRes: 0.16, .uk: 0.14],
                 [.europeAI: 0.28, .germany: 0.22, .japan: 0.2, .europeHighRes: 0.16, .uk: 0.14],
@@ -117,7 +117,7 @@ extension BlendRegion {
             id: "oceania", name: "Australia and New Zealand",
             boxes: [Box(-50, -8, 110, 180)],
             useBlend: true,
-            models: [.us, .europe, .europeAI, .germany, .uk, .europeHighRes],
+            models: [.us, .europe, .europeAI, .germany, .uk, .europeHighRes, .usAI, .china, .japanGlobal],
             byDay: [
                 [.germany: 0.303, .europeAI: 0.26, .europeHighRes: 0.249, .uk: 0.188],
                 [.us: 0.275, .europeHighRes: 0.232, .europeAI: 0.19, .uk: 0.183, .germany: 0.12],
@@ -138,7 +138,7 @@ extension BlendRegion {
         id: "global", name: "Elsewhere",
         boxes: [],
         useBlend: true,
-        models: [.canada, .us, .europe, .europeAI, .germany, .uk, .europeHighRes],
+        models: [.canada, .us, .europe, .europeAI, .germany, .uk, .europeHighRes, .usAI, .china, .japanGlobal],
         byDay: [
             [.germany: 0.303, .europeAI: 0.26, .europeHighRes: 0.249, .uk: 0.188],
             [.europeAI: 0.337, .germany: 0.271, .europeHighRes: 0.199, .uk: 0.193],

@@ -207,4 +207,22 @@ final class NetatmoRelayTests: XCTestCase {
                                 hourly: [], daily: [], source: "t", fetchedAt: now).applying(pws)
         XCTAssertEqual(forecast.current.temperature, 23.1, accuracy: 0.01)
     }
+
+    func testSolarSpikeDampingOnSunnyCalmAfternoon() {
+        var pws = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 22.3, distanceKm: 0.5)
+        pws.dataProvider = "NETATMO"
+        pws.stationTemperatures = [22.1, 22.3, 22.4]
+        let sunnyCalm = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                                 current: CurrentConditions(time: now, temperature: 20.0, feelsLike: 20.0,
+                                                            feelsLikeKind: .apparent, windSpeed: 6.0,
+                                                            condition: .clear, isDay: true),
+                                 hourly: [], daily: [], source: "t", fetchedAt: now)
+        // Excess over +1.2° (2.3 - 1.2 = 1.1) is halved to +0.55 -> 21.8° instead of 22.3°.
+        XCTAssertEqual(sunnyCalm.applying(pws).current.temperature, 21.8, accuracy: 0.01)
+
+        // All stations above 1.8° when forecast has sunny light wind -> dropped to forecast (20.0°).
+        pws.temperature = 22.0
+        pws.stationTemperatures = [21.9, 22.0, 22.2]
+        XCTAssertEqual(sunnyCalm.applying(pws).current.temperature, 20.0, accuracy: 0.01)
+    }
 }

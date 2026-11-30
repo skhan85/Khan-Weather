@@ -38,13 +38,20 @@ enum Region {
         (41.6...84).contains(c.latitude) && (-141 ... -52).contains(c.longitude)
     }
     static func inEuropeNational(_ c: Coordinate) -> Bool {
-        (45.7...70.1).contains(c.latitude) && (5.9...31.6).contains(c.longitude) && !inGermany(c)
+        ((45.7...70.1).contains(c.latitude) && (2.5...31.6).contains(c.longitude) && !inGermany(c)) ||
+        ((51.3...55.5).contains(c.latitude) && (-10.7 ... -5.9).contains(c.longitude))
     }
     static func inJapan(_ c: Coordinate) -> Bool {
         (24.0...46.0).contains(c.latitude) && (122.0...146.0).contains(c.longitude)
     }
+    static func inAustralia(_ c: Coordinate) -> Bool {
+        (-44.0 ... -10.0).contains(c.latitude) && (112.0...154.0).contains(c.longitude)
+    }
+    static func inSingapore(_ c: Coordinate) -> Bool {
+        (1.15...1.50).contains(c.latitude) && (103.6...104.1).contains(c.longitude)
+    }
     static func inRelayOfficial(_ c: Coordinate) -> Bool {
-        inEuropeNational(c) || inJapan(c)
+        inEuropeNational(c) || inJapan(c) || inAustralia(c) || inSingapore(c)
     }
 }
 
@@ -356,18 +363,66 @@ public struct METARProvider: ObservationProvider {
     public let attribution = "Airport observations: NOAA Aviation Weather Center"
     private let loader: HTTPLoader
     let maxDistanceKm: Double = 40
+    let skyMaxDistanceKm: Double = Observation.skyFallbackMaxKm
     let maxAge: TimeInterval = 3 * 3600
+
+    public struct SkyFallback: Equatable, Sendable {
+        public let condition: WeatherCondition
+        public let conditionText: String?
+        public let stationName: String
+        public let distanceKm: Double
+        public let observedAt: Date
+    }
 
     public init(loader: @escaping HTTPLoader = defaultLoader) { self.loader = loader }
 
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
+        try await observationAndSky(near: coordinate).observation
+    }
+
+    func observationAndSky(near coordinate: Coordinate) async throws -> (observation: Observation?, skyFallback: SkyFallback?) {
         let c = coordinate.rounded
-        let d = 0.4
+        let d = 0.75
         let bbox = [c.latitude - d, c.longitude - d * 1.5, c.latitude + d, c.longitude + d * 1.5]
             .map { String(format: "%.3f", $0) }.joined(separator: ",")
         let url = URL(string: "https://aviationweather.gov/api/data/metar?bbox=\(bbox)&format=json")!
-        return try Self.parse(try await fetch(url, loader: loader), near: coordinate, now: Date(),
-                              maxDistanceKm: maxDistanceKm, maxAge: maxAge)
+        let data = try await fetch(url, loader: loader)
+        let now = Date()
+        let obs = try Self.parse(data, near: coordinate, now: now, maxDistanceKm: maxDistanceKm, maxAge: maxAge)
+        let sky = (obs?.condition == nil)
+            ? (try? Self.parseSkyFallback(data, near: coordinate, now: now, minDistanceKm: maxDistanceKm,
+                                           maxDistanceKm: skyMaxDistanceKm, maxAge: maxAge))
+            : nil
+        return (obs, sky)
+    }
+
+    static func parseSkyFallback(_ data: Data, near c: Coordinate, now: Date,
+                                 minDistanceKm: Double = 40, maxDistanceKm: Double = 75,
+                                 maxAge: TimeInterval = 3 * 3600) throws -> SkyFallback? {
+        struct M: Decodable {
+            let name: String?
+            let icaoId: String?
+            let lat: Double?
+            let lon: Double?
+            let obsTime: Double?
+            let wxString: String?
+            let cover: String?
+        }
+        let list = try JSONDecoder().decode([M].self, from: data)
+        let match = list.compactMap { m -> (M, Double, Date, WeatherCondition)? in
+            guard let lat = m.lat, let lon = m.lon, let t = m.obsTime else { return nil }
+            let time = Date(timeIntervalSince1970: t)
+            let d = EnvironmentCanadaProvider.distanceKm(c, Coordinate(latitude: lat, longitude: lon))
+            guard d > minDistanceKm, d <= maxDistanceKm, now.timeIntervalSince(time) < maxAge else { return nil }
+            guard let cond = WeatherCondition(metarWeather: m.wxString, cover: m.cover),
+                  cond == .thunderstorm || cond == .thunderstormHail || cond == .freezingRain || cond == .freezingDrizzle else {
+                return nil
+            }
+            return (m, d, time, cond)
+        }.min { $0.1 < $1.1 }
+        guard let (m, d, time, cond) = match else { return nil }
+        let name = (m.name ?? m.icaoId ?? "Airport").components(separatedBy: ",").first ?? "Airport"
+        return SkyFallback(condition: cond, conditionText: m.wxString, stationName: name, distanceKm: d, observedAt: time)
     }
 
     static func parse(_ data: Data, near c: Coordinate, now: Date, maxDistanceKm: Double, maxAge: TimeInterval) throws -> Observation? {
@@ -393,14 +448,14 @@ public struct METARProvider: ObservationProvider {
             }
         }
         let list = try JSONDecoder().decode([M].self, from: data)
-        let best = list.compactMap { m -> (M, Double, Date)? in
+        let candidates = list.compactMap { m -> (M, Double, Date)? in
             guard let lat = m.lat, let lon = m.lon, m.temp != nil, let t = m.obsTime else { return nil }
             let time = Date(timeIntervalSince1970: t)
             let d = EnvironmentCanadaProvider.distanceKm(c, Coordinate(latitude: lat, longitude: lon))
             guard d <= maxDistanceKm, now.timeIntervalSince(time) < maxAge else { return nil }
             return (m, d, time)
-        }.min { $0.1 < $1.1 }
-        guard let (m, distance, time) = best, let temp = m.temp else { return nil }
+        }.sorted { $0.1 < $1.1 }
+        guard let (m, distance, time) = candidates.first, let temp = m.temp else { return nil }
         let name = (m.name ?? m.icaoId ?? "Airport").components(separatedBy: ",").first ?? "Airport"
         var o = Observation(stationName: name, observedAt: time, temperature: temp,
                             humidity: m.dewp.map { relativeHumidity(temperature: temp, dewPoint: $0) },
@@ -409,8 +464,19 @@ public struct METARProvider: ObservationProvider {
                             distanceKm: distance)
         o.dataProvider = "METAR"
         if let lat = m.lat, let lon = m.lon { o.stationCoordinate = Coordinate(latitude: lat, longitude: lon) }
+        if !o.isLocal {
+            let neighbours = candidates.prefix(3).compactMap { item -> Observation.NeighbourReading? in
+                guard let lat = item.0.lat, let lon = item.0.lon, let t = item.0.temp,
+                      item.1 > Observation.localRadiusKm, item.1 <= Observation.neighbourMaxKm else { return nil }
+                let nName = (item.0.name ?? item.0.icaoId ?? "Airport").components(separatedBy: ",").first ?? "Airport"
+                return Observation.NeighbourReading(
+                    stationName: nName, observedAt: item.2, temperature: t,
+                    distanceKm: item.1, coordinate: Coordinate(latitude: lat, longitude: lon))
+            }
+            if neighbours.count >= 2 { o.neighbourReadings = neighbours }
+        }
         // The other airports within reach: drizzle or rain at two of them is widespread light rain
-        // the radar may not see here.
+        // the radar may not see here, and one can supply sky if the nearest didn't report cover.
         let others = list.compactMap { x -> (M, Double, Date)? in
             guard let lat = x.lat, let lon = x.lon, let t = x.obsTime, x.icaoId != m.icaoId else { return nil }
             let time = Date(timeIntervalSince1970: t)
@@ -419,9 +485,16 @@ public struct METARProvider: ObservationProvider {
             return (x, d, time)
         }.sorted { $0.1 < $1.1 }
         for (x, d, time) in others {
-            let name = (x.name ?? x.icaoId ?? "Airport").components(separatedBy: ",").first ?? "Airport"
-            o.noteDrizzle(station: name, km: d, condition: WeatherCondition(metarWeather: x.wxString, cover: x.cover),
-                          observedAt: time, now: now)
+            let otherName = (x.name ?? x.icaoId ?? "Airport").components(separatedBy: ",").first ?? "Airport"
+            let cond = WeatherCondition(metarWeather: x.wxString, cover: x.cover)
+            o.noteDrizzle(station: otherName, km: d, condition: cond, observedAt: time, now: now)
+            if o.condition == nil, let cond {
+                o.condition = cond
+                o.conditionText = x.wxString
+                o.skyStationName = otherName
+                o.skyDataProvider = "METAR"
+                o.skyDistanceKm = d
+            }
         }
         return o
     }
@@ -520,9 +593,27 @@ public struct WorldObservationProvider: ObservationProvider {
     /// For a station too far to stand in for the spot, what the blend says at the station itself,
     /// so `Forecast.applying` can carry part of the models' error there over to the spot.
     private func stationModel(_ o: Observation) async -> Observation {
-        guard !o.isLocal, (o.distanceKm ?? .infinity) <= Observation.neighbourMaxKm,
-              let at = o.stationCoordinate, o.modelAtStation == nil else { return o }
+        guard !o.isLocal, (o.distanceKm ?? .infinity) <= Observation.neighbourMaxKm else { return o }
         let model = self.model
+        if let readings = o.neighbourReadings, !readings.isEmpty {
+            let filled: [Observation.NeighbourReading]? = await Deadline.run(3) {
+                await withTaskGroup(of: (Int, Double?).self) { group in
+                    for (idx, r) in readings.prefix(3).enumerated() {
+                        group.addTask { (idx, r.modelAtStation ?? await model(r.coordinate, r.observedAt)) }
+                    }
+                    var updated = Array(readings.prefix(3))
+                    for await (idx, val) in group { updated[idx].modelAtStation = val }
+                    return updated
+                }
+            }
+            if let filled {
+                var out = o
+                out.neighbourReadings = filled
+                if out.modelAtStation == nil { out.modelAtStation = filled.first?.modelAtStation }
+                return out
+            }
+        }
+        guard let at = o.stationCoordinate, o.modelAtStation == nil else { return o }
         let time = o.observedAt
         var out = o
         out.modelAtStation = await Deadline.run(3) { await model(at, time) }
@@ -547,8 +638,9 @@ public struct WorldObservationProvider: ObservationProvider {
         async let a = try? us.observation(near: coordinate)
         async let b = try? germany.observation(near: coordinate)
         async let c = try? europeNational.observation(near: coordinate)
-        async let d = try? airports.observation(near: coordinate)
-        let sky = await d ?? nil
+        async let d = fetchAirports(coordinate)
+        let metarPair = await d
+        let sky = metarPair.observation
         let found = [await a ?? nil, await b ?? nil, await c ?? nil, sky].compactMap { $0 }
         guard var best = found.min(by: { ($0.distanceKm ?? .infinity) < ($1.distanceKm ?? .infinity) }) else { return nil }
         if let sky, sky.stationName != best.stationName {
@@ -561,8 +653,21 @@ public struct WorldObservationProvider: ObservationProvider {
             best.skyStationName = sky.stationName
             best.skyDataProvider = sky.dataProvider
             best.skyDistanceKm = sky.distanceKm
+        } else if best.condition == nil, let fb = metarPair.skyFallback {
+            best.condition = fb.condition
+            best.conditionText = fb.conditionText
+            best.skyStationName = fb.stationName
+            best.skyDataProvider = "METAR"
+            best.skyDistanceKm = fb.distanceKm
         }
         return best
+    }
+
+    private func fetchAirports(_ coordinate: Coordinate) async -> (observation: Observation?, skyFallback: METARProvider.SkyFallback?) {
+        if let metarProvider = airports as? METARProvider {
+            return (try? await metarProvider.observationAndSky(near: coordinate)) ?? (nil, nil)
+        }
+        return (try? await airports.observation(near: coordinate), nil)
     }
 }
 

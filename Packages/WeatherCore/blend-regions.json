@@ -395,7 +395,10 @@
     "europeAI",
     "germany",
     "uk",
-    "europeHighRes"
+    "europeHighRes",
+    "usAI",
+    "china",
+    "japanGlobal"
    ],
    "byDay": [
     {
@@ -479,7 +482,10 @@
     "europeAI",
     "germany",
     "uk",
-    "europeHighRes"
+    "europeHighRes",
+    "usAI",
+    "china",
+    "japanGlobal"
    ],
    "byDay": [
     {
@@ -571,7 +577,10 @@
     "europeAI",
     "germany",
     "uk",
-    "europeHighRes"
+    "europeHighRes",
+    "usAI",
+    "china",
+    "japanGlobal"
    ],
    "byDay": [
     {
@@ -650,7 +659,10 @@
    "europeAI",
    "germany",
    "uk",
-   "europeHighRes"
+   "europeHighRes",
+   "usAI",
+   "china",
+   "japanGlobal"
   ],
   "byDay": [
    {

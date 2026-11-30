@@ -49,6 +49,7 @@ public enum ModelBlend {
         "usBlend": .usBlend, "europeHighRes": .europeHighRes,
         "france": .france, "netherlands": .netherlands, "denmark": .denmark,
         "norway": .norway, "japan": .japan, "swiss": .swiss,
+        "usAI": .usAI, "china": .china, "japanGlobal": .japanGlobal,
     ]
 
     static func gridKey(_ coordinate: Coordinate) -> String {
@@ -290,10 +291,10 @@ public enum ModelBlend {
         case .canadaHighRes, .usBlend, .europeHighRes, .swiss: return 0.18
         case .usHighRes: return 0.16
         case .europe, .japan: return 0.14
-        case .germany, .france, .netherlands, .denmark, .norway: return 0.12
-        case .canada: return 0.10
+        case .germany, .france, .netherlands, .denmark, .norway, .japanGlobal: return 0.12
+        case .canada, .china: return 0.10
         case .us, .uk, .bestMatch: return 0.08
-        case .europeAI: return 0.04
+        case .europeAI, .usAI: return 0.04
         case .blend: return 0
         }
     }

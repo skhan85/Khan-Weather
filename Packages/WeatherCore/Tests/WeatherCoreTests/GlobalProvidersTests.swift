@@ -10,6 +10,10 @@ final class GlobalProvidersTests: XCTestCase {
         XCTAssertFalse(Region.inUS(berlin))
         XCTAssertTrue(Region.inGermany(berlin))
         XCTAssertTrue(Region.inCanada(Coordinate(latitude: 43.513, longitude: -79.882)))
+        XCTAssertTrue(Region.inRelayOfficial(Coordinate(latitude: 52.37, longitude: 4.90)))   // Amsterdam
+        XCTAssertTrue(Region.inRelayOfficial(Coordinate(latitude: 53.35, longitude: -6.26)))  // Dublin
+        XCTAssertTrue(Region.inRelayOfficial(Coordinate(latitude: -33.87, longitude: 151.2))) // Sydney
+        XCTAssertTrue(Region.inRelayOfficial(Coordinate(latitude: 1.35, longitude: 103.82)))  // Singapore
     }
 
     func testConditionText() {
@@ -186,5 +190,42 @@ final class GlobalProvidersTests: XCTestCase {
         XCTAssertNil(odd.neighbourShift)
         var home = o; home.dataProvider = "NETATMO"
         XCTAssertNil(home.neighbourShift)
+    }
+
+    func testTieredMetarThunderstormSkyFallbackAndMultiNeighbourIdw() throws {
+        // An airport 55 km away reporting a thunderstorm is kept for sky fallback when no closer airport exists.
+        let now = Date(timeIntervalSince1970: 1_794_578_460 + 600)
+        let farStormJson = #"""
+        [{"icaoId":"KFAR","name":"Far Regional, NY, US","lat":41.24,"lon":-73.95,"obsTime":1794578460,
+          "temp":18.0,"wxString":"TSRA","cover":"OVC"}]
+        """#
+        XCTAssertNil(try METARProvider.parse(Data(farStormJson.utf8), near: nyc, now: now, maxDistanceKm: 40, maxAge: 10800))
+        let fb = try XCTUnwrap(METARProvider.parseSkyFallback(Data(farStormJson.utf8), near: nyc, now: now))
+        XCTAssertEqual(fb.condition, .thunderstorm)
+        XCTAssertGreaterThan(fb.distanceKm, 40)
+
+        var pws = Observation(stationName: "2 Netatmo stations", observedAt: now, temperature: 19.0, distanceKm: 1.5)
+        pws.dataProvider = "NETATMO"
+        pws.condition = fb.condition
+        pws.skyStationName = fb.stationName
+        pws.skyDataProvider = "METAR"
+        pws.skyDistanceKm = fb.distanceKm
+        let forecast = Forecast(location: nyc, timeZoneIdentifier: "America/New_York",
+                                current: CurrentConditions(time: now, temperature: 18.5, feelsLike: 18.5,
+                                                           feelsLikeKind: .apparent, condition: .mostlyCloudy, isDay: true),
+                                hourly: [], daily: [], source: "t", fetchedAt: now).applying(pws)
+        XCTAssertEqual(forecast.current.condition, .thunderstorm)
+
+        // Two distant airports within 40 km use IDW neighbour shares.
+        var multi = Observation(stationName: "Airport A", observedAt: now, temperature: 6, distanceKm: 15)
+        multi.dataProvider = "METAR"
+        multi.neighbourReadings = [
+            Observation.NeighbourReading(stationName: "A", observedAt: now, temperature: 6, distanceKm: 15,
+                                         coordinate: Coordinate(latitude: 40.88, longitude: -73.95), modelAtStation: 4),
+            Observation.NeighbourReading(stationName: "B", observedAt: now, temperature: 5, distanceKm: 30,
+                                         coordinate: Coordinate(latitude: 41.02, longitude: -73.95), modelAtStation: 4),
+        ]
+        // 15 km error = +2 (k=0.75 -> 1.5, w=1/225), 30 km error = +1 (k=0.55 -> 0.55, w=1/900) => (1.5*4 + 0.55)/5 = 1.31
+        XCTAssertEqual(multi.neighbourShift ?? 0, 1.31, accuracy: 0.01)
     }
 }

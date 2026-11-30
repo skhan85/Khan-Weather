@@ -52,6 +52,27 @@ public struct Observation: Equatable, Codable, Sendable {
     /// The model blend's temperature at the station's own spot at `observedAt`, fetched only for a
     /// station beyond `localRadiusKm` (see `neighbourShift`).
     public var modelAtStation: Double?
+    /// Nearby stations beyond `localRadiusKm` (up to `neighbourMaxKm`) for inverse-distance-weighted
+    /// bias correction (`neighbourShift`).
+    public struct NeighbourReading: Equatable, Codable, Sendable {
+        public var stationName: String
+        public var observedAt: Date
+        public var temperature: Double
+        public var distanceKm: Double
+        public var coordinate: Coordinate
+        public var modelAtStation: Double?
+
+        public init(stationName: String, observedAt: Date, temperature: Double, distanceKm: Double,
+                    coordinate: Coordinate, modelAtStation: Double? = nil) {
+            self.stationName = stationName
+            self.observedAt = observedAt
+            self.temperature = temperature
+            self.distanceKm = distanceKm
+            self.coordinate = coordinate
+            self.modelAtStation = modelAtStation
+        }
+    }
+    public var neighbourReadings: [NeighbourReading]?
     /// A station or airport within `drizzleReachKm` reporting drizzle, even when it is too far to
     /// stand in for the sky here. Drizzle falls from low cloud that covers a wide area at once,
     /// and radar can't see it (27 Nov in Milton: drizzle all morning, radar dry).
@@ -120,6 +141,8 @@ public struct Observation: Equatable, Codable, Sendable {
 
     /// Farther than this, a station's reading isn't used for the temperature at all.
     public static let neighbourMaxKm: Double = 40
+    /// Tiered airport radius for regional convective/freezing present-weather codes when no closer sky exists.
+    public static let skyFallbackMaxKm: Double = 75
 
     /// How much of the models' error at a station beyond `localRadiusKm` is carried over to the
     /// spot: right now the models are often wrong the same way over a wide area (cloud they
@@ -138,14 +161,45 @@ public struct Observation: Equatable, Codable, Sendable {
         }
     }
     static let neighbourShares: [Double] = [0.55, 0.45, 0.35]
+    static let neighbourIdwShares: [Double] = [0.75, 0.55, 0.40]
+    static func neighbourIdwShare(distanceKm d: Double) -> Double {
+        switch d {
+        case ..<localRadiusKm: return 0
+        case ..<20: return neighbourIdwShares[0]
+        case ..<35: return neighbourIdwShares[1]
+        case ...neighbourMaxKm: return neighbourIdwShares[2]
+        default: return 0
+        }
+    }
     /// A gap bigger than this between a station and the models at the station is more likely a
     /// faulty reading or a very different spot (a mountain top) than shared weather.
     static let neighbourMaxGap: Double = 6
 
-    /// Degrees to shift the spot's "now" by, from a station beyond `localRadiusKm` (nil if none).
+    /// Degrees to shift the spot's "now" by, from stations beyond `localRadiusKm` (IDW across
+    /// available `neighbourReadings` when multiple are present, else the single primary station).
     public var neighbourShift: Double? {
-        guard !isLocal, dataProvider != "NETATMO", temperature.isFinite, let m = modelAtStation,
-              let d = distanceKm else { return nil }
+        guard !isLocal, dataProvider != "NETATMO" else { return nil }
+        if let readings = neighbourReadings, !readings.isEmpty {
+            let valid = readings.filter {
+                $0.temperature.isFinite && $0.distanceKm > Self.localRadiusKm && $0.distanceKm <= Self.neighbourMaxKm
+                    && $0.modelAtStation != nil && abs($0.temperature - $0.modelAtStation!) <= Self.neighbourMaxGap
+            }
+            let useIdwShares = valid.count >= 2
+            var weightedSum = 0.0
+            var totalWeight = 0.0
+            for r in valid {
+                guard let m = r.modelAtStation else { continue }
+                let gap = r.temperature - m
+                let k = useIdwShares ? Self.neighbourIdwShare(distanceKm: r.distanceKm) : Self.neighbourShare(distanceKm: r.distanceKm)
+                guard k > 0 else { continue }
+                let ageFactor = max(0.3, 1.0 - max(0.0, observedAt.timeIntervalSince(r.observedAt)) / 7200.0)
+                let w = (1.0 / max(1.0, r.distanceKm * r.distanceKm)) * ageFactor
+                weightedSum += k * gap * w
+                totalWeight += w
+            }
+            if totalWeight > 0 { return weightedSum / totalWeight }
+        }
+        guard temperature.isFinite, let m = modelAtStation, let d = distanceKm else { return nil }
         let gap = temperature - m
         let k = Self.neighbourShare(distanceKm: d)
         guard k > 0, abs(gap) <= Self.neighbourMaxGap else { return nil }
@@ -422,10 +476,16 @@ public extension Forecast {
         // Drop it and keep the forecast's sky for this spot, which the radar over this spot can
         // still turn wet below.
         if !o.skyIsLocal {
-            o.noteDrizzle(station: o.skyStationName ?? o.stationName,
-                          km: o.skyStationName == nil ? o.distanceKm : o.skyDistanceKm, condition: o.condition)
-            o.condition = nil
-            o.conditionText = nil
+            let skyKm = o.skyStationName == nil ? (o.distanceKm ?? .infinity) : (o.skyDistanceKm ?? .infinity)
+            let keepRegionalSevere = skyKm <= Observation.skyFallbackMaxKm &&
+                (o.condition == .thunderstorm || o.condition == .thunderstormHail ||
+                 o.condition == .freezingRain || o.condition == .freezingDrizzle)
+            if !keepRegionalSevere {
+                o.noteDrizzle(station: o.skyStationName ?? o.stationName,
+                              km: o.skyStationName == nil ? o.distanceKm : o.skyDistanceKm, condition: o.condition)
+                o.condition = nil
+                o.conditionText = nil
+            }
         }
         copy.observation = o
         if o.condition != nil {
@@ -439,16 +499,25 @@ public extension Forecast {
         // In daylight a home sensor in the sun can read 5-13° high (seen in Milton, 15 Nov at 11 am:
         // 6.3, 7.0, 8.4, 12.7 and 19.2° side by side). Sunshine only ever warms them, so by day
         // stations more than a little above the forecast are dropped and the rest decide.
+        let sunnyLightWind = current.isDay &&
+            (current.windSpeed ?? 99) < Self.solarLightWindMaxKmh &&
+            (current.condition == .clear || current.condition == .mainlyClear || current.condition == .partlyCloudy)
         if o.dataProvider == "NETATMO", let temps = o.stationTemperatures, !temps.isEmpty {
             // At night there's no sun to heat them, and the models are the likelier ones to be off
             // (cloud they missed keeps it milder), so only a reading well above them is set aside.
-            let limit = current.isDay ? Self.sunWarmLimit : Self.nightWarmLimit
+            let limit = !current.isDay ? Self.nightWarmLimit
+                : (sunnyLightWind ? Self.solarSunWarmLimit : Self.sunWarmLimit)
             let shaded = temps.filter { $0 <= current.temperature + limit }
             if shaded.isEmpty {
                 o.temperature = .infinity   // every station sun-heated: fall back to the forecast below
             } else if shaded.count < temps.count, let mid = Self.median(Array(shaded.prefix(3))) {
                 o.temperature = (mid * 10).rounded() / 10
             }
+        }
+        if o.dataProvider == "NETATMO", sunnyLightWind, o.officialTemperature == nil,
+           o.temperature.isFinite, o.temperature > current.temperature + Self.solarDampThreshold {
+            let excess = o.temperature - (current.temperature + Self.solarDampThreshold)
+            o.temperature = ((current.temperature + Self.solarDampThreshold + 0.5 * excess) * 10).rounded() / 10
         }
         let pwsLimit = (o.stationTemperatures?.count ?? 0) >= 2 ? 5.0 : 2.5
         let implausible = o.dataProvider == "NETATMO" && !(abs(o.temperature - current.temperature) <= pwsLimit)
@@ -592,6 +661,10 @@ public extension Forecast {
 
     /// By day, home stations more than this above the forecast are taken to be in the sun.
     static let sunWarmLimit: Double = 2.5
+    /// Under sunny, light-wind conditions, home sensors without radiation shields warm faster.
+    static let solarSunWarmLimit: Double = 1.8
+    static let solarDampThreshold: Double = 1.2
+    static let solarLightWindMaxKmh: Double = 12.0
     /// At night, a home station more than this above the forecast is taken to be by a warm wall.
     static let nightWarmLimit: Double = 4
 

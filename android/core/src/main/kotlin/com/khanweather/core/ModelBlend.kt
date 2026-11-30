@@ -27,7 +27,10 @@ enum class WeatherModel(val raw: String, val displayName: String) {
     denmark("dmi_seamless", "Danish DMI (HARMONIE)"),
     norway("metno_seamless", "MET Norway"),
     japan("jma_seamless", "JMA (Japan)"),
-    swiss("meteoswiss_icon_seamless", "MeteoSwiss (ICON-CH)");
+    swiss("meteoswiss_icon_seamless", "MeteoSwiss (ICON-CH)"),
+    usAI("ncep_aigfs025", "NOAA AI (AIGFS)"),
+    china("cma_grapes_global", "CMA (China Global)"),
+    japanGlobal("jma_gsm", "JMA Global (GSM)");
 
     companion object {
         fun usedForTemperatures(c: Coordinate): WeatherModel =
@@ -99,6 +102,8 @@ object ModelBlend {
         "france" to WeatherModel.france, "netherlands" to WeatherModel.netherlands,
         "denmark" to WeatherModel.denmark, "norway" to WeatherModel.norway,
         "japan" to WeatherModel.japan, "swiss" to WeatherModel.swiss,
+        "usAI" to WeatherModel.usAI, "china" to WeatherModel.china,
+        "japanGlobal" to WeatherModel.japanGlobal,
     )
 
     private fun parseWeights(raw: Map<String, Double>): Map<WeatherModel, Double> = buildMap {
@@ -292,10 +297,10 @@ object ModelBlend {
         WeatherModel.canadaHighRes, WeatherModel.usBlend, WeatherModel.europeHighRes, WeatherModel.swiss -> 0.18
         WeatherModel.usHighRes -> 0.16
         WeatherModel.europe, WeatherModel.japan -> 0.14
-        WeatherModel.germany, WeatherModel.france, WeatherModel.netherlands, WeatherModel.denmark, WeatherModel.norway -> 0.12
-        WeatherModel.canada -> 0.10
+        WeatherModel.germany, WeatherModel.france, WeatherModel.netherlands, WeatherModel.denmark, WeatherModel.norway, WeatherModel.japanGlobal -> 0.12
+        WeatherModel.canada, WeatherModel.china -> 0.10
         WeatherModel.us, WeatherModel.uk, WeatherModel.bestMatch -> 0.08
-        WeatherModel.europeAI -> 0.04
+        WeatherModel.europeAI, WeatherModel.usAI -> 0.04
         WeatherModel.blend -> 0.0
     }
 

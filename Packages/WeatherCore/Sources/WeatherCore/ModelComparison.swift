@@ -25,6 +25,9 @@ public enum WeatherModel: String, CaseIterable, Sendable {
     case norway = "metno_seamless"
     case japan = "jma_seamless"
     case swiss = "meteoswiss_icon_seamless"
+    case usAI = "ncep_aigfs025"
+    case china = "cma_grapes_global"
+    case japanGlobal = "jma_gsm"
 
     public var name: String {
         switch self {
@@ -46,6 +49,9 @@ public enum WeatherModel: String, CaseIterable, Sendable {
         case .norway: return "MET Norway"
         case .japan: return "JMA (Japan)"
         case .swiss: return "MeteoSwiss (ICON-CH)"
+        case .usAI: return "NOAA AI (AIGFS)"
+        case .china: return "CMA (China Global)"
+        case .japanGlobal: return "JMA Global (GSM)"
         }
     }
 

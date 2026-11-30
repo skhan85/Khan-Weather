@@ -246,4 +246,18 @@ class NowcastTest {
             emptyList(), emptyList(), "t", 1794581000.0).applying(pws)
         assertEquals(23.1, f.current.temperature, 0.01)
     }
+
+    @Test fun solarSpikeDampingOnSunnyCalmAfternoon() {
+        val nowT = 1794581000.0
+        val milton = Coordinate(43.513, -79.882)
+        val pws = Observation("3 Netatmo stations in Milton", nowT, 22.3, distanceKm = 0.5,
+            dataProvider = "NETATMO", stationTemperatures = listOf(22.1, 22.3, 22.4))
+        val sunnyCalm = Forecast(milton, "America/Toronto",
+            CurrentConditions(nowT, 20.0, 20.0, FeelsLikeKind.apparent, windSpeed = 6.0, condition = WeatherCondition.clear, isDay = true),
+            emptyList(), emptyList(), "t", nowT)
+        assertEquals(21.8, sunnyCalm.applying(pws).current.temperature, 0.01)
+
+        val hot = pws.copy(temperature = 22.0, stationTemperatures = listOf(21.9, 22.0, 22.2))
+        assertEquals(20.0, sunnyCalm.applying(hot).current.temperature, 0.01)
+    }
 }
