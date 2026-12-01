@@ -30,7 +30,16 @@ jobs:
         run: brew install xcodegen
 
       - name: Test WeatherCore
-        run: swift test --package-path Packages/WeatherCore
+        run: |
+          set -o pipefail
+          rc=0
+          swift test --package-path Packages/WeatherCore 2>&1 | tee build.log || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -E "error:|failed|XCTAssert" build.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$rc"
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate

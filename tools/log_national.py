@@ -27,7 +27,8 @@ IDS = {"canada": "gem_seamless", "canadaHighRes": "gem_hrdps_continental", "us":
        "usHighRes": "gfs_hrrr", "europe": "ecmwf_ifs025", "uk": "ukmo_seamless", "germany": "icon_seamless",
        "europeAI": "ecmwf_aifs025_single", "usBlend": "ncep_nbm_conus", "europeHighRes": "ecmwf_ifs",
        "france": "meteofrance_seamless", "netherlands": "knmi_seamless", "denmark": "dmi_seamless",
-       "norway": "metno_seamless", "japan": "jma_seamless"}
+       "norway": "metno_seamless", "japan": "jma_seamless", "swiss": "meteoswiss_icon_seamless",
+       "usAI": "ncep_aigfs025", "china": "cma_grapes_global", "japanGlobal": "jma_gsm"}
 # ICAO, lat, lon (airport reference points). Family places first: Milton/Oakville/Mississauga
 # (CYYZ, CYHM, CYTZ), Hillsboro/North Plains (KHIO, KPDX), Altamonte Springs (KORL, KSFB, KMCO),
 # London (EGLL, EGLC), Lahore (OPLA).

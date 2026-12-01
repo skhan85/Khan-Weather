@@ -37,7 +37,8 @@ EVERY = int(os.environ.get("NAT_EVERY", "5"))
 DAYS = 6
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Packages", "WeatherCore", "blend-regions.json")
 
-NAMES = dict(sr.NAMES, metno_seamless="norway")
+NAMES = dict(sr.NAMES, metno_seamless="norway", meteoswiss_icon_seamless="swiss",
+             ncep_aigfs025="usAI", jma_gsm="japanGlobal")
 IDS = {v: k for k, v in NAMES.items()}
 
 # Open-Meteo models to try, per region ("*" = everywhere). Probed 2026-11-28 (probe_national.py).
