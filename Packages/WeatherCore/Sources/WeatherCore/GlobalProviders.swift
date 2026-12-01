@@ -599,7 +599,15 @@ public struct WorldObservationProvider: ObservationProvider {
             let filled: [Observation.NeighbourReading]? = await Deadline.run(3) {
                 await withTaskGroup(of: (Int, Double?).self) { group in
                     for (idx, r) in readings.prefix(3).enumerated() {
-                        group.addTask { (idx, r.modelAtStation ?? await model(r.coordinate, r.observedAt)) }
+                        group.addTask {
+                            let val: Double?
+                            if let existing = r.modelAtStation {
+                                val = existing
+                            } else {
+                                val = await model(r.coordinate, r.observedAt)
+                            }
+                            return (idx, val)
+                        }
                     }
                     var updated = Array(readings.prefix(3))
                     for await (idx, val) in group { updated[idx].modelAtStation = val }
