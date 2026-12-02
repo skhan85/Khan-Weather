@@ -614,9 +614,10 @@ private struct RadarMap: UIViewRepresentable {
             coordinator.extrasShown = extras
             coordinator.ringsShown = nil
         }
-        let stationKey = stations.isEmpty ? "" : stations.map { "\($0.lat),\($0.lon),\($0.temperature ?? -999)" }.joined(separator: ";")
+        let stationKey = stations.isEmpty ? "" : stations.map { "\($0.lat),\($0.lon),\($0.temperature ?? -999),\($0.observed ?? 0)" }.joined(separator: ";")
         if coordinator.stationKey != stationKey {
             map.removeAnnotations(coordinator.stationPins)
+            let now = Date().timeIntervalSince1970
             let pins: [MKPointAnnotation] = stations.compactMap { st in
                 guard let temp = st.temperature else { return nil }
                 let a = MKPointAnnotation()
@@ -627,7 +628,19 @@ private struct RadarMap: UIViewRepresentable {
                 } else {
                     a.title = tStr
                 }
-                a.subtitle = st.city ?? "Home station"
+                var details: [String] = []
+                if let src = st.source?.uppercased() {
+                    details.append(src == "WUNDERGROUND" ? "WU" : src == "NETATMO" ? "Netatmo" : src)
+                } else if let city = st.city {
+                    details.append(city)
+                }
+                if let rh = st.humidity { details.append("\(Int(rh.rounded()))% RH") }
+                if let w = st.wind_strength, w > 0 { details.append(WeatherFormat.wind(w)) }
+                if let obs = st.observed {
+                    let mins = max(0, Int((now - obs) / 60))
+                    details.append(mins < 2 ? "just now" : "\(mins)m ago")
+                }
+                a.subtitle = details.isEmpty ? (st.city ?? "Home station") : details.joined(separator: " · ")
                 return a
             }
             map.addAnnotations(pins)

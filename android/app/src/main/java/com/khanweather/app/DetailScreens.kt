@@ -157,6 +157,13 @@ fun SourcesScreen(forecast: Forecast, alerts: List<WeatherAlert>, isSavedPlace: 
                 forecast.radar?.let { Labeled("Radar scan", TimeText.time(it.time, zone)) }
             }
         }
+        ModelBlend.learned(forecast.location)?.let { learned ->
+            Section("Per-place learning", Icons.Filled.AutoGraph, PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(learned.summary, style = style(14.sp), modifier = Modifier.padding(vertical = 4.dp))
+                learned.temperature?.truth?.let { Labeled("Temperature truth", it) }
+                learned.rain?.truth?.let { Labeled("Rain truth", it) }
+            }
+        }
     }
 }
 

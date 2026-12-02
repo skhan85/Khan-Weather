@@ -18,6 +18,7 @@ public struct NetatmoStation: Decodable, Equatable, Sendable {
     public let wind_strength: Double?
     public let wind_angle: Double?
     public let gust_strength: Double?
+    public let source: String?
 }
 
 public struct NetatmoRelayProvider: ObservationProvider {
@@ -123,8 +124,10 @@ public struct NetatmoRelayProvider: ObservationProvider {
         let temperature = median(nearest.compactMap { $0.0.temperature })!
         let wind = fresh.first { $0.0.wind_strength != nil }?.0
         let name = nearest.count == 1 ? "Netatmo station" : "\(nearest.count) Netatmo stations"
+        let sortedTimes = nearest.map(\.2).sorted()
+        let medianTime = sortedTimes[sortedTimes.count / 2]
         var o = Observation(stationName: name + (first.0.city.map { " in \($0)" } ?? ""),
-                            observedAt: nearest.map(\.2).min() ?? first.2,
+                            observedAt: medianTime,
                             temperature: (temperature * 10).rounded() / 10,
                             humidity: median(nearest.compactMap { $0.0.humidity }),
                             windSpeed: wind?.wind_strength, windDirection: wind?.wind_angle,

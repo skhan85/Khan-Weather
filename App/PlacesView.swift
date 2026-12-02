@@ -4,6 +4,7 @@ import WeatherCore
 /// Search for places by name, save them, rename, reorder and delete them.
 struct PlacesView: View {
     @ObservedObject var store: SavedPlacesStore
+    var preview: (SavedPlace) -> (temperature: Double, condition: WeatherCondition, isDay: Bool)? = { _ in nil }
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var results: [SavedPlace] = []
@@ -48,7 +49,9 @@ struct PlacesView: View {
                             store.selectedID = place.id
                             dismiss()
                         } label: {
-                            PlaceRow(place: place, systemImage: store.selectedID == place.id ? "checkmark.circle.fill" : "mappin.circle")
+                            PlaceRow(place: place,
+                                     systemImage: store.selectedID == place.id ? "checkmark.circle.fill" : "mappin.circle",
+                                     preview: preview(place))
                         }
                         .swipeActions(edge: .leading) {
                             Button("Rename") {
@@ -116,6 +119,7 @@ struct PlacesView: View {
 private struct PlaceRow: View {
     let place: SavedPlace
     let systemImage: String
+    var preview: (temperature: Double, condition: WeatherCondition, isDay: Bool)? = nil
 
     var body: some View {
         HStack {
@@ -124,6 +128,17 @@ private struct PlaceRow: View {
                 Text(place.name).foregroundStyle(.primary)
                 if let detail = place.detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let preview {
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: preview.condition.symbolName(isDay: preview.isDay))
+                        .symbolRenderingMode(.multicolor)
+                    Text(WeatherFormat.temperature(preview.temperature))
+                        .font(.body.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
                 }
             }
         }

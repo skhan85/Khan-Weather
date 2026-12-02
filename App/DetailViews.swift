@@ -295,6 +295,18 @@ struct SourcesView: View {
                     }
                 }
             }
+            if let learned = ModelBlend.learned(for: forecast.location) {
+                Section("Per-place learning") {
+                    Text(learned.summary)
+                        .font(.footnote)
+                    if let t = learned.temperature, let truth = t.truth {
+                        LabeledContent("Temperature truth", value: truth)
+                    }
+                    if let r = learned.rain, let truth = r.truth {
+                        LabeledContent("Rain truth", value: truth)
+                    }
+                }
+            }
         }
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)

@@ -506,19 +506,104 @@ object WeatherLoader {
         return copy(hourly = calHours, daily = calDays)
     }
 
-    suspend fun full(target: Coordinate, observed: Observation?, radar: RadarNow?): Forecast = coroutineScope {
+    @Serializable
+    data class RelayBundle(
+        val weights: RelayWeights? = null,
+        val learned: LearnedCorrections? = null,
+        val nowcast: RelayNowcast? = null,
+        val google_hourly: RelayGoogleHourly? = null,
+        val mosmix: RelayMosmixHourly? = null,
+        val reports: ReportsListing? = null,
+    ) {
+        @Serializable
+        data class ReportWire(val id: String, val kind: String, val t: Double, val lat: Double, val lon: Double)
+        @Serializable
+        data class ReportsListing(val reports: List<ReportWire> = emptyList())
+
+        fun parsedReports(): List<ConditionReport>? = reports?.reports?.mapNotNull { w ->
+            val kind = ReportKind.entries.firstOrNull { it.name == w.kind } ?: return@mapNotNull null
+            ConditionReport(w.id, kind, w.t, w.lat, w.lon, mine = false)
+        }
+    }
+
+    data class LoadedBundle(
+        val weights: Map<String, Double>?,
+        val nowcast: RelayNowcast?,
+        val googleHourly: RelayGoogleHourly?,
+        val mosmixHourly: RelayMosmixHourly?,
+        val reports: List<ConditionReport>?,
+    )
+
+    /** Combined relay fetch (`/v1/bundle`) reducing 6 round trips to 1, with RainViewer motion fallback. */
+    suspend fun bundle(
+        target: Coordinate,
+        cold: Boolean = false,
+        allowRadarMotion: Boolean = true,
+        cacheDir: File? = null,
+    ): LoadedBundle? = coroutineScope {
+        val raw = deadline(8.0) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val u = String.format(
+                        Locale.US,
+                        "https://weather-relay.khanofmilton.ca/v1/bundle?lat=%.4f&lon=%.4f&cold=%d&netatmo=0",
+                        target.latitude, target.longitude, if (cold) 1 else 0,
+                    )
+                    val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000; readTimeout = 6000
+                    }
+                    try {
+                        if (conn.responseCode != 200) return@runCatching null
+                        relayJson.decodeFromString(RelayBundle.serializer(), conn.inputStream.bufferedReader().readText())
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()
+            }
+        } ?: return@coroutineScope null
+
+        raw.weights?.let { w ->
+            w.elevation?.let { ModelBlend.setTargetElevation(it, target) }
+            w.diurnal_bias_3h?.takeIf { it.size == 8 }?.let { ModelBlend.setDiurnalBias(it, target) }
+            if (w.weights.isNotEmpty()) ModelBlend.setRegionalWeights(w.weights, target, w.weights_d1, w.weights_d3)
+        }
+        raw.learned?.let { ModelBlend.setLearned(it, target) }
+        cacheDir?.let { ModelBlend.saveCachedState(it) }
+
+        var nc = raw.nowcast
+        if (allowRadarMotion) {
+            val hasEcho = nc?.slots?.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 } == true
+            if (!hasEcho) {
+                val motion = deadline(10.0) { motionNowcast(target) }
+                if (motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
+            }
+        }
+        LoadedBundle(
+            weights = raw.weights?.weights?.takeIf { it.isNotEmpty() },
+            nowcast = nc,
+            googleHourly = raw.google_hourly,
+            mosmixHourly = raw.mosmix,
+            reports = raw.parsedReports(),
+        )
+    }
+
+    suspend fun full(target: Coordinate, observed: Observation?, radar: RadarNow?, cacheDir: File? = null): Forecast = coroutineScope {
+        cacheDir?.let { ModelBlend.loadCachedState(it) }
         val knownTemp = observed?.temperature ?: ObservationMemory.last(target)?.temperature
-        val likelyCold = knownTemp?.let { it <= 4.0 } ?: (kotlin.math.abs(target.latitude) >= 25.0)
-        val ncTask = async { radarNowcast(target, cold = likelyCold) }
-        val weightsTask = async { regionalWeights(target) }
-        val googleTask = async { googleHourly(target) }
-        val mosmixTask = async { mosmixHourly(target) }
-        val base = forecastProvider.forecast(target, regionalWeights = { weightsTask.await() }) { observed?.blendAnchor }
+        val likelyCold = knownTemp?.let { it <= 4.0 } ?: (kotlin.math.abs(target.latitude) >= 35.0)
+        val bundleTask = async { bundle(target, cold = likelyCold, cacheDir = cacheDir) }
+        val base = forecastProvider.forecast(target, regionalWeights = { bundleTask.await()?.weights }) { observed?.blendAnchor }
         observed?.let { ObservationMemory.remember(target, it) }
-        // Same order as the app's main screen, so widgets and saved places match it.
-        val reportsTask = async { deadline(4.0) { Reports.all(target) } }
-        base.applyingMosmixHourly(mosmixTask.await()).applyingGoogleHourly(googleTask.await()).applying(observed).applyingRadar(radar).applyingRadarNowcast(ncTask.await(), radar).calibratingEnsemblePop().agreeingNowWithNowcast()
-            .applyingReports(reportsTask.await() ?: Reports.mine())
+        val b = bundleTask.await()
+        val reports = b?.reports?.let { ConditionReport.merged(Reports.mine(), it) } ?: Reports.mine()
+        base.applyingMosmixHourly(b?.mosmixHourly)
+            .applyingGoogleHourly(b?.googleHourly)
+            .applying(observed)
+            .applyingRadar(radar)
+            .applyingRadarNowcast(b?.nowcast, radar)
+            .calibratingEnsemblePop()
+            .agreeingNowWithNowcast()
+            .applyingReports(reports)
     }
 
     @Serializable

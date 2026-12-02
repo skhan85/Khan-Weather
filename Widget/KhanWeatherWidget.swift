@@ -198,7 +198,7 @@ enum WidgetAlertNotifier {
 }
 
 struct WeatherTimelineProvider: AppIntentTimelineProvider {
-    private let provider = OpenMeteoProvider()
+    private let provider = OpenMeteoProvider(forecastDays: 6)
     private let alerts = WorldAlertProvider()
 
     func placeholder(in context: Context) -> WeatherEntry { .placeholder }
@@ -264,31 +264,29 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
     }
 
     private func load(notify: WidgetAlertNotifications, hyperlocal: Bool, precip: Bool, morning: Bool) async -> Loaded {
+        ModelBlend.loadCachedState()
         // Widgets can't show a permission prompt; they use the last location iOS knows,
         // which works once the app has been granted location access (NSWidgetWantsLocation).
         let known = CLLocationManager().location.map {
             Coordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
         }
         let coordinate = known ?? .fallback
-        async let place = PlaceNameResolver.name(for: coordinate)
+        async let place = Deadline.run(5) { await PlaceNameResolver.name(for: coordinate) }
         // Extras get a hard deadline: if a station or alert service is slow, iOS would otherwise
         // give up on the whole refresh and keep showing an old widget.
         let observations = ObservationSource.provider(hyperlocal: hyperlocal)
         let alerts = self.alerts
         let previous = WidgetObservationMemory.last(near: coordinate)
-        let likelyCold = previous.map { $0.temperature <= 4 } ?? (abs(coordinate.latitude) >= 25)
+        let likelyCold = previous.map { $0.temperature <= 4 } ?? (abs(coordinate.latitude) >= 35)
         async let observed = Deadline.run(8) { try? await observations.observation(near: coordinate) }?
             .smoothed(after: previous)
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
-        async let radarNowcast = RelayExtrasProvider().nowcast(near: coordinate, cold: likelyCold)
+        // Skip client-side RadarMotion PNG tile decoding in the widget extension (~30 MB memory limit).
+        let bundleTask = Task {
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold, allowRadarMotion: false) }
+        }
         async let stormWatch = checkStormIfNeeded(enabled: known != nil && precip, at: coordinate)
-        let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: coordinate) } }
-        async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: coordinate) }
-        async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: coordinate) }
-        // "What's it doing now" reports, this phone's included: the widget can't read the app's
-        // storage, so it gets them back from the relay.
-        async let reports = Deadline.run(4) { await RelayExtrasProvider().reports(near: coordinate) }
         // Only for a real location: the Toronto fallback isn't where the person is.
         if known != nil, let found = await active {
             await WidgetAlertNotifier.notify(found, placeName: await place, setting: notify)
@@ -301,17 +299,18 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             let base = try await provider.forecast(
                 for: coordinate,
                 anchor: { obs?.blendAnchor },
-                regionalWeights: { await weightsTask.value }
+                regionalWeights: { await bundleTask.value?.weights }
             )
             let radar = await radarNow ?? nil
+            let bundle = await bundleTask.value
             let forecast = base
-                .applyingMosmixHourly(await mosmixHourly)
-                .applyingGoogleHourly(await googleHourly)
+                .applyingMosmixHourly(bundle?.mosmixHourly)
+                .applyingGoogleHourly(bundle?.googleHourly)
                 .applying(obs)
                 .applyingRadar(radar)
-                .applyingRadarNowcast(await radarNowcast, radarNow: radar)
+                .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
                 .calibratingEnsemblePop().agreeingNowWithNowcast()
-                .applyingReports(await reports ?? [])
+                .applyingReports(bundle?.reports ?? [])
             WidgetForecastMemory.remember(forecast)
             if known != nil {
                 await WidgetAlertNotifier.notifyHeadsUps(
@@ -348,16 +347,24 @@ enum WidgetRefresh {
 /// The widget's last good forecast, shown when a refresh can't reach the servers. Only used for
 /// the same spot (within about 3 km) and for 3 hours; older than that it says it's unavailable.
 enum WidgetForecastMemory {
-    private static let key = "widgetLastForecast"
+    private static let legacyKey = "widgetLastForecast"
     static let maxAge: TimeInterval = 3 * 3600
 
+    private static var cacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("widget-last-forecast.json")
+    }
+
     static func remember(_ f: Forecast) {
-        guard let data = try? JSONEncoder().encode(f) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        guard let url = cacheURL, let data = try? JSONEncoder().encode(f) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     static func last(near c: Coordinate, now: Date = Date()) -> Forecast? {
-        guard let data = UserDefaults.standard.data(forKey: key),
+        let data = cacheURL.flatMap { try? Data(contentsOf: $0) }
+            ?? UserDefaults.standard.data(forKey: legacyKey)
+        guard let data,
               let f = try? JSONDecoder().decode(Forecast.self, from: data),
               now.timeIntervalSince(f.fetchedAt) < maxAge,
               EnvironmentCanadaProvider.distanceKm(f.location, c) < 3 else { return nil }

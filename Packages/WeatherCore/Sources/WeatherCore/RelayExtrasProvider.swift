@@ -397,9 +397,10 @@ public struct RelayExtrasProvider: Sendable {
     }
     /// The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
     /// where that's missing or shows no rain at all (outside its radars, or the relay is down), the
-    /// app's own radar-motion nowcast from RainViewer (`RadarMotion`).
-    public func nowcast(near c: Coordinate, cold: Bool = false) async -> RelayNowcast? {
+    /// app's own radar-motion nowcast from RainViewer (`RadarMotion`) when `allowRadarMotion` is true.
+    public func nowcast(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayNowcast? {
         let relay = await relayNowcast(near: c, cold: cold)
+        if !allowRadarMotion { return relay }
         if let relay, relay.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) { return relay }
         if let motion = await RadarMotion.nowcast(near: c),
            motion.slots.contains(where: { $0.rain_mmh > 0 }) { return motion }
@@ -488,5 +489,89 @@ public struct RelayExtrasProvider: Sendable {
         guard let url = parts.url, let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5)),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(RelayMosmixHourly.self, from: data)
+    }
+
+    /// Combined response from `/v1/bundle`, fetching weights, learned corrections, nowcast,
+    /// Google/MOSMIX hourly supplements, and nearby family reports in a single round trip.
+    public struct RelayBundle: Sendable {
+        public var weights: [String: Double]?
+        public var learned: LearnedCorrections?
+        public var nowcast: RelayNowcast?
+        public var googleHourly: RelayGoogleHourly?
+        public var mosmixHourly: RelayMosmixHourly?
+        public var reports: [ConditionReport]?
+    }
+
+    public func bundle(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayBundle? {
+        var parts = URLComponents(url: host.appendingPathComponent("v1/bundle"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [
+            URLQueryItem(name: "lat", value: String(format: "%.4f", c.latitude)),
+            URLQueryItem(name: "lon", value: String(format: "%.4f", c.longitude)),
+            URLQueryItem(name: "cold", value: cold ? "1" : "0"),
+            URLQueryItem(name: "netatmo", value: "0"),
+        ]
+        struct WeightsWire: Decodable {
+            let weights: [String: Double]?
+            let weights_d1: [String: Double]?
+            let weights_d3: [String: Double]?
+            let diurnal_bias_3h: [Double]?
+            let elevation: Double?
+        }
+        struct ReportWire: Decodable {
+            let id: String
+            let kind: String
+            let t: Double
+            let lat: Double
+            let lon: Double
+        }
+        struct ReportsWire: Decodable { let reports: [ReportWire] }
+        struct BundleWire: Decodable {
+            let weights: WeightsWire?
+            let learned: LearnedCorrections?
+            let nowcast: RelayNowcast?
+            let google_hourly: RelayGoogleHourly?
+            let mosmix: RelayMosmixHourly?
+            let reports: ReportsWire?
+        }
+        guard let url = parts.url,
+              let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(BundleWire.self, from: data) else { return nil }
+
+        if let w = decoded.weights {
+            if let elev = w.elevation { ModelBlend.setTargetElevation(elev, for: c) }
+            if let reg = w.weights, !reg.isEmpty {
+                ModelBlend.setRegionalWeights(reg, day1: w.weights_d1, day3: w.weights_d3, for: c)
+            }
+            if let bias = w.diurnal_bias_3h, bias.count == 8 {
+                ModelBlend.setDiurnalBias(bias, for: c)
+            }
+        }
+        if let lrn = decoded.learned {
+            ModelBlend.setLearned(lrn, for: c)
+        }
+        Task.detached(priority: .utility) { ModelBlend.saveCachedState() }
+
+        var nc = decoded.nowcast
+        if allowRadarMotion {
+            let hasEcho = nc?.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) ?? false
+            if !hasEcho, let motion = await RadarMotion.nowcast(near: c),
+               motion.slots.contains(where: { $0.rain_mmh > 0 }) {
+                nc = motion
+            }
+        }
+        let parsedReports = decoded.reports?.reports.compactMap { w -> ConditionReport? in
+            guard let kind = ReportKind(rawValue: w.kind) else { return nil }
+            return ConditionReport(id: w.id, kind: kind, time: Date(timeIntervalSince1970: w.t),
+                                   at: Coordinate(latitude: w.lat, longitude: w.lon), mine: false)
+        }
+        return RelayBundle(
+            weights: decoded.weights?.weights,
+            learned: decoded.learned,
+            nowcast: nc,
+            googleHourly: decoded.google_hourly,
+            mosmixHourly: decoded.mosmix,
+            reports: parsedReports
+        )
     }
 }

@@ -544,4 +544,26 @@ final class OpenMeteoProviderTests: XCTestCase {
         XCTAssertGreaterThan(convMean, 2.7)
         XCTAssertLessThan(spikeMean, 1.5)
     }
+
+    func testBaseForecastPlusBlendOverlayMatchesCombinedForecast() async throws {
+        let blend = """
+        {
+          "hourly": { "time": [1762952400, 1762956000],
+                      "temperature_2m_gfs_hrrr": [-5.0, null],
+                      "temperature_2m_ecmwf_ifs025": [-3.0, null],
+                      "apparent_temperature_gfs_hrrr": [-9.0, null] }
+        }
+        """.data(using: .utf8)!
+        let provider = OpenMeteoProvider(loader: { request in
+            let isBlend = request.url!.absoluteString.contains("models=")
+            let body = isBlend ? blend : Self.sample
+            return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let combined = try await provider.forecast(for: .fallback)
+        let base = try await provider.baseForecast(for: .fallback)
+        let overlay = try XCTUnwrap(await provider.blendOverlay(for: .fallback))
+        let progressive = base.applying(overlay)
+        XCTAssertEqual(progressive.current.temperature, combined.current.temperature, accuracy: 0.001)
+        XCTAssertEqual(progressive.hourly.map(\.temperature), combined.hourly.map(\.temperature))
+    }
 }

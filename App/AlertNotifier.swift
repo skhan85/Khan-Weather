@@ -207,6 +207,7 @@ enum AlertNotifier {
     /// One forecast fetch (with hyperlocal radar + nowcast) for rain, frost and morning briefing
     /// at the last known location. Schedules multiple future wet windows up to 24 hours ahead.
     static func checkForecast(provider: OpenMeteoProvider = OpenMeteoProvider(), foreground: Bool = false) async {
+        ModelBlend.loadCachedState()
         let center = UNUserNotificationCenter.current()
         guard rainEnabled || frostEnabled || morningBriefingEnabled, let here = lastLocation else {
             if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
@@ -214,16 +215,15 @@ enum AlertNotifier {
             if !morningBriefingEnabled { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
             return
         }
-        let likelyCold = abs(here.latitude) >= 25
-        let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: here) } }
+        let likelyCold = abs(here.latitude) >= 35
+        let bundleTask = Task {
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: here, cold: likelyCold) }
+        }
         async let radarNow = Deadline.run(5) { try? await ECCCRadarProvider().now(at: here) }
-        async let radarNowcast = Deadline.run(4) { await RelayExtrasProvider().nowcast(near: here, cold: likelyCold) }
-        async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: here) }
-        async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: here) }
         guard let base = try? await provider.forecast(
             for: here,
             anchor: { nil },
-            regionalWeights: { await weightsTask.value }
+            regionalWeights: { await bundleTask.value?.weights }
         ) else {
             if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
             if !frostEnabled { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
@@ -231,11 +231,12 @@ enum AlertNotifier {
             return
         }
         let radar = await radarNow ?? nil
+        let bundle = await bundleTask.value
         let forecast = base
-            .applyingMosmixHourly(await mosmixHourly)
-            .applyingGoogleHourly(await googleHourly)
+            .applyingMosmixHourly(bundle?.mosmixHourly)
+            .applyingGoogleHourly(bundle?.googleHourly)
             .applyingRadar(radar)
-            .applyingRadarNowcast(await radarNowcast, radarNow: radar)
+            .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
         await planHeadsUps(using: forecast, foreground: foreground)

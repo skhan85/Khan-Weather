@@ -37,6 +37,80 @@ public enum ModelBlend {
     nonisolated(unsafe) private static var _diurnalBias: [String: [Double]] = [:]
     nonisolated(unsafe) private static var _learned: [String: LearnedCorrections] = [:]
     nonisolated(unsafe) private static var _targetElevation: [String: Double] = [:]
+    nonisolated(unsafe) private static var _diskLoaded = false
+
+    private struct PersistedState: Codable {
+        var regional: [String: [String: Double]] = [:]
+        var regionalDay1: [String: [String: Double]] = [:]
+        var regionalDay3: [String: [String: Double]] = [:]
+        var diurnalBias: [String: [Double]] = [:]
+        var learned: [String: LearnedCorrections] = [:]
+        var targetElevation: [String: Double] = [:]
+    }
+
+    private static var diskCacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("model-blend-state.json")
+    }
+
+    /// Loads persisted elevation, regional weights, diurnal biases, and learned corrections once on startup
+    /// so cold-start `baseForecast` already has the spot's DEM elevation before the relay responds.
+    public static func loadCachedState() {
+        lock.lock()
+        let already = _diskLoaded
+        _diskLoaded = true
+        lock.unlock()
+        guard !already, let url = diskCacheURL, let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
+        lock.lock()
+        for (k, v) in state.regional where _regional[k] == nil {
+            let parsed = parseWeights(v)
+            if !parsed.isEmpty { _regional[k] = parsed }
+        }
+        for (k, v) in state.regionalDay1 where _regionalDay1[k] == nil {
+            let parsed = parseWeights(v)
+            if !parsed.isEmpty { _regionalDay1[k] = parsed }
+        }
+        for (k, v) in state.regionalDay3 where _regionalDay3[k] == nil {
+            let parsed = parseWeights(v)
+            if !parsed.isEmpty { _regionalDay3[k] = parsed }
+        }
+        for (k, v) in state.diurnalBias where _diurnalBias[k] == nil && v.count == 8 {
+            _diurnalBias[k] = v
+        }
+        for (k, v) in state.learned where _learned[k] == nil {
+            _learned[k] = v
+        }
+        for (k, v) in state.targetElevation where _targetElevation[k] == nil && v.isFinite {
+            _targetElevation[k] = v
+        }
+        lock.unlock()
+    }
+
+    /// Persists the current ModelBlend caches to disk asynchronously.
+    public static func saveCachedState() {
+        guard let url = diskCacheURL else { return }
+        func encodeMap(_ m: [String: [WeatherModel: Double]]) -> [String: [String: Double]] {
+            m.mapValues { inner in
+                Dictionary(uniqueKeysWithValues: inner.compactMap { model, w in
+                    modelKeyMap.first(where: { $0.value == model }).map { ($0.key, w) }
+                })
+            }
+        }
+        lock.lock()
+        let state = PersistedState(
+            regional: encodeMap(_regional),
+            regionalDay1: encodeMap(_regionalDay1),
+            regionalDay3: encodeMap(_regionalDay3),
+            diurnalBias: _diurnalBias,
+            learned: _learned,
+            targetElevation: _targetElevation
+        )
+        lock.unlock()
+        if let data = try? JSONEncoder().encode(state) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 
     private static let synopticModels: Set<WeatherModel> = [
         .europeAI, .europe, .germany, .canada, .us, .uk,
@@ -481,11 +555,16 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
         }
     }
     public struct Rain: Codable, Equatable, Sendable {
+        public struct Timing: Codable, Equatable, Sendable {
+            public var best_shift_h: Int?
+            public var note: String?
+        }
         public var enabled: Bool
         public var pop_factor: Double?
         public var brier_raw: Double?
         public var brier_learned: Double?
         public var wet_hours: Int?
+        public var timing: Timing?
         public var truth: String?
     }
     public var status: String?
@@ -512,6 +591,10 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
         if let r = rain, r.enabled, let f = r.pop_factor {
             parts.append(f < 1 ? "rain came less often than the chance said, so chances here are scaled down"
                                : "rain came more often than the chance said, so chances here are scaled up")
+        }
+        if let shift = rain?.timing?.best_shift_h, shift != 0 {
+            let dir = shift > 0 ? "later" : "earlier"
+            parts.append("rain here tends to arrive ~\(abs(shift)) h \(dir) than forecast")
         }
         if parts.isEmpty {
             return d < 10 ? "Learning this place: \(d) of 10 days so far. Nothing is corrected until it proves itself."

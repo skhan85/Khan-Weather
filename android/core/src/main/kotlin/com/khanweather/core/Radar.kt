@@ -108,7 +108,7 @@ class ECCCRadarProvider(private val loader: HttpLoader = defaultLoader) {
     }
 
     companion object {
-        fun covers(c: Coordinate): Boolean = c.latitude in 33.0..75.0 && c.longitude in -145.0..-50.0
+        fun covers(c: Coordinate): Boolean = c.latitude in 24.0..70.0 && c.longitude in -168.0..-50.0
 
         /** Wider than one 1 km pixel, narrower than any real band of rain or snow. */
         const val neighbourOffsetKm = 2.0

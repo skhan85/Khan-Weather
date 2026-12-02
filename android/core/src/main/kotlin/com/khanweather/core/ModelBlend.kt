@@ -2,6 +2,10 @@
 
 package com.khanweather.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -415,5 +419,67 @@ object ModelBlend {
         if (openMeteo == null) return share.rnd()
         val w = if (dayIndex <= 1) 0.75 else 0.5
         return ((1 - w) * openMeteo + w * share).rnd()
+    }
+
+    @Serializable
+    private data class PersistedState(
+        val regional: Map<String, Map<String, Double>> = emptyMap(),
+        val regionalDay1: Map<String, Map<String, Double>> = emptyMap(),
+        val regionalDay3: Map<String, Map<String, Double>> = emptyMap(),
+        val diurnalBias: Map<String, List<Double>> = emptyMap(),
+        val learned: Map<String, LearnedCorrections> = emptyMap(),
+        val targetElevation: Map<String, Double> = emptyMap(),
+    )
+
+    private val diskLoaded = AtomicBoolean(false)
+    private val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val reverseModelKeyMap by lazy { modelKeyMap.entries.associate { (k, v) -> v to k } }
+
+    fun loadCachedState(cacheDir: File) {
+        if (!diskLoaded.compareAndSet(false, true)) return
+        val state = runCatching {
+            val f = File(cacheDir, "model-blend-state.json")
+            if (!f.exists()) return
+            cacheJson.decodeFromString(PersistedState.serializer(), f.readText())
+        }.getOrNull() ?: return
+        state.regional.forEach { (k, v) ->
+            if (!regional.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regional = regional + (k to it) }
+        }
+        state.regionalDay1.forEach { (k, v) ->
+            if (!regionalDay1.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (k to it) }
+        }
+        state.regionalDay3.forEach { (k, v) ->
+            if (!regionalDay3.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (k to it) }
+        }
+        state.diurnalBias.forEach { (k, v) ->
+            if (!diurnalBiasMap.containsKey(k) && v.size == 8) diurnalBiasMap = diurnalBiasMap + (k to v)
+        }
+        state.learned.forEach { (k, v) ->
+            if (!learnedMap.containsKey(k)) learnedMap = learnedMap + (k to v)
+        }
+        state.targetElevation.forEach { (k, v) ->
+            if (!targetElevationMap.containsKey(k) && v.isFinite()) targetElevationMap = targetElevationMap + (k to v)
+        }
+    }
+
+    fun saveCachedState(cacheDir: File) {
+        fun encodeMap(m: Map<String, Map<WeatherModel, Double>>): Map<String, Map<String, Double>> =
+            m.mapValues { (_, inner) ->
+                inner.entries.mapNotNull { (model, w) -> reverseModelKeyMap[model]?.let { it to w } }.toMap()
+            }
+        runCatching {
+            val state = PersistedState(
+                regional = encodeMap(regional),
+                regionalDay1 = encodeMap(regionalDay1),
+                regionalDay3 = encodeMap(regionalDay3),
+                diurnalBias = diurnalBiasMap,
+                learned = learnedMap,
+                targetElevation = targetElevationMap,
+            )
+            val f = File(cacheDir, "model-blend-state.json")
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(cacheJson.encodeToString(PersistedState.serializer(), state))
+            tmp.renameTo(f)
+        }
     }
 }

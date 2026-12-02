@@ -180,8 +180,8 @@ fun ForecastList(
     }
 }
 
-/** Environment Canada's mosaic covers Canada and the northern US. */
-fun radarCovers(c: Coordinate) = c.latitude in 35.0..75.0 && c.longitude in -145.0..-50.0
+/** Environment Canada's North American mosaic covers Canada and the continental US/Alaska. */
+fun radarCovers(c: Coordinate) = c.latitude in 24.0..70.0 && c.longitude in -168.0..-50.0
 
 @Composable
 fun NoteRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {

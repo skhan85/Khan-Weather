@@ -39,20 +39,32 @@ public struct OpenMeteoProvider: ForecastProvider {
     public func forecast(for coordinate: Coordinate,
                          anchor: @escaping @Sendable () async -> ModelBlend.Anchor?,
                          regionalWeights: (@Sendable () async -> [String: Double]?)? = nil) async throws -> Forecast {
-        // Temperatures are a weighted blend of several models (see ModelBlend), with weights for
-        // the part of the world the spot is in (BlendRegion). Where the blend didn't beat
-        // Open-Meteo's own best match, best match stays.
-        async let blended = Self.usesBlend(coordinate)
-            ? blendedTemperatures(for: coordinate, anchor: anchor, regionalWeights: regionalWeights)
-            : nil
+        async let blended = blendOverlay(for: coordinate, anchor: anchor, regionalWeights: regionalWeights)
+        let forecast = try await baseForecast(for: coordinate)
+        guard let temps = await blended else { return forecast }
+        return forecast.applying(temps)
+    }
+
+    /// Fetches only Open-Meteo's primary `best_match` forecast so the UI can show it immediately
+    /// while `blendOverlay` downloads and scores the multi-model ensemble in parallel.
+    public func baseForecast(for coordinate: Coordinate) async throws -> Forecast {
         let request = URLRequest(url: url(for: coordinate), timeoutInterval: 20)
         let (data, response) = try await loader(request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw ForecastError.httpStatus(http.statusCode)
         }
-        let forecast = try Self.parse(data, fetchedAt: Date(), coordinate: coordinate)
-        guard let temps = await blended else { return forecast }
-        return forecast.applying(temps)
+        return try Self.parse(data, fetchedAt: Date(), coordinate: coordinate)
+    }
+
+    /// Returns the multi-model blend overlay when the spot's region uses it, or nil otherwise.
+    public func blendOverlay(for coordinate: Coordinate,
+                             anchor: @escaping @Sendable () async -> ModelBlend.Anchor? = { nil },
+                             regionalWeights: (@Sendable () async -> [String: Double]?)? = nil) async -> ModelTemperatures? {
+        // Temperatures are a weighted blend of several models (see ModelBlend), with weights for
+        // the part of the world the spot is in (BlendRegion). Where the blend didn't beat
+        // Open-Meteo's own best match, best match stays.
+        guard Self.usesBlend(coordinate) else { return nil }
+        return await blendedTemperatures(for: coordinate, anchor: anchor, regionalWeights: regionalWeights)
     }
 
     /// Whether the spot's region uses the blend (it scored better than best match there).
@@ -122,8 +134,8 @@ public struct OpenMeteoProvider: ForecastProvider {
     }
 
     /// Blended temperatures keyed by hour, to lay over the default forecast.
-    struct ModelTemperatures {
-        struct Hour {
+    public struct ModelTemperatures: Sendable {
+        struct Hour: Sendable {
             var temperature: Double
             var feelsLike: Double?
             var low: Double
@@ -583,7 +595,7 @@ public struct OpenMeteoProvider: ForecastProvider {
     }
 }
 
-extension Forecast {
+public extension Forecast {
     /// Swaps in blended temperatures wherever they cover an hour, then recomputes each fully
     /// covered day's high and low from those hours (Open-Meteo builds its daily values the same way).
     func applying(_ temps: OpenMeteoProvider.ModelTemperatures) -> Forecast {
@@ -691,7 +703,7 @@ extension Forecast {
 
     /// The blended temperature at `time`, read between the two hours around it; nil when the
     /// blend doesn't cover both.
-    static func blendedTemperature(_ temps: OpenMeteoProvider.ModelTemperatures, at time: Date) -> Double? {
+    internal static func blendedTemperature(_ temps: OpenMeteoProvider.ModelTemperatures, at time: Date) -> Double? {
         let epoch = time.timeIntervalSince1970
         let start = Int(floor(epoch / 3600)) * 3600
         guard let a = temps.hourly[start]?.temperature else { return nil }

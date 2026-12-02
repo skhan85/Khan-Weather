@@ -121,22 +121,36 @@ final class WeatherViewModel: ObservableObject {
     /// Older than this, a cached forecast isn't shown while switching.
     private let cacheAge: TimeInterval = 45 * 60
     /// The last good forecast per place, kept as a file in Caches (a 10-day forecast is too big
-    /// for UserDefaults, which loads whole at launch). Shown when loading fails, for up to 6 hours.
-    private static func diskCacheURL(_ key: UUID?) -> URL? {
+    /// for UserDefaults, which loads whole at launch). Shown immediately on cold launch (rolled
+    /// forward) and when loading fails, for up to 6 hours.
+    private struct DiskSnapshot: Codable, Sendable {
+        var forecast: Forecast
+        var name: String?
+        var alerts: [WeatherAlert]
+        var airQuality: AirQuality?
+    }
+
+    private nonisolated static func diskCacheURL(_ key: UUID?) -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("forecast-\(key?.uuidString ?? "current").json")
     }
 
-    private static func saveDiskCache(_ forecast: Forecast, for key: UUID?) {
-        guard let url = diskCacheURL(key), let data = try? JSONEncoder().encode(forecast) else { return }
+    private nonisolated static func saveDiskCache(_ snap: DiskSnapshot, for key: UUID?) {
+        guard let url = diskCacheURL(key), let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
-    private static func loadDiskCache(for key: UUID?, maxAge: TimeInterval = 6 * 3600) -> Forecast? {
-        guard let url = diskCacheURL(key), let data = try? Data(contentsOf: url),
-              let forecast = try? JSONDecoder().decode(Forecast.self, from: data),
-              Date().timeIntervalSince(forecast.fetchedAt) < maxAge else { return nil }
-        return forecast
+    private nonisolated static func loadDiskCache(for key: UUID?, maxAge: TimeInterval = 6 * 3600) -> DiskSnapshot? {
+        guard let url = diskCacheURL(key), let data = try? Data(contentsOf: url) else { return nil }
+        if let snap = try? JSONDecoder().decode(DiskSnapshot.self, from: data),
+           Date().timeIntervalSince(snap.forecast.fetchedAt) < maxAge {
+            return snap
+        }
+        if let forecast = try? JSONDecoder().decode(Forecast.self, from: data),
+           Date().timeIntervalSince(forecast.fetchedAt) < maxAge {
+            return DiskSnapshot(forecast: forecast, name: nil, alerts: [], airQuality: nil)
+        }
+        return nil
     }
 
     /// Clears the copies the first version kept in UserDefaults.
@@ -158,6 +172,7 @@ final class WeatherViewModel: ObservableObject {
 
     private func load(place: SavedPlace?, allowLocationFollowUp: Bool) async {
         _ = Self.dropOldDiskCache
+        ModelBlend.loadCachedState()
         generation += 1
         let gen = generation
         let key = place?.id
@@ -173,13 +188,14 @@ final class WeatherViewModel: ObservableObject {
                 placeName = snap.name
                 alerts = snap.alerts
                 airQuality = snap.airQuality
-            } else if let cached = Self.loadDiskCache(for: key, maxAge: 2 * 3600) {
-                let shown = Date().timeIntervalSince(cached.fetchedAt) < cacheAge ? cached : cached.rolledForward()
+            } else if let cached = Self.loadDiskCache(for: key, maxAge: 6 * 3600) {
+                let shown = Date().timeIntervalSince(cached.forecast.fetchedAt) < cacheAge
+                    ? cached.forecast : cached.forecast.rolledForward()
                 state = .loaded(shown)
                 showingStaleDiskCache = true
-                placeName = place?.name
-                alerts = []
-                airQuality = nil
+                placeName = place?.name ?? cached.name
+                alerts = cached.alerts
+                airQuality = cached.airQuality
             } else {
                 state = .loading
                 placeName = place?.name
@@ -215,7 +231,7 @@ final class WeatherViewModel: ObservableObject {
         let spot = Self.spotKey(target)
         let previous = lastObservation[spot]
         let knownTemp = previous?.temperature ?? cache[key]?.forecast.current.temperature
-        let likelyCold = knownTemp.map { $0 <= 4 } ?? (abs(target.latitude) >= 25)
+        let likelyCold = knownTemp.map { $0 <= 4 } ?? (abs(target.latitude) >= 35)
 
         // Everything starts at once. Cap the anchor wait inside OpenMeteoProvider at 1.5s so slow
         // stations never stall the initial forecast, while `observedTask` finishes up to 8s total (home stations get one quick retry).
@@ -227,7 +243,6 @@ final class WeatherViewModel: ObservableObject {
                 ConditionReportStore.add(ConditionReport(kind: demo, time: Date().addingTimeInterval(-240), at: target))
             }
         }
-        let reportsTask = Task { await Deadline.run(4) { await RelayExtrasProvider().reports(near: target) } }
         let nameTask = Task { await Self.name(for: place, at: target) }
         let observedTask = Task {
             await Deadline.run(8) { try? await observations.observation(near: target) }?
@@ -238,95 +253,138 @@ final class WeatherViewModel: ObservableObject {
                 ? (await Deadline.run(6) { try? await ECCCRadarProvider().now(at: target) } ?? nil)
                 : nil
         }
-        let nowcastTask = Task { await RelayExtrasProvider().nowcast(near: target, cold: likelyCold) }
-        let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
-        let googleTask = Task { await Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) } }
-        let mosmixTask = Task { await Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: target) } }
+        let bundleTask = Task {
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) }
+        }
         let alertsTask = Task { try? await alertProvider.alerts(near: target) }
         let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
         let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
 
-        let base: Forecast
+        let om = provider as? OpenMeteoProvider
+        let blendTask: Task<OpenMeteoProvider.ModelTemperatures?, Never>? = om.map { provider in
+            Task {
+                await provider.blendOverlay(
+                    for: target,
+                    anchor: { await Deadline.run(1.5) { await observedTask.value?.blendAnchor } },
+                    regionalWeights: { await bundleTask.value?.weights }
+                )
+            }
+        }
+
+        let rawBase: Forecast
         do {
-            func fetch() async throws -> Forecast {
-                if let om = provider as? OpenMeteoProvider {
-                    return try await om.forecast(
-                        for: target,
-                        anchor: { await Deadline.run(1.5) { await observedTask.value?.blendAnchor } },
-                        regionalWeights: { await weightsTask.value }
-                    )
-                }
+            func fetchBase() async throws -> Forecast {
+                if let om { return try await om.baseForecast(for: target) }
                 return try await provider.forecast(for: target)
             }
             do {
-                base = try await fetch()
+                rawBase = try await fetchBase()
             } catch {
                 // Right after launch the network is often not quite up yet; one retry before
                 // leaving the old forecast on screen.
                 try await Task.sleep(nanoseconds: 2_000_000_000)
-                guard gen == generation else { return }
-                base = try await fetch()
+                guard gen == generation else { blendTask?.cancel(); return }
+                rawBase = try await fetchBase()
             }
         } catch {
+            blendTask?.cancel()
             guard gen == generation else { return }
             // Keep showing the last good forecast if we have one.
             if case .loaded = state { return }
             if let cached = Self.loadDiskCache(for: key) {
-                state = .loaded(cached.rolledForward())
+                state = .loaded(cached.forecast.rolledForward())
+                placeName = place?.name ?? cached.name
+                alerts = cached.alerts
+                airQuality = cached.airQuality
                 return
             }
             state = .failed(error.localizedDescription)
             return
         }
-        guard gen == generation else { return }
-        // First paint: show model forecast immediately (always replacing stale cold disk cache).
-        if case .loaded = state, !showingStaleDiskCache {} else {
-            show(base.calibratingEnsemblePop().agreeingNowWithNowcast())
+        guard gen == generation else { blendTask?.cancel(); return }
+        // First paint: dismiss the loading screen as soon as the fast primary forecast arrives,
+        // without waiting on the multi-model blend, station anchor, or relay weights.
+        if case .loaded = state {} else {
+            show(rawBase.calibratingEnsemblePop().agreeingNowWithNowcast())
         }
 
-        // Apply station reading as soon as it arrives—without waiting on radar, nowcast, or Google.
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
-                let name = await nameTask.value ?? fallbackName
-                guard gen == self.generation else { return }
-                if name != nil || self.placeName == nil { self.placeName = name }
-            }
-            group.addTask { @MainActor in
-                // If the alert service didn't answer, keep the last list for this place rather than hide a warning.
-                guard let fresh = await alertsTask.value, gen == self.generation else { return }
-                self.alerts = fresh
-            }
-            group.addTask { @MainActor in
-                guard let fresh = await airTask.value, gen == self.generation else { return }
-                self.airQuality = fresh
-            }
-            group.addTask { @MainActor in
-                guard let fresh = await normalsTask.value, gen == self.generation else { return }
-                self.normals = fresh
-            }
-            group.addTask { @MainActor in
-                let observed = await observedTask.value
-                let nearbyReports = await reportsTask.value
-                guard gen == self.generation else { return }
-                if let nearbyReports { self.relayReports = nearbyReports }
-                if let observed {
-                    self.lastObservation[spot] = observed
-                    self.show(base.applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
+        // Apply multi-model blend, station reading, radar, and supplements progressively as each arrives,
+        // without blocking radar or hourly supplements behind a slow station lookup.
+        enum ProgressiveStep: Sendable {
+            case name(String?)
+            case alerts([WeatherAlert]?)
+            case air(AirQuality?)
+            case normals(ClimateNormals?)
+            case blend(OpenMeteoProvider.ModelTemperatures?)
+            case obs(Observation?)
+            case bundle(RelayExtrasProvider.RelayBundle?)
+            case radar(RadarNow?)
+        }
+
+        var currentBase = rawBase
+        var currentObs: Observation? = nil
+        var currentBundle: RelayExtrasProvider.RelayBundle? = nil
+        var currentRadar: RadarNow? = nil
+        func recomputeAndShow() {
+            let composed = currentBase
+                .applyingMosmixHourly(currentBundle?.mosmixHourly)
+                .applyingGoogleHourly(currentBundle?.googleHourly)
+                .applying(currentObs)
+                .applyingRadar(currentRadar)
+                .applyingRadarNowcast(currentBundle?.nowcast, radarNow: currentRadar)
+                .calibratingEnsemblePop()
+                .agreeingNowWithNowcast()
+            self.show(composed)
+        }
+
+        await withTaskGroup(of: ProgressiveStep.self) { group in
+            group.addTask { .name(await nameTask.value) }
+            group.addTask { .alerts(await alertsTask.value) }
+            group.addTask { .air(await airTask.value) }
+            group.addTask { .normals(await normalsTask.value) }
+            group.addTask { .blend(await blendTask?.value) }
+            group.addTask { .obs(await observedTask.value) }
+            group.addTask { .bundle(await bundleTask.value) }
+            group.addTask { .radar(await radarTask.value) }
+
+            for await step in group {
+                guard gen == self.generation else { continue }
+                switch step {
+                case .name(let resolved):
+                    let name = resolved ?? fallbackName
+                    if name != nil || self.placeName == nil { self.placeName = name }
+                case .alerts(let fresh):
+                    // If the alert service didn't answer, keep the last list for this place rather than hide a warning.
+                    if let fresh { self.alerts = fresh }
+                case .air(let fresh):
+                    if let fresh { self.airQuality = fresh }
+                case .normals(let fresh):
+                    if let fresh { self.normals = fresh }
+                case .blend(let temps):
+                    if let temps {
+                        currentBase = rawBase.applying(temps)
+                        recomputeAndShow()
+                    } else if showingStaleDiskCache {
+                        recomputeAndShow()
+                    }
+                case .obs(let observed):
+                    if let observed {
+                        self.lastObservation[spot] = observed
+                        currentObs = observed
+                        recomputeAndShow()
+                    }
+                case .bundle(let bundle):
+                    if let bundle {
+                        if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
+                        currentBundle = bundle
+                        recomputeAndShow()
+                    }
+                case .radar(let radar):
+                    if let radar {
+                        currentRadar = radar
+                        recomputeAndShow()
+                    }
                 }
-                let googleHourly = await googleTask.value
-                let mosmixHourly = await mosmixTask.value
-                guard gen == self.generation else { return }
-                if googleHourly != nil || mosmixHourly != nil {
-                    self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
-                }
-                let radar = await radarTask.value
-                guard gen == self.generation else { return }
-                if radar != nil {
-                    self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).calibratingEnsemblePop().agreeingNowWithNowcast())
-                }
-                let radarNowcast = await nowcastTask.value
-                guard gen == self.generation else { return }
-                self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radarNow: radar).calibratingEnsemblePop().agreeingNowWithNowcast())
             }
         }
         guard gen == generation, case .loaded(let shown) = state else { return }
@@ -334,7 +392,8 @@ final class WeatherViewModel: ObservableObject {
         #if canImport(WidgetKit)
         if place == nil { WidgetCenter.shared.reloadAllTimelines() }
         #endif
-        Self.saveDiskCache(shown, for: key)
+        let diskSnap = DiskSnapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality)
+        Task.detached(priority: .utility) { Self.saveDiskCache(diskSnap, for: key) }
 
         if let fresh = await freshCoordTask?.value, gen == generation {
             onCurrentLocation?(fresh)
@@ -342,6 +401,19 @@ final class WeatherViewModel: ObservableObject {
                 await load(place: nil, allowLocationFollowUp: false)
             }
         }
+    }
+
+    /// Cached temperature & sky condition for a saved place, for quick preview rows in PlacesView.
+    func cachedPreview(for place: SavedPlace) -> (temperature: Double, condition: WeatherCondition, isDay: Bool)? {
+        if let snap = cache[place.id], Date().timeIntervalSince(snap.at) < 2 * 3600 {
+            let c = snap.forecast.current
+            return (c.temperature, c.condition, c.isDay)
+        }
+        if let disk = Self.loadDiskCache(for: place.id, maxAge: 6 * 3600) {
+            let c = disk.forecast.rolledForward().current
+            return (c.temperature, c.condition, c.isDay)
+        }
+        return nil
     }
 
     /// Fetches saved places in the background so the first switch to each one is instant.
@@ -352,16 +424,12 @@ final class WeatherViewModel: ObservableObject {
             let target = place.coordinate
             let spot = Self.spotKey(target)
             let knownTemp = lastObservation[spot]?.temperature ?? cache[place.id]?.forecast.current.temperature
-            let likelyCold = knownTemp.map { $0 <= 4 } ?? (abs(target.latitude) >= 25)
+            let likelyCold = knownTemp.map { $0 <= 4 } ?? (abs(target.latitude) >= 35)
             let provider = self.provider, alertProvider = self.alertProvider
             let observations = currentObservationProvider()
             async let observed = Deadline.run(8) { try? await observations.observation(near: target) }
             async let radar = ECCCRadarProvider.covers(target) ? (try? ECCCRadarProvider().now(at: target)) : nil
-            async let nowcast = RelayExtrasProvider().nowcast(near: target, cold: likelyCold)
-            async let nearbyReports = RelayExtrasProvider().reports(near: target)
-            let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
-            async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) }
-            async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: target) }
+            let bundleTask = Task { await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) } }
             async let fetchedAlerts = try? alertProvider.alerts(near: target)
             async let air = try? AirQualityProvider().airQuality(at: target)
             let obs = await observed
@@ -370,16 +438,17 @@ final class WeatherViewModel: ObservableObject {
                 base = try? await om.forecast(
                     for: target,
                     anchor: { obs?.blendAnchor },
-                    regionalWeights: { await weightsTask.value }
+                    regionalWeights: { await bundleTask.value?.weights }
                 )
             } else {
                 base = try? await provider.forecast(for: target)
             }
             guard let base else { continue }
             let radarNow = await radar ?? nil
-            let full = base.applyingMosmixHourly(await mosmixHourly).applyingGoogleHourly(await googleHourly).applying(obs).applyingRadar(radarNow)
-                .applyingRadarNowcast(await nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
-                .applyingReports(await nearbyReports)
+            let bundle = await bundleTask.value
+            let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
+                .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
+                .applyingReports(bundle?.reports ?? [])
             let snap = Snapshot(forecast: full, name: place.name, alerts: await fetchedAlerts ?? [],
                                 airQuality: await air, at: Date())
             // Don't overwrite a fresher entry from a refresh that ran meanwhile.

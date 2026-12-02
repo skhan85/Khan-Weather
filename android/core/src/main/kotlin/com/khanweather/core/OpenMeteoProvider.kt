@@ -27,12 +27,25 @@ class OpenMeteoProvider(
         regionalWeights: (suspend () -> Map<String, Double>?)? = null,
         anchor: suspend () -> ModelBlend.Anchor? = { null },
     ): Forecast = coroutineScope {
-        val blended = if (usesBlend(coordinate)) async { blendedTemperatures(coordinate, regionalWeights, anchor) } else null
-        val data = loader.fetch(url(coordinate), timeoutSeconds = 20)
-        val forecast = parse(data, nowEpoch(), coordinate)
-        val temps = blended?.await() ?: return@coroutineScope forecast
+        val blended = async { blendOverlay(coordinate, regionalWeights, anchor) }
+        val forecast = baseForecast(coordinate)
+        val temps = blended.await() ?: return@coroutineScope forecast
         forecast.applying(temps)
     }
+
+    /** Fetches only Open-Meteo's primary `best_match` forecast so the UI can show it immediately. */
+    suspend fun baseForecast(coordinate: Coordinate): Forecast {
+        val data = loader.fetch(url(coordinate), timeoutSeconds = 20)
+        return parse(data, nowEpoch(), coordinate)
+    }
+
+    /** Returns the multi-model blend overlay when the spot's region uses it, or null otherwise. */
+    suspend fun blendOverlay(
+        coordinate: Coordinate,
+        regionalWeights: (suspend () -> Map<String, Double>?)? = null,
+        anchor: suspend () -> ModelBlend.Anchor? = { null },
+    ): ModelTemperatures? =
+        if (usesBlend(coordinate)) blendedTemperatures(coordinate, regionalWeights, anchor) else null
 
     /**
      * Blended hourly temperatures; null if the request fails, so the default stays. If the

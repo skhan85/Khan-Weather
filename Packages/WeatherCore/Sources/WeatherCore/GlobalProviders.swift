@@ -687,13 +687,25 @@ public struct WorldAlertProvider: AlertProvider {
     }
 
     public func alerts(near coordinate: Coordinate) async throws -> [WeatherAlert] {
-        var all: [WeatherAlert] = []
-        var failures = 0
-        for p in providers {
-            do { all += try await p.alerts(near: coordinate) } catch { failures += 1 }
+        let count = providers.count
+        guard count > 0 else { return [] }
+        let (all, failures) = await withTaskGroup(of: [WeatherAlert]?.self) { group in
+            for p in providers {
+                group.addTask { try? await p.alerts(near: coordinate) }
+            }
+            var collected: [WeatherAlert] = []
+            var failed = 0
+            for await res in group {
+                if let res {
+                    collected += res
+                } else {
+                    failed += 1
+                }
+            }
+            return (collected, failed)
         }
         // Only report failure when every service failed, so the app keeps its last list.
-        if failures == providers.count { throw ForecastError.missingData("alerts") }
+        if failures == count { throw ForecastError.missingData("alerts") }
         return all.sorted { $0.kind < $1.kind }
     }
 }

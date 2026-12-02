@@ -1,5 +1,4 @@
 import SwiftUI
-import WidgetKit
 import WeatherCore
 
 struct ContentView: View {
@@ -64,7 +63,7 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.5), value: stateKey)
+            .animation(.easeInOut(duration: 0.2), value: stateKey)
             .skyBackground(sky.condition, isDay: sky.isDay)
             .tint(.white)
             .navigationTitle("Khan Weather")
@@ -106,7 +105,7 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: $showingPlaces) {
-                PlacesView(store: places)
+                PlacesView(store: places) { model.cachedPreview(for: $0) }
                     .tint(.blue)
             }
             .sheet(isPresented: $showingSettings) {
@@ -153,7 +152,6 @@ struct ContentView: View {
         // After a failed load, skip the widget reload and prefetch: more requests would only add to a 429.
         guard case .loaded(let f) = model.state else { return }
         if places.selected == nil { await AlertNotifier.planHeadsUps(using: f, foreground: true) }
-        WidgetCenter.shared.reloadAllTimelines()
         // Warm up the saved places so the first switch to one is quick.
         Task { await model.prefetch(places.places) }
     }

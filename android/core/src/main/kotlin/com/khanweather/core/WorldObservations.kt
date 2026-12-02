@@ -101,9 +101,11 @@ class NetatmoRelayProvider(
             val wind = fresh.firstOrNull { it.first.wind != null }?.first
             val name = if (nearest.size == 1) "Netatmo station" else "${nearest.size} Netatmo stations"
             val gauges = within.mapNotNull { it.first.rain }
+            val sortedTimes = nearest.map { it.third }.sorted()
+            val medianTime = sortedTimes[sortedTimes.size / 2]
             return Observation(
                 stationName = name + (first.first.city?.let { " in $it" } ?: ""),
-                observedAt = nearest.minOf { it.third },
+                observedAt = medianTime,
                 temperature = (temperature * 10).rnd() / 10,
                 humidity = median(nearest.mapNotNull { it.first.humidity }),
                 windSpeed = wind?.wind, windDirection = wind?.angle, windGusts = wind?.gust,

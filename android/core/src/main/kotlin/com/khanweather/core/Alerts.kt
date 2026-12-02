@@ -2,6 +2,8 @@
 
 package com.khanweather.core
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -312,19 +314,21 @@ class BrightSkyAlertProvider(private val loader: HttpLoader = defaultLoader) : A
 class WorldAlertProvider(
     private val providers: List<AlertProvider> = listOf(ECCCAlertProvider(), NWSAlertProvider(), BrightSkyAlertProvider()),
 ) : AlertProvider {
-    override suspend fun alerts(near: Coordinate): List<WeatherAlert> {
-        val all = mutableListOf<WeatherAlert>()
-        var failures = 0
-        for (p in providers) {
-            try {
-                all += p.alerts(near)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                failures += 1
+    override suspend fun alerts(near: Coordinate): List<WeatherAlert> = coroutineScope {
+        val jobs = providers.map { p ->
+            async {
+                try {
+                    p.alerts(near)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    null
+                }
             }
         }
+        val results = jobs.map { it.await() }
+        val failures = results.count { it == null }
         // Only report failure when every service failed, so the app keeps its last list.
         if (failures == providers.size) throw ForecastException("The weather service response was missing alerts.")
-        return all.sortedBy { it.kind.ordinal }
+        results.filterNotNull().flatten().sortedBy { it.kind.ordinal }
     }
 }
