@@ -306,6 +306,53 @@ object WeatherLoader {
         }
     }
 
+    /** NOAA LAMP + GFS MOS for the nearest US airport within 16 km, straight from IEM (no key). */
+    suspend fun noaaMos(target: Coordinate): NoaaMosForecast? {
+        val (icao, km) = NoaaMos.nearest(target) ?: return null
+        return deadline(3.0) {
+            coroutineScope {
+                val lamp = async { mosSeries(icao, "LAV") }
+                val gfs = async { mosSeries(icao, "GFS") }
+                val hours = NoaaMos.combine(lamp.await(), gfs.await(), System.currentTimeMillis() / 1000.0)
+                if (hours.isEmpty()) null else NoaaMosForecast(icao, km, hours)
+            }
+        }
+    }
+
+    private suspend fun mosSeries(icao: String, model: String): Map<Long, kotlin.Double> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL(NoaaMos.url(icao, model)).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000; readTimeout = 4000
+            }
+            try {
+                if (conn.responseCode != 200) emptyMap()
+                else NoaaMos.parse(conn.inputStream.bufferedReader().readText())
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Blends NOAA's station forecast in by lead band (35/30/25%), tapered by distance to the airport. */
+    fun Forecast.applyingNoaaMos(mos: NoaaMosForecast?): Forecast {
+        if (mos == null || mos.hours.isEmpty()) return this
+        val taper = NoaaMos.taper(mos.distanceKm)
+        if (taper <= 0.0) return this
+        val now = current.time
+        var out = this
+        var from = kotlin.Double.NEGATIVE_INFINITY
+        for ((upTo, bandWeight) in NoaaMos.bandWeights) {
+            val to = now + upTo * 3600.0
+            val items = mos.hours.filter { it.epoch > from && it.epoch <= to }
+                .map { SupplementHour(it.epoch, it.temp, null, null) }
+            from = to
+            val w = bandWeight * taper
+            if (w <= 0.005 || items.isEmpty()) continue
+            out = out.applyingHourlySupplement(items, w, upTo)
+        }
+        return out
+    }
+
     fun Forecast.applyingMosmixHourly(mx: RelayMosmixHourly?): Forecast {
         if (mx == null || mx.hours.isEmpty()) return this
         val dist = mx.distance_km ?: 0.0
@@ -484,11 +531,12 @@ object WeatherLoader {
         val weightsTask = async { regionalWeights(target) }
         val googleTask = async { googleHourly(target) }
         val mosmixTask = async { mosmixHourly(target) }
+        val noaaMosTask = async { noaaMos(target) }
         val base = forecastProvider.forecast(target, regionalWeights = { weightsTask.await() }) { observed?.blendAnchor }
         observed?.let { ObservationMemory.remember(target, it) }
         // Same order as the app's main screen, so widgets and saved places match it.
         val reportsTask = async { deadline(4.0) { Reports.all(target) } }
-        base.applyingMosmixHourly(mosmixTask.await()).applyingGoogleHourly(googleTask.await()).applying(observed).applyingRadar(radar).applyingRadarNowcast(ncTask.await(), radar).calibratingEnsemblePop().agreeingNowWithNowcast()
+        base.applyingMosmixHourly(mosmixTask.await()).applyingNoaaMos(noaaMosTask.await()).applyingGoogleHourly(googleTask.await()).applying(observed).applyingRadar(radar).applyingRadarNowcast(ncTask.await(), radar).calibratingEnsemblePop().agreeingNowWithNowcast()
             .applyingReports(reportsTask.await() ?: Reports.mine())
     }
 

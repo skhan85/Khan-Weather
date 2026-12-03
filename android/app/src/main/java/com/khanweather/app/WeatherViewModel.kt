@@ -175,6 +175,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val weightsTask = async { WeatherLoader.regionalWeights(target) }
         val googleTask = async { WeatherLoader.googleHourly(target) }
         val mosmixTask = async { WeatherLoader.mosmixHourly(target) }
+        val noaaMosTask = async { WeatherLoader.noaaMos(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
 
@@ -216,10 +217,11 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
         val googleHourly = googleTask.await()
         val mosmixHourly = mosmixTask.await()
+        val noaaMos = noaaMosTask.await()
         if (gen != generation) return@coroutineScope
-        if (googleHourly != null || mosmixHourly != null) {
+        if (googleHourly != null || mosmixHourly != null || noaaMos != null) {
             show(with(WeatherLoader) {
-                base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast()
+                base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast()
             })
         }
         val radar = radarTask.await()
@@ -228,7 +230,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (gen != generation) return@coroutineScope
         if (nearbyReports != null) relayReports = nearbyReports
         show(with(WeatherLoader) {
-            base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radar).calibratingEnsemblePop().agreeingNowWithNowcast()
+            base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radar).calibratingEnsemblePop().agreeingNowWithNowcast()
         })
         val loaded = (state as LoadState.Loaded).forecast
         // Keep score of the models for where the user actually is, not saved places.

@@ -157,6 +157,12 @@ public extension Forecast {
         return applyingHourlySupplement(items, weight: ModelBlend.googleWeight, horizonHours: ModelBlend.googleHorizonHours)
     }
 
+    /// Temperature-only hourly supplement ((epoch, °C) pairs), as used for NOAA's station forecasts.
+    internal func applyingSupplement(_ pairs: [(Double, Double)], weight: Double, horizonHours: Double) -> Forecast {
+        applyingHourlySupplement(pairs.map { SupplementHour(epoch: $0.0, temp: $0.1, dewPoint: nil, windKmh: nil) },
+                                 weight: weight, horizonHours: horizonHours)
+    }
+
     private func applyingHourlySupplement(_ items: [SupplementHour], weight: Double, horizonHours: Double) -> Forecast {
         guard !items.isEmpty, !hourly.isEmpty, weight > 0 else { return self }
         var byHour: [Int: SupplementHour] = [:]

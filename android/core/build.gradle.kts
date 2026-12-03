@@ -37,3 +37,22 @@ val generateBlendTable by tasks.registering {
     }
 }
 kotlin.sourceSets["main"].kotlin.srcDir(generateBlendTable)
+
+// NOAA station forecast airports (Packages/WeatherCore/mos-stations.json, shared with iOS),
+// packed into one "ICAO lat lon;..." string at build time.
+val mosStations = rootProject.file("../Packages/WeatherCore/mos-stations.json")
+val generatedMosDir = layout.buildDirectory.dir("generated/mos")
+val generateMosStations by tasks.registering {
+    inputs.file(mosStations)
+    outputs.dir(generatedMosDir)
+    doLast {
+        val rows = Regex("""\["(\w+)",\s*(-?[\d.]+),\s*(-?[\d.]+)\]""").findAll(mosStations.readText())
+            .joinToString(";") { "${it.groupValues[1]} ${it.groupValues[2]} ${it.groupValues[3]}" }
+        val out = generatedMosDir.get().file("com/khanweather/core/NoaaMosStationTable.kt").asFile
+        out.parentFile.mkdirs()
+        out.writeText("package com.khanweather.core\n\n" +
+            "// Generated from Packages/WeatherCore/mos-stations.json. Don't edit.\n" +
+            "internal const val NOAA_MOS_STATIONS = \"" + rows + "\"\n")
+    }
+}
+kotlin.sourceSets["main"].kotlin.srcDir(generateMosStations)

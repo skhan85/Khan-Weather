@@ -5,7 +5,7 @@ station lookup (Packages/WeatherCore/mos-stations.json, shared with Android).
 Takes every ASOS station in the lower 48 from the Iowa Environmental Mesonet's network lists and
 keeps the ones IEM's MOS archive has a recent LAMP run for. Prints the table as JSON lines
 between MOS-STATIONS-BEGIN/END (the runner's files can't be fetched from the sandbox) and writes
-mos-stations.json.
+mos-stations.json; copy it to Packages/WeatherCore/ and run gen_mos_table.py.
 
   python3 gen_mos_stations.py
 """
@@ -39,7 +39,7 @@ def stations(st):
         sid = p.get("sid") or f.get("id")
         lon, lat = f["geometry"]["coordinates"][:2]
         if sid and len(sid) == 3 and p.get("archive_end") in (None, ""):
-            out.append(("K" + sid, round(lat, 4), round(lon, 4)))
+            out.append(("K" + sid, round(lat, 3), round(lon, 3)))
     return out
 
 
@@ -56,7 +56,7 @@ def main():
         keep = sorted(r for r in pool.map(has_lamp, cands) if r)
     print(f"{len(keep)} with LAMP", file=sys.stderr)
     with open("mos-stations.json", "w") as f:
-        json.dump({"stations": [list(r) for r in keep]}, f, separators=(",", ":"))
+        f.write('{"stations": [\n' + ',\n'.join(json.dumps(list(r)) for r in keep) + '\n]}\n')
     print("MOS-STATIONS-BEGIN")
     for r in keep:
         print(json.dumps(list(r)))

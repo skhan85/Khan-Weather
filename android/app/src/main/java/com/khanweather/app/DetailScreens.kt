@@ -134,6 +134,7 @@ fun SourcesScreen(forecast: Forecast, alerts: List<WeatherAlert>, isSavedPlace: 
         Section("Sources", Icons.Filled.Info, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             SourceLink("Forecast: Open-Meteo.com (CC BY 4.0)") { open("https://open-meteo.com/") }
             for (c in Credits.full(forecast, alerts)) SourceLink(c.first) { open(c.second) }
+            SourceLink("US airport forecasts: NOAA LAMP and MOS via Iowa Environmental Mesonet") { open("https://mesonet.agron.iastate.edu/mos/") }
             val o = forecast.observation
             if (o?.dataProvider == "ON-MTO" || o?.skyDataProvider == "ON-MTO") {
                 Text("Road weather station: Ontario Ministry of Transportation", style = style(16.sp), modifier = Modifier.padding(vertical = 8.dp))

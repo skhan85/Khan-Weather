@@ -238,6 +238,7 @@ final class WeatherViewModel: ObservableObject {
         let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
         let googleTask = Task { await Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) } }
         let mosmixTask = Task { await Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: target) } }
+        let noaaMosTask = Task { await Deadline.run(3) { await NoaaMosProvider().forecast(near: target) } }
         let alertsTask = Task { try? await alertProvider.alerts(near: target) }
         let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
         let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
@@ -309,16 +310,17 @@ final class WeatherViewModel: ObservableObject {
                 }
                 let googleHourly = await googleTask.value
                 let mosmixHourly = await mosmixTask.value
+                let noaaMos = await noaaMosTask.value
                 guard gen == self.generation else { return }
-                if googleHourly != nil || mosmixHourly != nil {
-                    self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
+                if googleHourly != nil || mosmixHourly != nil || noaaMos != nil {
+                    self.show(base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast())
                 }
                 let radar = await radarTask.value ?? nil
                 let radarNowcast = await nowcastTask.value
                 let nearbyReports = await reportsTask.value
                 guard gen == self.generation else { return }
                 if let nearbyReports { self.relayReports = nearbyReports }
-                self.show(base.applyingMosmixHourly(mosmixHourly).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radarNow: radar).calibratingEnsemblePop().agreeingNowWithNowcast())
+                self.show(base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radarNow: radar).calibratingEnsemblePop().agreeingNowWithNowcast())
             }
         }
         guard gen == generation, case .loaded(let shown) = state else { return }
@@ -354,6 +356,7 @@ final class WeatherViewModel: ObservableObject {
             let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: target) } }
             async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: target) }
             async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: target) }
+            async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: target) }
             async let fetchedAlerts = try? alertProvider.alerts(near: target)
             async let air = try? AirQualityProvider().airQuality(at: target)
             let obs = await observed
@@ -369,7 +372,7 @@ final class WeatherViewModel: ObservableObject {
             }
             guard let base else { continue }
             let radarNow = await radar ?? nil
-            let full = base.applyingMosmixHourly(await mosmixHourly).applyingGoogleHourly(await googleHourly).applying(obs).applyingRadar(radarNow)
+            let full = base.applyingMosmixHourly(await mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(await googleHourly).applying(obs).applyingRadar(radarNow)
                 .applyingRadarNowcast(await nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingReports(await nearbyReports)
             let snap = Snapshot(forecast: full, name: place.name, alerts: await fetchedAlerts ?? [],

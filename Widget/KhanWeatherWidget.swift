@@ -179,6 +179,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: coordinate) } }
         async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: coordinate) }
         async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: coordinate) }
+        async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
         // "What's it doing now" reports, this phone's included: the widget can't read the app's
         // storage, so it gets them back from the relay.
         async let reports = Deadline.run(4) { await RelayExtrasProvider().reports(near: coordinate) }
@@ -199,6 +200,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             let radar = await radarNow ?? nil
             let forecast = base
                 .applyingMosmixHourly(await mosmixHourly)
+                .applyingNoaaMos(await noaaMos)
                 .applyingGoogleHourly(await googleHourly)
                 .applying(obs)
                 .applyingRadar(radar)
