@@ -136,6 +136,8 @@ public extension Forecast {
         let temp: Double
         let dewPoint: Double?
         let windKmh: Double?
+        let pop: Double?
+        let precipMm: Double?
     }
 
     /// Blends DWD MOSMIX calibrated station hourly temperatures (up to `ModelBlend.mosmixWeight`,
@@ -145,25 +147,25 @@ public extension Forecast {
         let dist = mx.distance_km ?? 0
         let weight = ModelBlend.mosmixWeight * max(0, 1 - dist / 25.0)
         guard weight > 0.005 else { return self }
-        let items = mx.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh) }
+        let items = mx.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh, pop: nil, precipMm: $0.precip_mm) }
         return applyingHourlySupplement(items, weight: weight, horizonHours: ModelBlend.mosmixHorizonHours)
     }
 
-    /// Blends Google Weather's hourly forecast (`ModelBlend.googleWeight` over `ModelBlend.googleHorizonHours`)
-    /// into `hourly` and updates daily high/low and feels-like consistently.
+    /// Blends Google Weather's hourly forecast (`ModelBlend.googleWeight` over `ModelBlend.googleHorizonHours`,
+    /// plus its precipitation probability and amount) into `hourly` and updates daily high/low and feels-like.
     func applyingGoogleHourly(_ gh: RelayGoogleHourly?) -> Forecast {
         guard let gh, !gh.hours.isEmpty else { return self }
-        let items = gh.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh) }
-        return applyingHourlySupplement(items, weight: ModelBlend.googleWeight, horizonHours: ModelBlend.googleHorizonHours)
+        let items = gh.hours.map { SupplementHour(epoch: $0.epoch, temp: $0.temp, dewPoint: $0.dew_point, windKmh: $0.wind_kmh, pop: $0.pop, precipMm: $0.precip_mm) }
+        return applyingHourlySupplement(items, weight: ModelBlend.googleWeight, horizonHours: ModelBlend.googleHorizonHours, popWeight: 0.25)
     }
 
     /// Temperature-only hourly supplement ((epoch, °C) pairs), as used for NOAA's station forecasts.
     internal func applyingSupplement(_ pairs: [(Double, Double)], weight: Double, horizonHours: Double) -> Forecast {
-        applyingHourlySupplement(pairs.map { SupplementHour(epoch: $0.0, temp: $0.1, dewPoint: nil, windKmh: nil) },
+        applyingHourlySupplement(pairs.map { SupplementHour(epoch: $0.0, temp: $0.1, dewPoint: nil, windKmh: nil, pop: nil, precipMm: nil) },
                                  weight: weight, horizonHours: horizonHours)
     }
 
-    private func applyingHourlySupplement(_ items: [SupplementHour], weight: Double, horizonHours: Double) -> Forecast {
+    private func applyingHourlySupplement(_ items: [SupplementHour], weight: Double, horizonHours: Double, popWeight: Double = 0) -> Forecast {
         guard !items.isEmpty, !hourly.isEmpty, weight > 0 else { return self }
         var byHour: [Int: SupplementHour] = [:]
         for g in items {
@@ -186,6 +188,25 @@ public extension Forecast {
             }
             if let w = h.windSpeed, let gw = g.windKmh {
                 h.windSpeed = max(0, baseWeight * w + weight * gw)
+            }
+            if popWeight > 0, let gp = g.pop, gp.isFinite {
+                let pBase = h.precipitationProbability ?? gp
+                h.precipitationProbability = min(100, max(0, ((1 - popWeight) * pBase + popWeight * gp).rounded()))
+            }
+            if let gmm = g.precipMm, gmm.isFinite, gmm >= 0 {
+                let pBase = h.precipitation ?? 0
+                let blendedMm = max(0, baseWeight * pBase + weight * gmm)
+                h.precipitation = blendedMm
+                if (h.snowfall ?? 0) <= 0 && h.temperature > 1 {
+                    h.rain = blendedMm
+                } else if pBase > 0 {
+                    let ratio = blendedMm / pBase
+                    h.rain = h.rain.map { max(0, $0 * ratio) }
+                    h.snowfall = h.snowfall.map { max(0, $0 * ratio) }
+                }
+            }
+            if popWeight > 0 || g.precipMm != nil {
+                h.promoteLikelyPrecipitation()
             }
             touchedHours.insert(Int(hour.time.timeIntervalSince1970))
             changed = true
@@ -252,7 +273,8 @@ public extension Forecast {
         let startEpoch = minutely[0].time.timeIntervalSince1970
         let nearRadarClean = nc.slots.filter { $0.epoch >= startEpoch - 360 && $0.epoch < startEpoch + 2700 }
             .allSatisfy { $0.precip_mmh <= 0 }
-        let dryVeto = (observation?.gaugesSayDry == true) && temp > 1 && nearRadarClean
+        let dryVeto = (observation?.gaugesSayDry == true || nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar")
+            && temp > 1 && nearRadarClean
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
             let end = start + 900
@@ -381,9 +403,10 @@ public struct RelayExtrasProvider: Sendable {
     }
     /// The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
     /// where that's missing or shows no rain at all (outside its radars, or the relay is down), the
-    /// app's own radar-motion nowcast from RainViewer (`RadarMotion`).
-    public func nowcast(near c: Coordinate, cold: Bool = false) async -> RelayNowcast? {
+    /// app's own radar-motion nowcast from RainViewer (`RadarMotion`) when `allowRadarMotion` is true.
+    public func nowcast(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayNowcast? {
         let relay = await relayNowcast(near: c, cold: cold)
+        if !allowRadarMotion { return relay }
         if let relay, relay.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) { return relay }
         if let motion = await RadarMotion.nowcast(near: c),
            motion.slots.contains(where: { $0.rain_mmh > 0 }) { return motion }
@@ -434,11 +457,20 @@ public struct RelayExtrasProvider: Sendable {
         ]
         struct R: Decodable {
             let weights: [String: Double]?
+            let weights_d1: [String: Double]?
+            let weights_d3: [String: Double]?
             let diurnal_bias_3h: [Double]?
+            let elevation: Double?
         }
         guard let url = parts.url, let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(R.self, from: data) else { return nil }
+        if let elev = decoded.elevation {
+            ModelBlend.setTargetElevation(elev, for: c)
+        }
+        if let w = decoded.weights, !w.isEmpty {
+            ModelBlend.setRegionalWeights(w, day1: decoded.weights_d1, day3: decoded.weights_d3, for: c)
+        }
         if let bias = decoded.diurnal_bias_3h, bias.count == 8 {
             ModelBlend.setDiurnalBias(bias, for: c)
         }
@@ -463,5 +495,89 @@ public struct RelayExtrasProvider: Sendable {
         guard let url = parts.url, let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5)),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(RelayMosmixHourly.self, from: data)
+    }
+
+    /// Combined response from `/v1/bundle`, fetching weights, learned corrections, nowcast,
+    /// Google/MOSMIX hourly supplements, and nearby family reports in a single round trip.
+    public struct RelayBundle: Sendable {
+        public var weights: [String: Double]?
+        public var learned: LearnedCorrections?
+        public var nowcast: RelayNowcast?
+        public var googleHourly: RelayGoogleHourly?
+        public var mosmixHourly: RelayMosmixHourly?
+        public var reports: [ConditionReport]?
+    }
+
+    public func bundle(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayBundle? {
+        var parts = URLComponents(url: host.appendingPathComponent("v1/bundle"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [
+            URLQueryItem(name: "lat", value: String(format: "%.4f", c.latitude)),
+            URLQueryItem(name: "lon", value: String(format: "%.4f", c.longitude)),
+            URLQueryItem(name: "cold", value: cold ? "1" : "0"),
+            URLQueryItem(name: "netatmo", value: "0"),
+        ]
+        struct WeightsWire: Decodable {
+            let weights: [String: Double]?
+            let weights_d1: [String: Double]?
+            let weights_d3: [String: Double]?
+            let diurnal_bias_3h: [Double]?
+            let elevation: Double?
+        }
+        struct ReportWire: Decodable {
+            let id: String
+            let kind: String
+            let t: Double
+            let lat: Double
+            let lon: Double
+        }
+        struct ReportsWire: Decodable { let reports: [ReportWire] }
+        struct BundleWire: Decodable {
+            let weights: WeightsWire?
+            let learned: LearnedCorrections?
+            let nowcast: RelayNowcast?
+            let google_hourly: RelayGoogleHourly?
+            let mosmix: RelayMosmixHourly?
+            let reports: ReportsWire?
+        }
+        guard let url = parts.url,
+              let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(BundleWire.self, from: data) else { return nil }
+
+        if let w = decoded.weights {
+            if let elev = w.elevation { ModelBlend.setTargetElevation(elev, for: c) }
+            if let reg = w.weights, !reg.isEmpty {
+                ModelBlend.setRegionalWeights(reg, day1: w.weights_d1, day3: w.weights_d3, for: c)
+            }
+            if let bias = w.diurnal_bias_3h, bias.count == 8 {
+                ModelBlend.setDiurnalBias(bias, for: c)
+            }
+        }
+        if let lrn = decoded.learned {
+            ModelBlend.setLearned(lrn, for: c)
+        }
+        Task.detached(priority: .utility) { ModelBlend.saveCachedState() }
+
+        var nc = decoded.nowcast
+        if allowRadarMotion {
+            let hasEcho = nc?.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) ?? false
+            if !hasEcho, let motion = await RadarMotion.nowcast(near: c),
+               motion.slots.contains(where: { $0.rain_mmh > 0 }) {
+                nc = motion
+            }
+        }
+        let parsedReports = decoded.reports?.reports.compactMap { w -> ConditionReport? in
+            guard let kind = ReportKind(rawValue: w.kind) else { return nil }
+            return ConditionReport(id: w.id, kind: kind, time: Date(timeIntervalSince1970: w.t),
+                                   at: Coordinate(latitude: w.lat, longitude: w.lon), mine: false)
+        }
+        return RelayBundle(
+            weights: decoded.weights?.weights,
+            learned: decoded.learned,
+            nowcast: nc,
+            googleHourly: decoded.google_hourly,
+            mosmixHourly: decoded.mosmix,
+            reports: parsedReports
+        )
     }
 }

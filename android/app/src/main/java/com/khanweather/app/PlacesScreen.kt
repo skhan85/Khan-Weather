@@ -1,5 +1,6 @@
 package com.khanweather.app
 
+import android.location.Geocoder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,41 +12,99 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.khanweather.core.Coordinate
 import com.khanweather.core.PlaceSearch
 import com.khanweather.core.SavedPlace
+import com.khanweather.core.WeatherCondition
+import com.khanweather.core.WeatherFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
-/** Pick the current location or a saved place, add places by name, remove them. */
+@Suppress("DEPRECATION")
+private suspend fun geocodeAddress(context: android.content.Context, query: String): List<SavedPlace> =
+    withContext(Dispatchers.IO) {
+        if (!Geocoder.isPresent()) return@withContext emptyList()
+        runCatching {
+            Geocoder(context, Locale.getDefault()).getFromLocationName(query, 5)?.mapNotNull { a ->
+                val name = a.locality ?: a.subAdminArea ?: a.featureName ?: a.postalCode ?: return@mapNotNull null
+                val detail = listOfNotNull(a.adminArea, a.countryName).filter { it.isNotBlank() && it != name }.joinToString(", ")
+                SavedPlace(name = name, detail = detail.ifEmpty { null }, coordinate = Coordinate(a.latitude, a.longitude))
+            } ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+/** Pick the current location or a saved place, add places by name, rename, or remove them. */
 @Composable
-fun PlacesScreen(selectedId: String?, onSelect: (String?) -> Unit) {
+fun PlacesScreen(
+    selectedId: String?,
+    preview: (SavedPlace) -> Triple<Double, WeatherCondition, Boolean>? = { null },
+    onSelect: (String?) -> Unit,
+) {
+    val context = LocalContext.current
     var places by remember { mutableStateOf(Prefs.places) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<SavedPlace?>(null) }
+    var renameText by remember { mutableStateOf("") }
     LaunchedEffect(query) {
-        if (query.trim().length < 2) { results = emptyList(); return@LaunchedEffect }
+        val trimmed = query.trim()
+        if (trimmed.length < 2) { results = emptyList(); return@LaunchedEffect }
         delay(350)
         searching = true
-        results = runCatching { PlaceSearch().search(query) }.getOrDefault(emptyList())
+        val looksLikeCode = trimmed.any { it.isDigit() }
+        var found = if (looksLikeCode) geocodeAddress(context, trimmed) else emptyList()
+        if (found.isEmpty()) found = runCatching { PlaceSearch().search(trimmed) }.getOrDefault(emptyList())
+        if (found.isEmpty() && !looksLikeCode) found = geocodeAddress(context, trimmed)
+        results = found
         searching = false
+    }
+    renaming?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename place") },
+            text = {
+                OutlinedTextField(renameText, { renameText = it }, singleLine = true, placeholder = { Text("Place name") })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = renameText.trim()
+                    if (trimmed.isNotEmpty()) {
+                        places = places.map { if (it.id == target.id) it.copy(name = trimmed) else it }
+                        Prefs.places = places
+                    }
+                    renaming = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         Section("Places", Icons.Filled.Place, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
             PlaceRow(Icons.Filled.NearMe, "Current location", null, selectedId == null, onClick = { onSelect(null) })
             for (p in places) {
                 RowDivider()
-                PlaceRow(Icons.Filled.Place, p.name, p.detail, selectedId == p.id, onClick = { onSelect(p.id) }, onDelete = {
-                    places = places.filter { it.id != p.id }
-                    Prefs.places = places
-                    if (selectedId == p.id) onSelect(null)
-                })
+                PlaceRow(
+                    Icons.Filled.Place, p.name, p.detail, selectedId == p.id,
+                    preview = preview(p),
+                    onClick = { onSelect(p.id) },
+                    onRename = { renaming = p; renameText = p.name },
+                    onDelete = {
+                        places = places.filter { it.id != p.id }
+                        Prefs.places = places
+                        if (selectedId == p.id) onSelect(null)
+                    },
+                )
             }
         }
         Section("Add a place", Icons.Filled.Search, PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Town or city") }, singleLine = true,
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("City, postal code or zip code") }, singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                     focusedBorderColor = Gold, unfocusedBorderColor = Color.White.copy(alpha = 0.4f), cursorColor = Gold,
                     focusedPlaceholderColor = White82, unfocusedPlaceholderColor = White82))
@@ -64,8 +123,16 @@ fun PlacesScreen(selectedId: String?, onSelect: (String?) -> Unit) {
 }
 
 @Composable
-private fun PlaceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, detail: String?, selected: Boolean,
-                     onClick: () -> Unit, onDelete: (() -> Unit)? = null) {
+private fun PlaceRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    name: String,
+    detail: String?,
+    selected: Boolean,
+    preview: Triple<Double, WeatherCondition, Boolean>? = null,
+    onClick: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = Gold, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
@@ -73,7 +140,14 @@ private fun PlaceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name
             Text(name, style = style(16.sp, FontWeight.SemiBold))
             detail?.let { Text(it, style = style(13.sp, color = White82)) }
         }
+        if (preview != null) {
+            ConditionIcon(preview.second, preview.third, 22.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(WeatherFormat.temperature(preview.first), style = style(15.sp, FontWeight.SemiBold))
+            Spacer(Modifier.width(6.dp))
+        }
         if (selected) Icon(Icons.Filled.Check, null, tint = Gold)
+        if (onRename != null) IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "Rename", tint = White82) }
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove", tint = White82) }
     }
 }

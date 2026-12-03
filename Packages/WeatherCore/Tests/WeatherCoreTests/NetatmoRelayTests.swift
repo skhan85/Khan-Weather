@@ -190,4 +190,78 @@ final class NetatmoRelayTests: XCTestCase {
         XCTAssertEqual(mild.current.temperature, 5)
         XCTAssertEqual(mild.observation?.dataProvider, "NETATMO")
     }
+
+    func testModelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
+        var road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 5.0, distanceKm: 8.3)
+        road.dataProvider = "ON-MTO"
+        var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 6.9, distanceKm: 2.2)
+        cluster.dataProvider = "NETATMO"
+        cluster.stationTemperatures = [5.9, 6.6, 6.9, 7.6, 8.4]
+        let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
+        XCTAssertEqual(merged.officialTemperature, 5.0)
+
+        var h0 = HourlyForecast(time: now.addingTimeInterval(-1800), temperature: 4.8, condition: .overcast, isDay: false)
+        var h1 = HourlyForecast(time: now.addingTimeInterval(1800), temperature: 4.8, condition: .overcast, isDay: false)
+        h0.modelLow = 4.3; h0.modelHigh = 5.3
+        h1.modelLow = 4.3; h1.modelHigh = 5.3
+        let fc = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                          current: CurrentConditions(time: now, temperature: 4.8, feelsLike: 2.0, feelsLikeKind: .windChill,
+                                                     condition: .overcast, isDay: false),
+                          hourly: [h0, h1], daily: [], source: "t", fetchedAt: now).applying(merged)
+        XCTAssertEqual(fc.current.temperature, 5.0)
+        XCTAssertEqual(fc.observation?.stationName, "CR-27 Campbellville")
+    }
+
+    func testShadedStationIsPreservedWhenNeighborsSitInSun() throws {
+        let json = #"""
+        {"stations":[
+          {"lat":43.513,"lon":-79.882,"city":"Milton","temperature":28.5,"observed":1794580700},
+          {"lat":43.514,"lon":-79.881,"city":"Milton","temperature":29.0,"observed":1794580700},
+          {"lat":43.515,"lon":-79.880,"city":"Milton","temperature":23.1,"observed":1794580700}
+        ]}
+        """#
+        let pws = try XCTUnwrap(NetatmoRelayProvider.parse(Data(json.utf8), near: milton, now: now, radiusKm: 5, maxAge: 3600))
+        XCTAssertTrue(pws.stationTemperatures?.contains(23.1) == true)
+        let forecast = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                                current: CurrentConditions(time: now, temperature: 22.5, feelsLike: 22.5,
+                                                           feelsLikeKind: .apparent, condition: .clear, isDay: true),
+                                hourly: [], daily: [], source: "t", fetchedAt: now).applying(pws)
+        XCTAssertEqual(forecast.current.temperature, 23.1, accuracy: 0.01)
+    }
+
+    func testSolarSpikeDampingOnSunnyCalmAfternoon() {
+        var pws = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 21.6, distanceKm: 0.5)
+        pws.dataProvider = "NETATMO"
+        pws.stationTemperatures = [21.6, 21.6, 21.7]
+        let sunnyCalm = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                                 current: CurrentConditions(time: now, temperature: 20.0, feelsLike: 20.0,
+                                                            feelsLikeKind: .apparent, windSpeed: 6.0,
+                                                            condition: .clear, isDay: true),
+                                 hourly: [], daily: [], source: "t", fetchedAt: now)
+        // Excess over +1.2° (21.6 - 21.2 = 0.4) is halved to +0.2 -> 21.4° instead of 21.6°.
+        XCTAssertEqual(sunnyCalm.applying(pws).current.temperature, 21.4, accuracy: 0.01)
+
+        // All stations above 1.8° when forecast has sunny light wind -> dropped to forecast (20.0°).
+        pws.temperature = 22.0
+        pws.stationTemperatures = [21.9, 22.0, 22.2]
+        XCTAssertEqual(sunnyCalm.applying(pws).current.temperature, 20.0, accuracy: 0.01)
+    }
+
+    func testGaugeOnlyStationsPreserveDryRainGaugesWhenTempVetoed() throws {
+        let json = #"""
+        {"stations":[
+          {"lat":43.5142,"lon":-79.8845,"city":"Milton","observed":1794580705,"rain_60min":0.0,"temp_vetoed":true},
+          {"lat":43.52,"lon":-79.84,"city":"Milton","observed":1794580600,"rain_60min":0.0,"temp_vetoed":true}
+        ]}
+        """#
+        XCTAssertNil(try NetatmoRelayProvider.parse(Data(json.utf8), near: milton, now: now, radiusKm: 8, maxAge: 3600))
+        let gauges = try XCTUnwrap(NetatmoRelayProvider.parseGauges(Data(json.utf8), near: milton, now: now, radiusKm: 8, maxAge: 3600))
+        XCTAssertEqual(gauges.count, 2)
+        XCTAssertEqual(gauges.maxMm, 0.0)
+        let road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 5.0, distanceKm: 8.3)
+        let merged = HyperlocalObservationProvider.mergeGauges(official: road, gauges: gauges)
+        XCTAssertEqual(merged.temperature, 5.0)
+        XCTAssertEqual(merged.rainGauges, 2)
+        XCTAssertTrue(merged.gaugesSayDry)
+    }
 }

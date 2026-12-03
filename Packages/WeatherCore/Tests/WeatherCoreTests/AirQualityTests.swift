@@ -84,4 +84,44 @@ final class RainHeadsUpTests: XCTestCase {
                                     timeZone: TimeZone(identifier: "America/Toronto")!)
         XCTAssertTrue(text.hasPrefix("Snow starting in about 20 min, around "), text)
     }
+
+    func testCustomQuietPeriodAllowsShorterCooldown() {
+        let now = Date(timeIntervalSince1970: 1_763_130_000)
+        let soon = Nowcast(kind: .rain, change: .starting(minutes: 20))
+        XCTAssertNotNil(RainHeadsUp.shouldNotify(soon, lastNotified: now.addingTimeInterval(-3700), quietPeriod: 3600, now: now))
+        XCTAssertNil(RainHeadsUp.shouldNotify(soon, lastNotified: now.addingTimeInterval(-1800), quietPeriod: 3600, now: now))
+    }
+
+    func testUpcomingWetWindowsFindsMultipleSeparatedSpells() {
+        let now = Date(timeIntervalSince1970: 1_763_130_000)
+        func hr(_ h: Double, _ precip: Double) -> HourlyForecast {
+            HourlyForecast(time: now.addingTimeInterval(h * 3600), temperature: 10,
+                           precipitationProbability: precip > 0 ? 80 : 10, precipitation: precip,
+                           condition: precip > 0 ? .rain : .mainlyClear, isDay: true)
+        }
+        let hourly = [
+            hr(1, 0), hr(2, 1.5), hr(3, 1.0), hr(4, 0), hr(5, 0), hr(6, 0), hr(7, 2.0), hr(10, 0), hr(14, 1.2)
+        ]
+        let windows = RainHeadsUp.upcomingWetWindows(hourly, now: now, from: 0, within: 24, gap: 2 * 3600, maxCount: 3)
+        XCTAssertEqual(windows.count, 3)
+        XCTAssertEqual(windows[0].time, now.addingTimeInterval(2 * 3600))
+        XCTAssertEqual(windows[1].time, now.addingTimeInterval(7 * 3600))
+        XCTAssertEqual(windows[2].time, now.addingTimeInterval(14 * 3600))
+    }
+
+    func testMorningBriefingSchedulesNext730AM() {
+        let tz = TimeZone(identifier: "America/Toronto")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let sixAM = cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 6, minute: 0))!
+        let day = DailyForecast(date: sixAM, high: 8, low: -1, precipitationProbability: 70, condition: .rain, rainSum: 5)
+        let current = CurrentConditions(time: sixAM, temperature: 2, feelsLike: 0, feelsLikeKind: .windChill, condition: .mostlyCloudy, isDay: false)
+        let forecast = Forecast(location: Coordinate(latitude: 43.5, longitude: -79.8), timeZoneIdentifier: tz.identifier,
+                                current: current, hourly: [], daily: [day], source: "test", fetchedAt: sixAM)
+        let msg = MorningBriefing.next(forecast, now: sixAM)
+        XCTAssertNotNil(msg)
+        XCTAssertEqual(cal.component(.hour, from: msg!.fireAt), 7)
+        XCTAssertEqual(cal.component(.minute, from: msg!.fireAt), 30)
+        XCTAssertTrue(msg!.title.contains("8") && msg!.title.contains("-1"))
+    }
 }

@@ -394,6 +394,49 @@ class OpenMeteoProviderTest {
         close(0.3, obs.temperature, 0.001)
     }
 
+    @Test fun wetBulbAllowsSnowAboveThreeCelsiusInDryAir() {
+        val precip = mapOf(WeatherModel.canadaHighRes to 1.0, WeatherModel.europeHighRes to 1.0)
+        val snow = mapOf(WeatherModel.canadaHighRes to 1.0, WeatherModel.europeHighRes to 1.0)
+        assertEquals(PrecipitationKind.rain, ModelBlend.precipitationType(3.5, precip, snow))
+        assertEquals(PrecipitationKind.snow, ModelBlend.precipitationType(3.5, precip, snow, dewPoint = -7.0))
+    }
+
+    @Test fun leadSpecificWeightsDifferentiateShortAndMediumRange() {
+        val zurich = Coordinate(47.37, 8.54)
+        ModelBlend.setRegionalWeights(
+            mapOf("germany" to 0.5, "europeAI" to 0.5),
+            zurich,
+            day1 = mapOf("swiss" to 0.9, "europeAI" to 0.1),
+            day3 = mapOf("swiss" to 0.1, "europeAI" to 0.9),
+        )
+        val region = BlendRegion.at(zurich)
+        assertTrue(ModelBlend.weight(WeatherModel.swiss, 12.0, region, zurich) >
+            ModelBlend.weight(WeatherModel.swiss, 84.0, region, zurich))
+    }
+
+    @Test fun elevationCorrectionWindyBiasDampingAndConvectivePrecipPeak() {
+        val valley = Coordinate(46.81, 9.83)
+        ModelBlend.setTargetElevation(500.0, valley)
+        close(3.25, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 15.0, isDay = true), 0.001)
+        close(1.0, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 4.0, isDay = false), 0.001)
+        close(0.0, ModelBlend.elevationAdjustment(520.0, valley), 0.001)
+
+        ModelBlend.setDiurnalBias(listOf(2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), valley)
+        val h0130 = (1728000000 + 5400).toDouble()
+        close(2.0, ModelBlend.diurnalBias(h0130, 24.0, valley, cloudCover = 10.0, windSpeed = 5.0), 0.001)
+        close(1.0, ModelBlend.diurnalBias(h0130, 24.0, valley, cloudCover = 90.0, windSpeed = 15.0), 0.001)
+        close(1.0, ModelBlend.diurnalBias(h0130, 24.0, valley, cloudCover = 0.0, windSpeed = 25.0), 0.001)
+
+        val convective = mapOf(WeatherModel.canadaHighRes to 4.0, WeatherModel.usHighRes to 4.0,
+            WeatherModel.germany to 0.0, WeatherModel.uk to 0.0)
+        val singleSpike = mapOf(WeatherModel.canadaHighRes to 4.0, WeatherModel.usHighRes to 0.0,
+            WeatherModel.germany to 0.0, WeatherModel.uk to 0.0)
+        val convMean = ModelBlend.blendedPrecipitation(convective, 6.0, BlendRegion.home)!!
+        val spikeMean = ModelBlend.blendedPrecipitation(singleSpike, 6.0, BlendRegion.home)!!
+        assertTrue(convMean > 2.7, "expected > 2.7, got $convMean")
+        assertTrue(spikeMean < 1.5, "expected < 1.5, got $spikeMean")
+    }
+
     private val testRegion get() = Regions.testRegion
 
     object Regions {

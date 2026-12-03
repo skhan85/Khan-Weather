@@ -43,6 +43,13 @@ final class BlendRegionTests: XCTestCase {
                 XCTAssertEqual(day.values.reduce(0, +), 1, accuracy: 0.01, r.id)
                 for m in day.keys { XCTAssertTrue(r.models.contains(m), "\(r.id) weights \(m) but doesn't ask for it") }
             }
+            if r.id != BlendRegion.fallback.id {
+                XCTAssertEqual(r.shortRange.count, 3, "\(r.id) should have 3 shortRange bands")
+            }
+            for band in r.shortRange {
+                XCTAssertEqual(band.values.reduce(0, +), 1, accuracy: 0.01, "\(r.id) shortRange")
+                for m in band.keys { XCTAssertTrue(r.models.contains(m), "\(r.id) short-range weights \(m)") }
+            }
         }
     }
 
@@ -50,6 +57,8 @@ final class BlendRegionTests: XCTestCase {
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 43.52, longitude: -79.88)).id, "na_east")   // Milton
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 49.28, longitude: -123.12)).id, "na_west")  // Vancouver
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 51.5, longitude: -0.12)).id, "europe")      // London
+        XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 47.37, longitude: 8.54)).id, "europe_alps") // Zurich
+        XCTAssertTrue(BlendRegion.at(Coordinate(latitude: 47.37, longitude: 8.54)).models.contains(.swiss))
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 24.86, longitude: 67.0)).id, "sw_asia")     // Karachi
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: 35.68, longitude: 139.7)).id, "east_asia")  // Tokyo
         XCTAssertEqual(BlendRegion.at(Coordinate(latitude: -33.87, longitude: 151.2)).id, "oceania")   // Sydney

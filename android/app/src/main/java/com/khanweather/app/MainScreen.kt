@@ -99,7 +99,7 @@ fun ForecastList(
         }
         NowCard(forecast, placeName, isSavedPlace, today,
             listOfNotNull(Outlook.text(forecast, hourText = hourText), Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null },
-            WhatToWear.tip(forecast.current, forecast.upcomingHours(count = 13).drop(1), hourText = hourText),
+            WhatToWear.tip(forecast.current, forecast.hoursStartingNow(count = 13).drop(1), hourText = hourText),
             vsNormal, vsYesterday, ownReport, onReport, onUndoReport)
         Spacer(Modifier.height(14.dp))
 
@@ -180,8 +180,8 @@ fun ForecastList(
     }
 }
 
-/** Environment Canada's mosaic covers Canada and the northern US. */
-fun radarCovers(c: Coordinate) = c.latitude in 35.0..75.0 && c.longitude in -145.0..-50.0
+/** Environment Canada's North American mosaic covers Canada and the continental US/Alaska. */
+fun radarCovers(c: Coordinate) = c.latitude in 24.0..70.0 && c.longitude in -168.0..-50.0
 
 @Composable
 fun NoteRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
@@ -267,7 +267,7 @@ fun NowCard(
                 ) {
                     Icon(Icons.Filled.PanTool, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (ownReport == null) "What's it doing outside?" else "Changed? Report again",
+                    Text(if (ownReport == null) "Wrong Weather Condition?" else "Changed? Report again",
                         style = style(14.sp, FontWeight.SemiBold, shadow = true))
                 }
                 if (ownReport != null) {
@@ -286,7 +286,7 @@ fun ReportPicker(isDay: Boolean, current: ReportKind?, onDismiss: () -> Unit, on
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1C2B44)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("What's it doing now?", style = style(20.sp, FontWeight.Bold))
+            Text("Report Weather Condition", style = style(20.sp, FontWeight.Bold))
             Text("Tap what you see. The Now card uses it for the next 45 minutes, and family nearby see it too.",
                 style = style(13.sp, color = Color.White.copy(alpha = 0.8f)))
             val kinds = listOf(ReportKind.clear, ReportKind.partlyCloudy, ReportKind.cloudy, ReportKind.fog,

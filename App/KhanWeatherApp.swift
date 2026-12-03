@@ -25,11 +25,7 @@ struct KhanWeatherApp: App {
             if phase == .background { AlertNotifier.schedule() }
             if phase == .active {
                 BackgroundLocation.shared.start()
-                Task {
-                    await AlertNotifier.ensurePermission()
-                    // Plan rain and frost heads-ups ahead while the app is open anyway.
-                    await AlertNotifier.checkForecast(foreground: true)
-                }
+                Task { await AlertNotifier.ensurePermission() }
             }
         }
         .backgroundTask(.appRefresh(AlertNotifier.taskID)) {

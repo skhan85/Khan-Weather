@@ -206,10 +206,10 @@ public enum RadarMotion {
               let pair = framePair(index.radar.past),
               now.timeIntervalSince1970 - pair.new.time < 1500 else { return nil }
         let t = tiles(for: c)
-        async let oldGrid = mosaic(host: index.host, path: pair.old.path, tx: t.tx, ty: t.ty)
-        async let newGrid = mosaic(host: index.host, path: pair.new.path, tx: t.tx, ty: t.ty)
-        guard let old = await oldGrid, let new = await newGrid,
-              new.dbz.contains(where: { $0 != nil }) else { return nil }
+        // Fetch and check the newest mosaic first so clear skies never download or retain the older frame.
+        guard let new = await mosaic(host: index.host, path: pair.new.path, tx: t.tx, ty: t.ty),
+              new.dbz.contains(where: { $0 != nil }),
+              let old = await mosaic(host: index.host, path: pair.old.path, tx: t.tx, ty: t.ty) else { return nil }
         return nowcast(old: old, new: new, time: Date(timeIntervalSince1970: pair.new.time),
                        minutes: (pair.new.time - pair.old.time) / 60, x: t.x, y: t.y, km: pixelKm(c))
         #else

@@ -83,4 +83,16 @@ class LightRainTest {
         assertEquals(WeatherCondition.overcast, f(86.0, 9.0).applyingRadar(dryRadar).current.condition)
         assertEquals(WeatherCondition.overcast, f(92.0, 30.0).applyingRadar(dryRadar).current.condition)
     }
+
+    @Test fun miltonStyleLightRainAt86HumidityCounts() {
+        val moderateLight = RadarNow(0.7, 0.0, now)
+        assertEquals(WeatherCondition.rain, forecast(7.0, 86.0).applyingRadar(moderateLight).current.condition)
+
+        val o = Observation("3 Netatmo stations", now, 7.0, distanceKm = 3.0)
+        o.noteDrizzle("Hamilton Airport", 34.0, WeatherCondition.rain, now, now)
+        o.noteDrizzle("Waterloo Airport", 37.0, WeatherCondition.rain, now, now)
+        val f = forecast(7.0, 86.0).apply { observation = o }
+        assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
+        assertEquals(WeatherCondition.drizzle, f.applyingRadar(RadarNow(0.3, 0.0, now)).current.condition)
+    }
 }

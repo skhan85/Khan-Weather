@@ -317,6 +317,21 @@ final class OpenMeteoProviderTests: XCTestCase {
                                     ])
         // Interpolated Google at midpoint is 4.0°C -> 0.85 * 0.0 + 0.15 * 4.0 = 0.6°C
         XCTAssertEqual(fMid.applyingGoogleHourly(gh2).current.temperature, 0.6, accuracy: 0.001)
+
+        // Google hourly PoP and precipitation blend into forecast hours and promote rain icons when likely.
+        var fRain = f
+        fRain.hourly[0].temperature = 6.0
+        fRain.hourly[0].precipitationProbability = 42
+        fRain.hourly[0].precipitation = 0.1
+        fRain.hourly[0].condition = .overcast
+        let ghRain = RelayGoogleHourly(generated: t0, provider: "Google Weather",
+                                       hours: [RelayGoogleHourly.Hour(epoch: t0, temp: 6.0, feels_like: nil,
+                                                                      dew_point: nil, wind_kmh: nil, gust_kmh: nil,
+                                                                      pop: 86, precip_mm: 1.1, snow_mm: 0)])
+        let blendedRain = fRain.applyingGoogleHourly(ghRain)
+        XCTAssertEqual(blendedRain.hourly[0].precipitationProbability ?? 0, 53, accuracy: 0.5)
+        XCTAssertEqual(blendedRain.hourly[0].precipitation ?? 0, 0.25, accuracy: 0.01)
+        XCTAssertEqual(blendedRain.hourly[0].condition, .rain)
     }
 
     func testImplausibleHomeStationAnchorDoesNotSkewBlend() throws {
@@ -485,5 +500,71 @@ final class OpenMeteoProviderTests: XCTestCase {
         // Beyond 25 km: tapered to 0 (ignored)
         let farMx = RelayMosmixHourly(station_id: "06660", station_name: "ZUERICH", distance_km: 30.0, generated: nil, hours: mx.hours)
         XCTAssertEqual(f.applyingMosmixHourly(farMx).current.temperature, 0.0, accuracy: 0.001)
+    }
+
+    func testWetBulbAllowsSnowAboveThreeCelsiusInDryAir() {
+        let precip: [WeatherModel: Double] = [.canadaHighRes: 1.0, .europeHighRes: 1.0]
+        let snow: [WeatherModel: Double] = [.canadaHighRes: 1.0, .europeHighRes: 1.0]
+        XCTAssertEqual(ModelBlend.precipitationType(temperature: 3.5, precipitation: precip, snowfall: snow), .rain)
+        XCTAssertEqual(ModelBlend.precipitationType(temperature: 3.5, precipitation: precip, snowfall: snow, dewPoint: -7.0), .snow)
+    }
+
+    func testLeadSpecificWeightsDifferentiateShortAndMediumRange() {
+        let zurich = Coordinate(latitude: 47.37, longitude: 8.54)
+        ModelBlend.setRegionalWeights(
+            ["germany": 0.5, "europeAI": 0.5],
+            day1: ["swiss": 0.9, "europeAI": 0.1],
+            day3: ["swiss": 0.1, "europeAI": 0.9],
+            for: zurich
+        )
+        let region = BlendRegion.at(zurich)
+        XCTAssertGreaterThan(
+            ModelBlend.weight(.swiss, leadHours: 12, region: region, coordinate: zurich),
+            ModelBlend.weight(.swiss, leadHours: 84, region: region, coordinate: zurich)
+        )
+    }
+
+    func testElevationCorrectionWindyBiasDampingAndConvectivePrecipPeak() throws {
+        let valley = Coordinate(latitude: 46.81, longitude: 9.83)
+        ModelBlend.setTargetElevation(500.0, for: valley)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 15.0, isDay: true), 3.25, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 4.0, isDay: false), 1.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 520.0, coordinate: valley), 0.0, accuracy: 0.001)
+
+        ModelBlend.setDiurnalBias([2.0, 0, 0, 0, 0, 0, 0, 0], for: valley)
+        let h0130 = Double(1728000000 + 5400)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 10, windSpeed: 5), 2.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 90, windSpeed: 15), 1.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.diurnalBias(at: h0130, leadHours: 24, coordinate: valley, cloudCover: 0, windSpeed: 25), 1.0, accuracy: 0.001)
+
+        let convective: [WeatherModel: Double] = [.canadaHighRes: 4.0, .usHighRes: 4.0, .germany: 0.0, .uk: 0.0]
+        let singleSpike: [WeatherModel: Double] = [.canadaHighRes: 4.0, .usHighRes: 0.0, .germany: 0.0, .uk: 0.0]
+        let convMean = try XCTUnwrap(ModelBlend.blendedPrecipitation(convective, leadHours: 6, region: .home))
+        let spikeMean = try XCTUnwrap(ModelBlend.blendedPrecipitation(singleSpike, leadHours: 6, region: .home))
+        XCTAssertGreaterThan(convMean, 2.7)
+        XCTAssertLessThan(spikeMean, 1.5)
+    }
+
+    func testBaseForecastPlusBlendOverlayMatchesCombinedForecast() async throws {
+        let blend = """
+        {
+          "hourly": { "time": [1762952400, 1762956000],
+                      "temperature_2m_gfs_hrrr": [-5.0, null],
+                      "temperature_2m_ecmwf_ifs025": [-3.0, null],
+                      "apparent_temperature_gfs_hrrr": [-9.0, null] }
+        }
+        """.data(using: .utf8)!
+        let provider = OpenMeteoProvider(loader: { request in
+            let isBlend = request.url!.absoluteString.contains("models=")
+            let body = isBlend ? blend : Self.sample
+            return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let combined = try await provider.forecast(for: .fallback)
+        let base = try await provider.baseForecast(for: .fallback)
+        let fetchedOverlay = await provider.blendOverlay(for: .fallback)
+        let overlay = try XCTUnwrap(fetchedOverlay)
+        let progressive = base.applying(overlay)
+        XCTAssertEqual(progressive.current.temperature, combined.current.temperature, accuracy: 0.001)
+        XCTAssertEqual(progressive.hourly.map(\.temperature), combined.hourly.map(\.temperature))
     }
 }

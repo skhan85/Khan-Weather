@@ -27,12 +27,25 @@ class OpenMeteoProvider(
         regionalWeights: (suspend () -> Map<String, Double>?)? = null,
         anchor: suspend () -> ModelBlend.Anchor? = { null },
     ): Forecast = coroutineScope {
-        val blended = if (usesBlend(coordinate)) async { blendedTemperatures(coordinate, regionalWeights, anchor) } else null
-        val data = loader.fetch(url(coordinate), timeoutSeconds = 20)
-        val forecast = parse(data, nowEpoch())
-        val temps = blended?.await() ?: return@coroutineScope forecast
+        val blended = async { blendOverlay(coordinate, regionalWeights, anchor) }
+        val forecast = baseForecast(coordinate)
+        val temps = blended.await() ?: return@coroutineScope forecast
         forecast.applying(temps)
     }
+
+    /** Fetches only Open-Meteo's primary `best_match` forecast so the UI can show it immediately. */
+    suspend fun baseForecast(coordinate: Coordinate): Forecast {
+        val data = loader.fetch(url(coordinate), timeoutSeconds = 20)
+        return parse(data, nowEpoch(), coordinate)
+    }
+
+    /** Returns the multi-model blend overlay when the spot's region uses it, or null otherwise. */
+    suspend fun blendOverlay(
+        coordinate: Coordinate,
+        regionalWeights: (suspend () -> Map<String, Double>?)? = null,
+        anchor: suspend () -> ModelBlend.Anchor? = { null },
+    ): ModelTemperatures? =
+        if (usesBlend(coordinate)) blendedTemperatures(coordinate, regionalWeights, anchor) else null
 
     /**
      * Blended hourly temperatures; null if the request fails, so the default stays. If the
@@ -193,9 +206,12 @@ class OpenMeteoProvider(
             val dews = series("dew_point_2m")
             val blendSky = region.id in ModelBlend.skyBlendRegions
             val clouds = if (blendSky) series("cloud_cover") else emptyMap()
+            val modelElev = root["elevation"].numOnly
 
             var observedTemperature = anchor?.temperature
-            var currentModelTemps = anchor?.let { valuesAt(it.time, times, temps) }
+            val baseAnchorTemps = anchor?.let { valuesAt(it.time, times, temps) }
+            val anchorElevAdj = ModelBlend.elevationAdjustment(modelElev, coordinate)
+            var currentModelTemps = baseAnchorTemps?.mapValues { it.value + anchorElevAdj }
             if (anchor != null && anchor.isHomeStation && observedTemperature != null && currentModelTemps != null && currentModelTemps.isNotEmpty()) {
                 val sorted = currentModelTemps.values.sorted()
                 val mid = if (sorted.size % 2 == 1) sorted[sorted.size / 2] else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2
@@ -217,31 +233,36 @@ class OpenMeteoProvider(
                     return m
                 }
                 val hourTemps = at(temps)
+                val hourWind = ModelBlend.blend(at(winds), lead, region, coordinate = coordinate)
+                val hourCloud = at(clouds).takeIf { blendSky && it.size >= 3 }
+                    ?.let { ModelBlend.blend(it, lead, region, coordinate = coordinate) }?.coerceIn(0.0, 100.0)
                 val liveShare = ModelBlend.liveShare(lead, observedTemperature, currentModelTemps)
-                val mos = ModelBlend.diurnalBias(t, lead, coordinate) * (1 - liveShare)
-                val correctedTemps = if (mos == 0.0) hourTemps else hourTemps.mapValues { it.value - mos }
+                val mos = ModelBlend.diurnalBias(t, lead, coordinate, hourCloud, hourWind) * (1 - liveShare)
+                val elevShift = ModelBlend.elevationAdjustment(modelElev, coordinate, hourWind)
+                val tempAdjust = elevShift - mos
+                val correctedTemps = if (tempAdjust == 0.0) hourTemps else hourTemps.mapValues { it.value + tempAdjust }
                 val temp = ModelBlend.blend(correctedTemps, lead, region, observedTemperature, currentModelTemps, coordinate) ?: continue
                 val values = correctedTemps.values.toList()
                 val hourPrecip = at(precip).filterKeys { correctedTemps.containsKey(it) }
                 val hourSnow = at(snow).filterKeys { correctedTemps.containsKey(it) }
+                val hourDew = ModelBlend.blend(at(dews), lead, region, coordinate = coordinate)
                 val wet = hourPrecip.count { it.value >= ModelBlend.wetHourMm }
-                val snowShare = ModelBlend.precipitationSnowShare(temp, hourPrecip, hourSnow)
+                val snowShare = ModelBlend.precipitationSnowShare(temp, hourPrecip, hourSnow, hourDew)
                 out.hourly[t.toLong()] = ModelTemperatures.Hour(
                     temperature = temp,
                     feelsLike = ModelBlend.blend(at(feels), lead, region, observedTemperature, currentModelTemps, coordinate),
                     low = values.min(), high = values.max(), count = values.size,
                     wet = wet, freezing = values.count { it <= 0 },
                     precipitation = hourPrecip,
-                    type = ModelBlend.precipitationType(temp, hourPrecip, hourSnow),
+                    type = ModelBlend.precipitationType(temp, hourPrecip, hourSnow, hourDew),
                     precipitationMean = ModelBlend.blendedPrecipitation(hourPrecip, lead, region, coordinate),
                     snowfallMean = ModelBlend.blendedPrecipitation(hourSnow, lead, region, coordinate),
                     snowShare = snowShare,
-                    windSpeed = ModelBlend.blend(at(winds), lead, region, coordinate = coordinate),
+                    windSpeed = hourWind,
                     windGusts = ModelBlend.blend(at(gusts), lead, region, coordinate = coordinate),
-                    dewPoint = ModelBlend.blend(at(dews), lead, region, coordinate = coordinate),
+                    dewPoint = hourDew,
                     modelTemperatures = correctedTemps,
-                    cloudCover = at(clouds).takeIf { blendSky && it.size >= 3 }
-                        ?.let { ModelBlend.blend(it, lead, region, coordinate = coordinate) }?.coerceIn(0.0, 100.0),
+                    cloudCover = hourCloud,
                 )
             }
             return out
@@ -250,22 +271,27 @@ class OpenMeteoProvider(
         /** Adds two optional amounts; null only when both are missing. */
         fun sum(a: Double?, b: Double?): Double? = if (a == null && b == null) null else (a ?: 0.0) + (b ?: 0.0)
 
-        fun parse(data: ByteArray, fetchedAt: Epoch): Forecast {
+        fun parse(data: ByteArray, fetchedAt: Epoch, coordinate: Coordinate? = null): Forecast {
             val r = parseJson(data)
             val cur = r["current"].obj ?: throw ForecastException("The weather service response was missing current.")
             val temperature = cur["temperature_2m"].numOnly
                 ?: throw ForecastException("The weather service response was missing current temperature.")
+            val modelElev = r["elevation"].numOnly
+            val targetCoord = coordinate ?: Coordinate(r["latitude"].numOnly ?: 0.0, r["longitude"].numOnly ?: 0.0)
+            val curWind = cur["wind_speed_10m"].numOnly
+            val curIsDay = (cur["is_day"].numOnly?.toInt() ?: 1) == 1
+            val curElevShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, curWind, curIsDay)
             val current = CurrentConditions(
                 time = cur["time"].numOnly ?: 0.0,
-                temperature = temperature,
-                feelsLike = cur["apparent_temperature"].numOnly ?: temperature,
+                temperature = temperature + curElevShift,
+                feelsLike = (cur["apparent_temperature"].numOnly ?: temperature) + curElevShift,
                 feelsLikeKind = FeelsLikeKind.apparent,
                 humidity = cur["relative_humidity_2m"].numOnly,
-                windSpeed = cur["wind_speed_10m"].numOnly,
+                windSpeed = curWind,
                 windDirection = cur["wind_direction_10m"].numOnly,
                 precipitation = cur["precipitation"].numOnly,
                 condition = WeatherCondition.fromWmo(cur["weather_code"].numOnly?.toInt()),
-                isDay = (cur["is_day"].numOnly?.toInt() ?: 1) == 1,
+                isDay = curIsDay,
                 pressure = cur["pressure_msl"].numOnly,
                 windGusts = cur["wind_gusts_10m"].numOnly,
             )
@@ -281,15 +307,18 @@ class OpenMeteoProvider(
                 val vis = f("visibility"); val press = f("pressure_msl")
                 for ((i, t) in time.withIndex()) {
                     val tt = temp.at(i) ?: continue
+                    val hrIsDay = (day.at(i)?.toInt() ?: 1) == 1
+                    val hrWind = ws.at(i)
+                    val hrElevShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, hrWind, hrIsDay)
                     hourly.add(HourlyForecast(
                         time = t ?: continue,
-                        temperature = tt,
-                        feelsLike = app.at(i),
+                        temperature = tt + hrElevShift,
+                        feelsLike = app.at(i)?.let { it + hrElevShift },
                         precipitationProbability = pp.at(i),
                         precipitation = pr.at(i),
                         condition = WeatherCondition.fromWmo(code.at(i)?.toInt()).ignoringTrace(pp.at(i), pr.at(i)),
-                        isDay = (day.at(i)?.toInt() ?: 1) == 1,
-                        humidity = rh.at(i), dewPoint = dew.at(i), windSpeed = ws.at(i), windGusts = wg.at(i),
+                        isDay = hrIsDay,
+                        humidity = rh.at(i), dewPoint = dew.at(i), windSpeed = hrWind, windGusts = wg.at(i),
                         windDirection = wd.at(i), uvIndex = uv.at(i), rain = sum(rain.at(i), showers.at(i)),
                         snowfall = snow.at(i), visibility = vis.at(i), pressure = press.at(i),
                     ))
@@ -309,12 +338,15 @@ class OpenMeteoProvider(
                 for ((i, t) in time.withIndex()) {
                     val high = hi.at(i) ?: continue
                     val low = lo.at(i) ?: continue
+                    val wMax = ws.at(i)
+                    val hiShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, wMax, true)
+                    val loShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, wMax, false)
                     val rain = sum(rs.at(i), ss.at(i))
                     val snow = sn.at(i)
                     val total = if (rain == null && snow == null) null else (rain ?: 0.0) + (snow ?: 0.0)
                     daily.add(DailyForecast(
-                        date = t ?: continue, high = high, low = low,
-                        feelsLikeHigh = ahi.at(i), feelsLikeLow = alo.at(i),
+                        date = t ?: continue, high = high + hiShift, low = low + loShift,
+                        feelsLikeHigh = ahi.at(i)?.let { it + hiShift }, feelsLikeLow = alo.at(i)?.let { it + loShift },
                         precipitationProbability = pp.at(i),
                         condition = WeatherCondition.fromWmo(code.at(i)?.toInt()).ignoringTrace(pp.at(i), total),
                         rainSum = rain, snowfallSum = snow,

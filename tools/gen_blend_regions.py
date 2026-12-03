@@ -13,7 +13,8 @@ import json, os, sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Packages", "WeatherCore")
 ORDER = ["germany", "europeAI", "europe", "uk", "canada", "canadaHighRes", "us", "usHighRes", "usBlend",
-         "europeHighRes", "france", "netherlands", "denmark", "norway", "japan"]
+         "europeHighRes", "france", "netherlands", "denmark", "norway", "japan", "swiss",
+         "usAI", "china", "japanGlobal"]
 
 
 def day(d):
@@ -37,7 +38,8 @@ def region(r, indent):
 
 NAMES = {"ncep_nbm_conus": "usBlend", "ecmwf_ifs": "europeHighRes", "meteofrance_seamless": "france",
          "knmi_seamless": "netherlands", "dmi_seamless": "denmark", "metno_seamless": "norway",
-         "jma_seamless": "japan", "cma_grapes_global": "china", "gem_seamless": "canada",
+         "jma_seamless": "japan", "meteoswiss_icon_seamless": "swiss", "cma_grapes_global": "china",
+         "ncep_aigfs025": "usAI", "jma_gsm": "japanGlobal", "gem_seamless": "canada",
          "gem_hrdps_continental": "canadaHighRes", "gfs_seamless": "us", "gfs_hrrr": "usHighRes",
          "ecmwf_ifs025": "europe", "ecmwf_aifs025_single": "europeAI", "icon_seamless": "germany",
          "ukmo_seamless": "uk"}

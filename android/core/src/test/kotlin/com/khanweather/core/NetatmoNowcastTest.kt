@@ -151,6 +151,21 @@ class NetatmoRelayTest {
         assertEquals("NETATMO", mild.observation?.dataProvider)
     }
 
+    @Test fun modelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
+        val road = Observation("CR-27 Campbellville", now, 5.0, distanceKm = 8.3, dataProvider = "ON-MTO")
+        val cluster = Observation("3 Netatmo stations in Milton", now, 6.9, distanceKm = 2.2, dataProvider = "NETATMO",
+            stationTemperatures = listOf(5.9, 6.6, 6.9, 7.6, 8.4))
+        val merged = HyperlocalObservationProvider.merge(road, cluster)
+        assertEquals(5.0, merged.officialTemperature)
+        val fc = Forecast(milton, "America/Toronto",
+            CurrentConditions(now, 4.8, 2.0, FeelsLikeKind.windChill, condition = WeatherCondition.overcast, isDay = false),
+            listOf(now - 1800, now + 1800).map {
+                HourlyForecast(it, 4.8, condition = WeatherCondition.overcast, isDay = false).apply { modelLow = 4.3; modelHigh = 5.3 }
+            }, emptyList(), "t", now).applying(merged)
+        assertEquals(5.0, fc.current.temperature)
+        assertEquals("CR-27 Campbellville", fc.observation?.stationName)
+    }
+
     @Test fun smoothingPreservedWhenNoSunOutlierRemoved() {
         val prev = Observation("2 Netatmo stations", now - 600, 2.0, distanceKm = 1.0).apply { dataProvider = "NETATMO" }
         val cur = Observation("2 Netatmo stations", now, 3.0, distanceKm = 1.0).apply {
@@ -162,6 +177,22 @@ class NetatmoRelayTest {
             CurrentConditions(now, 2.5, 2.5, FeelsLikeKind.apparent, condition = WeatherCondition.overcast, isDay = false),
             emptyList(), emptyList(), "test", now)
         assertEquals(2.5, f.applying(cur).current.temperature)
+    }
+
+    @Test fun gaugeOnlyStationsPreserveDryRainGaugesWhenTempVetoed() {
+        val json = """{"stations":[
+          {"lat":43.5142,"lon":-79.8845,"city":"Milton","observed":1794580705,"rain_60min":0.0,"temp_vetoed":true},
+          {"lat":43.52,"lon":-79.84,"city":"Milton","observed":1794580600,"rain_60min":0.0,"temp_vetoed":true}
+        ]}"""
+        assertNull(NetatmoRelayProvider.parse(json.toByteArray(), milton, now, 8.0, 3600.0))
+        val gauges = assertNotNull(NetatmoRelayProvider.parseGauges(json.toByteArray(), milton, now, 8.0, 3600.0))
+        assertEquals(2, gauges.first)
+        assertEquals(0.0, gauges.second)
+        val road = Observation("CR-27 Campbellville", now, 5.0, distanceKm = 8.3)
+        val merged = HyperlocalObservationProvider.mergeGauges(road, gauges)
+        assertEquals(5.0, merged.temperature)
+        assertEquals(2, merged.rainGauges)
+        assertTrue(merged.gaugesSayDry)
     }
 }
 
@@ -231,5 +262,33 @@ class NowcastTest {
         val mixed = forecast(listOf(0.0 to 0.0, 0.0 to 0.0))
         mixed.radar = RadarNow(1.2, 0.8, start)
         assertEquals(Nowcast.Kind.mixed, mixed.nowcast(start)?.kind)
+    }
+
+    @Test fun shadedStationPreservedWhenNeighborsSitInSun() {
+        val json = """{"stations":[
+          {"lat":43.513,"lon":-79.882,"city":"Milton","temperature":28.5,"observed":1794580700},
+          {"lat":43.514,"lon":-79.881,"city":"Milton","temperature":29.0,"observed":1794580700},
+          {"lat":43.515,"lon":-79.880,"city":"Milton","temperature":23.1,"observed":1794580700}
+        ]}"""
+        val pws = assertNotNull(NetatmoRelayProvider.parse(json.toByteArray(), Coordinate(43.513, -79.882), 1794581000.0, 5.0, 3600.0))
+        assertTrue(pws.stationTemperatures?.contains(23.1) == true)
+        val f = Forecast(Coordinate(43.513, -79.882), "America/Toronto",
+            CurrentConditions(1794581000.0, 22.5, 22.5, FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true),
+            emptyList(), emptyList(), "t", 1794581000.0).applying(pws)
+        assertEquals(23.1, f.current.temperature, 0.01)
+    }
+
+    @Test fun solarSpikeDampingOnSunnyCalmAfternoon() {
+        val nowT = 1794581000.0
+        val milton = Coordinate(43.513, -79.882)
+        val pws = Observation("3 Netatmo stations in Milton", nowT, 21.6, distanceKm = 0.5,
+            dataProvider = "NETATMO", stationTemperatures = listOf(21.6, 21.6, 21.7))
+        val sunnyCalm = Forecast(milton, "America/Toronto",
+            CurrentConditions(nowT, 20.0, 20.0, FeelsLikeKind.apparent, windSpeed = 6.0, condition = WeatherCondition.clear, isDay = true),
+            emptyList(), emptyList(), "t", nowT)
+        assertEquals(21.4, sunnyCalm.applying(pws).current.temperature, 0.01)
+
+        val hot = pws.copy(temperature = 22.0, stationTemperatures = listOf(21.9, 22.0, 22.2))
+        assertEquals(20.0, sunnyCalm.applying(hot).current.temperature, 0.01)
     }
 }

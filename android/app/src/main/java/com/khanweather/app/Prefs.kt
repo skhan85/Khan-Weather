@@ -99,6 +99,15 @@ object Prefs {
     var frostNotifications: Boolean
         get() = sp.getBoolean("frostNotifications", false)
         set(v) = sp.edit().putBoolean("frostNotifications", v).apply()
+    var morningBriefing: Boolean
+        get() = sp.getBoolean("morningBriefingNotifications", true)
+        set(v) = sp.edit().putBoolean("morningBriefingNotifications", v).apply()
+    var lastBackgroundCheck: Double?
+        get() = sp.getString("lastBackgroundCheck", null)?.toDoubleOrNull()
+        set(v) {
+            if (v == null) return
+            sp.edit().putString("lastBackgroundCheck", v.toString()).apply()
+        }
 
     // Places
     var places: List<SavedPlace>

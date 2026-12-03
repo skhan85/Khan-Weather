@@ -2,6 +2,10 @@
 
 package com.khanweather.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -26,7 +30,11 @@ enum class WeatherModel(val raw: String, val displayName: String) {
     netherlands("knmi_seamless", "Dutch KNMI (HARMONIE)"),
     denmark("dmi_seamless", "Danish DMI (HARMONIE)"),
     norway("metno_seamless", "MET Norway"),
-    japan("jma_seamless", "JMA (Japan)");
+    japan("jma_seamless", "JMA (Japan)"),
+    swiss("meteoswiss_icon_seamless", "MeteoSwiss (ICON-CH)"),
+    usAI("ncep_aigfs025", "NOAA AI (AIGFS)"),
+    china("cma_grapes_global", "CMA (China Global)"),
+    japanGlobal("jma_gsm", "JMA Global (GSM)");
 
     companion object {
         fun usedForTemperatures(c: Coordinate): WeatherModel =
@@ -57,8 +65,11 @@ object ModelBlend {
 
     /** The weight of `model` at `leadHours` from now, in `region`. */
     @Volatile private var regional: Map<String, Map<WeatherModel, Double>> = emptyMap()
+    @Volatile private var regionalDay1: Map<String, Map<WeatherModel, Double>> = emptyMap()
+    @Volatile private var regionalDay3: Map<String, Map<WeatherModel, Double>> = emptyMap()
     @Volatile private var diurnalBiasMap: Map<String, List<Double>> = emptyMap()
     @Volatile private var learnedMap: Map<String, LearnedCorrections> = emptyMap()
+    @Volatile private var targetElevationMap: Map<String, Double> = emptyMap()
 
     /**
      * Registers what the relay learned at this place. A proven temperature correction takes the place
@@ -86,20 +97,59 @@ object ModelBlend {
 
     fun spotKey(c: Coordinate): String = "${(c.latitude * 10).rndInt()},${(c.longitude * 10).rndInt()}"
 
-    fun setRegionalWeights(raw: Map<String, Double>, coordinate: Coordinate? = null) {
-        val map = mapOf(
-            "europeAI" to WeatherModel.europeAI, "europe" to WeatherModel.europe,
-            "germany" to WeatherModel.germany, "canada" to WeatherModel.canada,
-            "us" to WeatherModel.us, "uk" to WeatherModel.uk,
-            "canadaHighRes" to WeatherModel.canadaHighRes, "usHighRes" to WeatherModel.usHighRes,
-        )
-        val parsed = buildMap {
-            for ((k, v) in raw) if (v > 0.0) map[k]?.let { put(it, v) }
-        }
-        if (parsed.isNotEmpty()) {
-            val key = coordinate?.let(::gridKey) ?: "default"
-            regional = regional + (key to parsed)
-        }
+    private val modelKeyMap = mapOf(
+        "europeAI" to WeatherModel.europeAI, "europe" to WeatherModel.europe,
+        "germany" to WeatherModel.germany, "canada" to WeatherModel.canada,
+        "us" to WeatherModel.us, "uk" to WeatherModel.uk,
+        "canadaHighRes" to WeatherModel.canadaHighRes, "usHighRes" to WeatherModel.usHighRes,
+        "usBlend" to WeatherModel.usBlend, "europeHighRes" to WeatherModel.europeHighRes,
+        "france" to WeatherModel.france, "netherlands" to WeatherModel.netherlands,
+        "denmark" to WeatherModel.denmark, "norway" to WeatherModel.norway,
+        "japan" to WeatherModel.japan, "swiss" to WeatherModel.swiss,
+        "usAI" to WeatherModel.usAI, "china" to WeatherModel.china,
+        "japanGlobal" to WeatherModel.japanGlobal,
+    )
+
+    private fun parseWeights(raw: Map<String, Double>): Map<WeatherModel, Double> = buildMap {
+        for ((k, v) in raw) if (v > 0.0) modelKeyMap[k]?.let { put(it, v) }
+    }
+
+    fun setRegionalWeights(
+        raw: Map<String, Double>,
+        coordinate: Coordinate? = null,
+        day1: Map<String, Double>? = null,
+        day3: Map<String, Double>? = null,
+    ) {
+        val parsed = parseWeights(raw)
+        if (parsed.isEmpty()) return
+        val key = coordinate?.let(::gridKey) ?: "default"
+        regional = regional + (key to parsed)
+        day1?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (key to it) }
+        day3?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (key to it) }
+    }
+
+    /** Registers the true ground elevation (m) for a spot so model-grid DEM offsets can be removed. */
+    fun setTargetElevation(meters: Double, coordinate: Coordinate) {
+        if (!meters.isFinite()) return
+        targetElevationMap = targetElevationMap + (spotKey(coordinate) to meters)
+    }
+
+    fun targetElevation(coordinate: Coordinate): Double? = targetElevationMap[spotKey(coordinate)]
+
+    /** Lapse-rate adjustment (°C) from model grid elevation down to target DEM elevation, damped on calm nights. */
+    fun elevationAdjustment(
+        modelElevation: Double?,
+        coordinate: Coordinate?,
+        windSpeed: Double? = null,
+        isDay: Boolean? = null,
+    ): Double {
+        if (modelElevation == null || !modelElevation.isFinite() || coordinate == null) return 0.0
+        val targetElev = targetElevation(coordinate) ?: return 0.0
+        val diff = modelElevation - targetElev
+        if (abs(diff) < 30.0) return 0.0
+        val calmNight = (isDay == false) && (windSpeed ?: 99.0) < 8.0
+        val rate = if (calmNight) 0.0020 else 0.0065
+        return (diff * rate).coerceIn(-5.0, 5.0)
     }
 
     /** Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm). */
@@ -115,8 +165,15 @@ object ModelBlend {
         return max(0.0, min(1.0, 1 - max(leadHours, 0.0) / liveWeightHours))
     }
 
-    /** Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`. */
-    fun diurnalBias(epoch: Double, leadHours: Double, coordinate: Coordinate? = null): Double {
+    /** Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`,
+     * attenuated under windy/overcast regimes where clear-sky radiative biases wash out. */
+    fun diurnalBias(
+        epoch: Double,
+        leadHours: Double,
+        coordinate: Coordinate? = null,
+        cloudCover: Double? = null,
+        windSpeed: Double? = null,
+    ): Double {
         val map = diurnalBiasMap
         val learnedBins = coordinate?.let { learnedMap[spotKey(it)]?.temperature?.provenBins }
         val bins = learnedBins ?: coordinate?.let { map[spotKey(it)] } ?: map["default"] ?: return 0.0
@@ -129,7 +186,9 @@ object ModelBlend {
         val i1 = (i0 + 1) % 8
         val raw = bins[i0] * (1 - frac) + bins[i1] * frac
         val leadScale = if (leadHours <= 120) 1.0 else max(0.6, 1.0 - 0.4 * (leadHours - 120) / 96.0)
-        return raw * leadScale
+        val windyOrOvercast = (windSpeed ?: 0.0) >= 22.0 || ((cloudCover ?: 0.0) >= 85.0 && (windSpeed ?: 0.0) >= 12.0)
+        val regimeScale = if (windyOrOvercast) 0.5 else 1.0
+        return raw * leadScale * regimeScale
     }
 
     /** Short-range bands for the next 12 hours (lines between centres, into day 0 at hour 12), then the day rows. */
@@ -162,12 +221,32 @@ object ModelBlend {
         val byDay = region.byDay
         if (byDay.isEmpty()) return 1.0
         val prior = tablePrior(model, leadHours, region)
-        val regMap = coordinate?.let { regional[gridKey(it)] } ?: regional["default"]
+        val gk = coordinate?.let(::gridKey)
+        val regBase = gk?.let { regional[it] } ?: regional["default"]
+        val regD1 = gk?.let { regionalDay1[it] } ?: regionalDay1["default"]
+        val regD3 = gk?.let { regionalDay3[it] } ?: regionalDay3["default"]
+        val regMap = if (regD1 != null && regD3 != null) {
+            val t = min(1.0, max(0.0, (leadHours - 24.0) / 48.0))
+            buildMap {
+                for (m in regD1.keys + regD3.keys) {
+                    val w1 = regD1[m] ?: regD3[m] ?: 0.0
+                    val w3 = regD3[m] ?: 0.0
+                    val v = w1 * (1.0 - t) + w3 * t
+                    if (v > 0.0) put(m, v)
+                }
+            }.ifEmpty { regBase }
+        } else if (regD1 != null && leadHours <= 36.0) {
+            regD1
+        } else {
+            regBase
+        }
         if (regMap != null) {
-            val regTotal = regMap.entries.sumOf { (k, v) -> if (k in synopticModels && k in region.models) v else 0.0 }
+            val hasNonSynoptic = regMap.keys.any { it !in synopticModels }
+            val eligible = if (hasNonSynoptic) region.models.toSet() else synopticModels.intersect(region.models.toSet())
+            val regTotal = regMap.entries.sumOf { (k, v) -> if (k in eligible) v else 0.0 }
             if (regTotal > 0.0) {
                 val reg = regMap[model]
-                if (reg != null && model in synopticModels && model in region.models) {
+                if (reg != null && model in eligible) {
                     return 0.5 * prior + 0.5 * (reg / regTotal)
                 }
                 return 0.5 * prior
@@ -219,13 +298,13 @@ object ModelBlend {
     }
 
     fun precipitationWeight(model: WeatherModel): Double = when (model) {
-        WeatherModel.canadaHighRes, WeatherModel.usBlend, WeatherModel.europeHighRes -> 0.18
+        WeatherModel.canadaHighRes, WeatherModel.usBlend, WeatherModel.europeHighRes, WeatherModel.swiss -> 0.18
         WeatherModel.usHighRes -> 0.16
         WeatherModel.europe, WeatherModel.japan -> 0.14
-        WeatherModel.germany, WeatherModel.france, WeatherModel.netherlands, WeatherModel.denmark, WeatherModel.norway -> 0.12
-        WeatherModel.canada -> 0.10
+        WeatherModel.germany, WeatherModel.france, WeatherModel.netherlands, WeatherModel.denmark, WeatherModel.norway, WeatherModel.japanGlobal -> 0.12
+        WeatherModel.canada, WeatherModel.china -> 0.10
         WeatherModel.us, WeatherModel.uk, WeatherModel.bestMatch -> 0.08
-        WeatherModel.europeAI -> 0.04
+        WeatherModel.europeAI, WeatherModel.usAI -> 0.04
         WeatherModel.blend -> 0.0
     }
 
@@ -240,8 +319,13 @@ object ModelBlend {
             sum += max(0.0, value) * w
             total += w
         }
-        if (total > 0) return sum / total
-        return present.values.sumOf { max(0.0, it) } / present.size
+        val mean = if (total > 0) sum / total else present.values.sumOf { max(0.0, it) } / present.size
+        val wetValues = present.values.map { max(0.0, it) }.filter { it >= wetHourMm }.sortedDescending()
+        if (present.size >= 4 && wetValues.size >= 2 && mean >= 0.1) {
+            val top2Mean = (wetValues[0] + wetValues[1]) * 0.5
+            return 0.7 * mean + 0.3 * top2Mean
+        }
+        return mean
     }
 
     // Daily high and low: the real high and low fall between hours. High +0.9 scored worldwide
@@ -268,11 +352,24 @@ object ModelBlend {
     /** A model hour counts as wet for its rain-or-snow call from this much (mm). */
     const val typeWetMm = 0.05
 
+    /** Stull (2011) wet-bulb temperature (°C) from air temperature and dew point. */
+    fun wetBulbCelsius(temperature: Double, dewPoint: Double?): Double {
+        if (dewPoint == null || !dewPoint.isFinite() || !temperature.isFinite()) return temperature
+        val a = 17.625; val b = 243.04
+        val rh = min(100.0, max(1.0, 100.0 * kotlin.math.exp(a * dewPoint / (b + dewPoint) - a * temperature / (b + temperature))))
+        return temperature * kotlin.math.atan(0.151977 * kotlin.math.sqrt(rh + 8.313659)) +
+            kotlin.math.atan(temperature + rh) -
+            kotlin.math.atan(rh - 1.676331) +
+            0.00391838 * Math.pow(rh, 1.5) * kotlin.math.atan(0.023101 * rh) -
+            4.686035
+    }
+
     /** Weighted snow share among wet models (0..1), or null when no model is wet. */
     fun precipitationSnowShare(temperature: Double, precipitation: Map<WeatherModel, Double>,
-                               snowfall: Map<WeatherModel, Double>): Double? {
-        if (temperature >= 3) return 0.0
-        if (temperature <= -2) return 1.0
+                               snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): Double? {
+        val effectiveT = wetBulbCelsius(temperature, dewPoint)
+        if (effectiveT >= 3) return 0.0
+        if (effectiveT <= -2) return 1.0
         var wetWeight = 0.0
         var snowWeight = 0.0
         for ((m, p) in precipitation) {
@@ -288,10 +385,11 @@ object ModelBlend {
 
     /** Rain or snow this hour, from the blend's models (preserving mixed transitions). */
     fun precipitationType(temperature: Double, precipitation: Map<WeatherModel, Double>,
-                          snowfall: Map<WeatherModel, Double>): PrecipitationKind {
-        if (temperature >= 3) return PrecipitationKind.rain
-        if (temperature <= -2) return PrecipitationKind.snow
-        val share = precipitationSnowShare(temperature, precipitation, snowfall)
+                          snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): PrecipitationKind {
+        val effectiveT = wetBulbCelsius(temperature, dewPoint)
+        if (effectiveT >= 3) return PrecipitationKind.rain
+        if (effectiveT <= -2) return PrecipitationKind.snow
+        val share = precipitationSnowShare(temperature, precipitation, snowfall, dewPoint)
         if (share != null) {
             return when {
                 share >= 0.7 -> PrecipitationKind.snow
@@ -299,7 +397,7 @@ object ModelBlend {
                 else -> PrecipitationKind.mixed
             }
         }
-        return if (temperature <= 1) PrecipitationKind.snow else PrecipitationKind.rain
+        return if (effectiveT <= 1) PrecipitationKind.snow else PrecipitationKind.rain
     }
 
     const val wetHourMm = 0.2
@@ -321,5 +419,67 @@ object ModelBlend {
         if (openMeteo == null) return share.rnd()
         val w = if (dayIndex <= 1) 0.75 else 0.5
         return ((1 - w) * openMeteo + w * share).rnd()
+    }
+
+    @Serializable
+    private data class PersistedState(
+        val regional: Map<String, Map<String, Double>> = emptyMap(),
+        val regionalDay1: Map<String, Map<String, Double>> = emptyMap(),
+        val regionalDay3: Map<String, Map<String, Double>> = emptyMap(),
+        val diurnalBias: Map<String, List<Double>> = emptyMap(),
+        val learned: Map<String, LearnedCorrections> = emptyMap(),
+        val targetElevation: Map<String, Double> = emptyMap(),
+    )
+
+    private val diskLoaded = AtomicBoolean(false)
+    private val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val reverseModelKeyMap by lazy { modelKeyMap.entries.associate { (k, v) -> v to k } }
+
+    fun loadCachedState(cacheDir: File) {
+        if (!diskLoaded.compareAndSet(false, true)) return
+        val state = runCatching {
+            val f = File(cacheDir, "model-blend-state.json")
+            if (!f.exists()) return
+            cacheJson.decodeFromString(PersistedState.serializer(), f.readText())
+        }.getOrNull() ?: return
+        state.regional.forEach { (k, v) ->
+            if (!regional.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regional = regional + (k to it) }
+        }
+        state.regionalDay1.forEach { (k, v) ->
+            if (!regionalDay1.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (k to it) }
+        }
+        state.regionalDay3.forEach { (k, v) ->
+            if (!regionalDay3.containsKey(k)) parseWeights(v).takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (k to it) }
+        }
+        state.diurnalBias.forEach { (k, v) ->
+            if (!diurnalBiasMap.containsKey(k) && v.size == 8) diurnalBiasMap = diurnalBiasMap + (k to v)
+        }
+        state.learned.forEach { (k, v) ->
+            if (!learnedMap.containsKey(k)) learnedMap = learnedMap + (k to v)
+        }
+        state.targetElevation.forEach { (k, v) ->
+            if (!targetElevationMap.containsKey(k) && v.isFinite()) targetElevationMap = targetElevationMap + (k to v)
+        }
+    }
+
+    fun saveCachedState(cacheDir: File) {
+        fun encodeMap(m: Map<String, Map<WeatherModel, Double>>): Map<String, Map<String, Double>> =
+            m.mapValues { (_, inner) ->
+                inner.entries.mapNotNull { (model, w) -> reverseModelKeyMap[model]?.let { it to w } }.toMap()
+            }
+        runCatching {
+            val state = PersistedState(
+                regional = encodeMap(regional),
+                regionalDay1 = encodeMap(regionalDay1),
+                regionalDay3 = encodeMap(regionalDay3),
+                diurnalBias = diurnalBiasMap,
+                learned = learnedMap,
+                targetElevation = targetElevationMap,
+            )
+            val f = File(cacheDir, "model-blend-state.json")
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(cacheJson.encodeToString(PersistedState.serializer(), state))
+            tmp.renameTo(f)
+        }
     }
 }

@@ -4,13 +4,20 @@ import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,10 +26,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -53,32 +60,38 @@ private fun rememberLatestRadarFrame(center: Coordinate): Long? {
     return latest
 }
 
-/** The main screen's small looping radar. Tapping it opens the full map. */
+/** Lightweight home-screen radar row: skips WebView and tile layers until tapped. */
 @Composable
 fun RadarCard(center: Coordinate, onOpen: () -> Unit) {
     val latest = rememberLatestRadarFrame(center)
     // Re-reads the clock every 30 s so "6 min ago" keeps up while the screen stays open.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMs = System.currentTimeMillis() } }
-    Column {
-        Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp))) {
-            RadarWebView(center, card = true, Modifier.matchParentSize(), latest)
-            // Over the map, so a tap opens the full radar instead of panning the little one.
-            Box(Modifier.matchParentSize().clickable(onClick = onOpen))
-        }
-        if (latest != null) {
-            val fresh = RadarFreshness.level(latest, nowMs) == RadarFreshness.Level.FRESH
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Radar, null, tint = Color(0xFF4CD4FF), modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                (if (fresh) "" else "⚠ ") + RadarFreshness.text(latest, nowMs),
-                style = style(13.sp, FontWeight.SemiBold, color = if (fresh) White82 else Color(0xFFFF9F40)),
-                modifier = Modifier.padding(top = 8.dp),
+                if (radarCovers(center)) "Live radar, lightning & home stations"
+                else "Live radar, temp, wind & cloud maps",
+                style = style(15.sp, FontWeight.SemiBold, Color.White),
+            )
+            if (latest != null) {
+                val fresh = RadarFreshness.level(latest, nowMs) == RadarFreshness.Level.FRESH
+                Text(
+                    (if (fresh) "" else "⚠ ") + RadarFreshness.text(latest, nowMs),
+                    style = style(12.sp, FontWeight.SemiBold, color = if (fresh) White82 else Color(0xFFFF9F40)),
+                )
+            }
+            Text(
+                "Tap to open the animated map loop.",
+                style = style(12.sp, color = White82),
             )
         }
-        Text(
-            if (radarCovers(center)) "Rain and snow, last hour. Tap for the full map with lightning and warnings."
-            else "Rain and snow, last 2 hours. Tap for the full map.",
-            style = style(13.sp, color = White82), modifier = Modifier.padding(top = 8.dp),
-        )
+        Icon(Icons.Filled.ChevronRight, null, tint = Color.White.copy(alpha = 0.55f))
     }
 }
 
@@ -191,7 +204,7 @@ L.circleMarker(here,{radius:7,color:'#fff',weight:2,fillColor:'#ffc752',fillOpac
 var WMS='https://geo.weather.gc.ca/geomet';
 var models={temp:['HRDPS.CONTINENTAL_TT','Temperature at 2 m'],wind:['HRDPS.CONTINENTAL_UU','Wind speed at 10 m'],clouds:['HRDPS.CONTINENTAL_NT','Cloud cover']};
 var extras={lightning:['Lightning_2.5km_Density',0.95],warnings:['Current-Alerts',0.4]};
-var frames=[],layers=[],idx=0,hold=0,playing=true,mode='radar',modelLayer=null,extraLayers={},ringLayer=null;
+var frames=[],layers=[],added=[],idx=0,hold=0,playing=true,mode='radar',modelLayer=null,extraLayers={},ringLayer=null;
 if(card){['top','bottom','me'].forEach(function(id){document.getElementById(id).style.display='none'})}
 else document.getElementById('badge').style.display='none';
 if(!covered)document.getElementById('top').style.display='none';
@@ -215,12 +228,13 @@ function makeLayer(f){
  if(f.template)return L.tileLayer(f.template,{opacity:0,maxNativeZoom:7,maxZoom:12});
  return L.tileLayer.wms(WMS,{layers:f.layers||'RADAR_1KM_RRAI,RADAR_1KM_RSNO',format:'image/png',transparent:true,version:'1.3.0',
   time:f.time.toISOString().split('.')[0]+'Z',opacity:0});}
-function build(){layers.forEach(function(l){map.removeLayer(l)});layers=frames.map(function(f){var l=makeLayer(f);l.addTo(map);return l;});
+function ensureFrame(j){if(j>=0&&j<layers.length&&!added[j]){added[j]=1;layers[j].addTo(map);}}
+function build(){layers.forEach(function(l,j){if(added[j])map.removeLayer(l)});layers=frames.map(function(f){return makeLayer(f)});added=frames.map(function(){return 0});
  var s=document.getElementById('slider');s.max=Math.max(frames.length-1,1);idx=latestPast();hold=0;
  document.getElementById('note').style.display=frames.length?'none':'block';
  if(!frames.length)document.getElementById('note').textContent='No radar for this area right now.';
- if(frames.length)show(idx);}
-function show(i){idx=i;layers.forEach(function(l,j){l.setOpacity(j==i&&mode=='radar'?0.75:0)});document.getElementById('slider').value=i;
+ if(frames.length){ensureFrame(idx);ensureFrame(idx-1);ensureFrame(idx+1);show(idx);}}
+function show(i){idx=i;ensureFrame(i);ensureFrame(i+1);layers.forEach(function(l,j){if(added[j])l.setOpacity(j==i&&mode=='radar'?0.75:0)});document.getElementById('slider').value=i;
  var f=frames[i],r=rel(f);
  document.getElementById('time').innerHTML=fmtTime(f.time)+'<span id="rel" class="'+(f.forecast?'fc':'')+'">'+r+'</span>';
  var b=document.getElementById('badge');b.textContent=(f.forecast?'⟳ ':'')+fmtTime(f.time)+' · '+r;b.className=f.forecast?'fc':'';}
@@ -272,12 +286,15 @@ function drawStations(list){
  if(pwsLayer){map.removeLayer(pwsLayer);pwsLayer=null;}
  if(!opt.stations||!list||!list.length)return;
  var ms=[];
+ var nowSec=Date.now()/1000;
  list.forEach(function(st){
   if(st.lat==null||st.lon==null||st.temperature==null)return;
   var t=Math.round(fahr?(st.temperature*9/5+32):st.temperature)+'°';
   var tip='<b>'+t+'</b>';
   if(st.humidity!=null)tip+=' · '+Math.round(st.humidity)+'% RH';
-  if(st.rain_1h!=null&&st.rain_1h>0)tip+=' · '+st.rain_1h.toFixed(1)+' mm/h';
+  if(st.rain_60min!=null&&st.rain_60min>0)tip+=' · '+st.rain_60min.toFixed(1)+' mm/h';
+  if(st.wind_strength!=null&&st.wind_strength>0)tip+=' · '+Math.round(st.wind_strength)+' km/h';
+  if(st.source){tip+='<br><small>'+(st.source==='wunderground'?'WU':st.source==='netatmo'?'Netatmo':st.source.toUpperCase());if(st.observed!=null){var m=Math.max(0,Math.round((nowSec-st.observed)/60));tip+=' · '+(m<2?'just now':m+'m ago');}tip+='</small>';}
   var mk=L.marker([st.lat,st.lon],{icon:L.divIcon({className:'',html:'<span class="pws">'+t+'</span>',iconSize:null,iconAnchor:[16,10]})});
   mk.bindPopup(tip);ms.push(mk);
  });

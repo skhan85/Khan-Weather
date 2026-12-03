@@ -38,6 +38,7 @@ object Notifier {
     private const val ALERTS = "alerts"
     private const val RAIN = "rain"
     private const val FROST = "frost"
+    private const val MORNING = "morning"
     private const val UPDATES = "updates"
     private val json = Json
 
@@ -47,6 +48,7 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(ALERTS, "Weather alerts", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(RAIN, "Rain and snow starting", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(FROST, "Frost tonight", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(MORNING, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
@@ -91,8 +93,9 @@ object Notifier {
         if (!canPost(context)) return
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val icon = if (channel == ALERTS) android.R.drawable.ic_dialog_alert else R.drawable.ic_weather_notif
         val n = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -102,10 +105,11 @@ object Notifier {
         try { NotificationManagerCompat.from(context).notify(id, n) } catch (_: SecurityException) {}
     }
 
-    fun sendTest(context: Context) = post(context, ALERTS, 1, "Khan Weather test", "Notifications from Khan Weather reach this phone.")
+    fun sendTest(context: Context) = post(context, RAIN, 1, "Khan Weather test", "Notifications from Khan Weather reach this phone.")
 
     /** Everything one background run does. */
     suspend fun checkAll(context: Context) = coroutineScope {
+        Prefs.lastBackgroundCheck = nowEpoch()
         val here = LocationHelper.lastKnown(context)
         val target = here ?: Coordinate.fallback
         // Fresh widget data: the same steps as the app.
@@ -113,7 +117,7 @@ object Notifier {
         val radar = async { WeatherLoader.radar(target) }
         val alertsHere = async { WeatherLoader.alerts(target) }
         val name = async { if (here != null) PlaceNames.name(context, target) else "Toronto" }
-        val forecast = runCatching { WeatherLoader.full(target, obs.await(), radar.await()) }.getOrNull()
+        val forecast = runCatching { WeatherLoader.full(target, obs.await(), radar.await(), cacheDir = context.cacheDir) }.getOrNull()
         if (forecast != null) {
             val old = SnapshotStore.load(context, null, 48 * 3600.0)
             SnapshotStore.save(context, null, Snapshot(forecast, name.await() ?: old?.placeName, alertsHere.await() ?: old?.alerts ?: emptyList(),
@@ -124,6 +128,7 @@ object Notifier {
         if (forecast != null && here != null) {
             if (Prefs.rainNotifications) checkRain(context, forecast)
             if (Prefs.frostNotifications) checkFrost(context, forecast)
+            if (Prefs.morningBriefing) checkMorningBriefing(context, forecast)
         }
     }
 
@@ -171,6 +176,21 @@ object Notifier {
         Prefs.prefs.edit().putString("lastFrostNotificationDay", today).apply()
         post(context, FROST, 3, "Frost likely tonight",
             "${frost.agreeing} of ${frost.total} forecast models drop to ${WeatherFormat.temperature(0.0)} or below by about ${TimeText.hour(frost.time, forecast.timeZoneIdentifier)}. Cover plants and watch for icy spots.")
+    }
+
+    /** Morning weather summary once per day around 7–9 AM local time. */
+    private fun checkMorningBriefing(context: Context, forecast: Forecast) {
+        val now = nowEpoch()
+        val cal = forecast.cal
+        val hour = cal.hour(now)
+        val today = cal.localDate(now).toString()
+        if (hour < 7 || hour > 9 || Prefs.prefs.getString("lastMorningBriefingDay", null) == today) return
+        val day = forecast.displayDay(now) ?: return
+        Prefs.prefs.edit().putString("lastMorningBriefingDay", today).apply()
+        val hiLo = "High ${WeatherFormat.temperature(day.high)}, low ${WeatherFormat.temperature(day.low)}"
+        val cond = day.summary ?: day.condition.description
+        val chance = day.precipitationProbability?.takeIf { it >= 20 }?.let { " · ${WeatherFormat.percent(it)} chance of ${day.precipitationKind.noun}" } ?: ""
+        post(context, MORNING, 4, "Today's forecast", "$cond. $hiLo$chance.")
     }
 
     /** Checks GitHub's fixed `android-latest` release at most once every 6 hours and notifies when a newer build is posted. */

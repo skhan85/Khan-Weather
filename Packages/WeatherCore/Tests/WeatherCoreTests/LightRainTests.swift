@@ -126,4 +126,19 @@ final class LightRainTests: XCTestCase {
         far.observation?.skyDistanceKm = 30
         XCTAssertEqual(far.applyingRadar(dryRadar).current.condition, .overcast)
     }
+
+    func testMiltonStyleLightRainAt86HumidityCounts() {
+        let now = Date()
+        let moderateLight = RadarNow(rainMmPerHour: 0.7, snowCmPerHour: 0, time: now)
+        XCTAssertEqual(forecast(temperature: 7, humidity: 86).applyingRadar(moderateLight).current.condition, .rain)
+
+        var f = forecast(temperature: 7, humidity: 86)
+        var o = Observation(stationName: "3 Netatmo stations", observedAt: now, temperature: 7, distanceKm: 3)
+        o.noteDrizzle(station: "Hamilton Airport", km: 34, condition: .rain, observedAt: now)
+        o.noteDrizzle(station: "Waterloo Airport", km: 37, condition: .rain, observedAt: now)
+        f.observation = o
+        // Two nearby airports reporting rain + 86% RH -> drizzle even when radar is dry, and light 0.3 mm/h echo counts.
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
+        XCTAssertEqual(f.applyingRadar(RadarNow(rainMmPerHour: 0.3, snowCmPerHour: 0, time: now)).current.condition, .drizzle)
+    }
 }

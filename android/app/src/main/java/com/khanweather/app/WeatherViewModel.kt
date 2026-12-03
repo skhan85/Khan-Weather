@@ -113,6 +113,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refresh(place: SavedPlace?, allowLocationFollowUp: Boolean = true): Unit = coroutineScope {
+        ModelBlend.loadCachedState(context.cacheDir)
         generation += 1
         val gen = generation
         val key = place?.id
@@ -163,28 +164,27 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 Reports.add(ConditionReport(kind = demo, time = nowEpoch() - 240, latitude = target.latitude, longitude = target.longitude))
             }
         }
-        val reportsTask = async { deadline(4.0) { Reports.nearby(target) } }
-
         val knownTemp = ObservationMemory.last(target)?.temperature ?: cache[key]?.forecast?.current?.temperature
-        val likelyCold = knownTemp?.let { it <= 4.0 } ?: (kotlin.math.abs(target.latitude) >= 25.0)
+        val likelyCold = knownTemp?.let { it <= 4.0 } ?: (kotlin.math.abs(target.latitude) >= 35.0)
 
         val nameTask = async { place?.name ?: PlaceNames.name(context, target) }
         val observedTask = async { WeatherLoader.observation(target) }
         val radarTask = async { WeatherLoader.radar(target) }
-        val nowcastTask = async { WeatherLoader.radarNowcast(target, cold = likelyCold) }
-        val weightsTask = async { WeatherLoader.regionalWeights(target) }
-        val googleTask = async { WeatherLoader.googleHourly(target) }
-        val mosmixTask = async { WeatherLoader.mosmixHourly(target) }
+        val bundleTask = async { WeatherLoader.bundle(target, cold = likelyCold, cacheDir = context.cacheDir) }
         val noaaMosTask = async { WeatherLoader.noaaMos(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
-
-        val base = try {
-            WeatherLoader.forecastProvider.forecast(
+        val blendTask = async {
+            WeatherLoader.forecastProvider.blendOverlay(
                 target,
-                regionalWeights = { weightsTask.await() },
+                regionalWeights = { bundleTask.await()?.weights },
             ) { withTimeoutOrNull(1500) { observedTask.await()?.blendAnchor } }
+        }
+
+        val rawBase = try {
+            WeatherLoader.forecastProvider.baseForecast(target)
         } catch (e: Exception) {
+            blendTask.cancel()
             if (gen != generation) return@coroutineScope
             if (state is LoadState.Loaded) return@coroutineScope
             val cached = SnapshotStore.load(context, key)
@@ -196,11 +196,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             state = LoadState.Failed(e.message ?: "The forecast service didn't answer.")
             return@coroutineScope
         }
-        if (gen != generation) return@coroutineScope
+        if (gen != generation) { blendTask.cancel(); return@coroutineScope }
+        val earlyObs = withTimeoutOrNull(750) { observedTask.await() }
+        if (earlyObs != null) ObservationMemory.remember(target, earlyObs)
+        val recentPrev = ObservationMemory.last(target)?.takeIf { nowEpoch() - it.observedAt < 1800 }
+        if (gen != generation) { blendTask.cancel(); return@coroutineScope }
         if (state !is LoadState.Loaded || showingStaleDiskCache) {
-            show(with(WeatherLoader) { base.calibratingEnsemblePop().agreeingNowWithNowcast() })
+            show(with(WeatherLoader) { rawBase.applying(earlyObs ?: recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast() })
         }
-        val airTask = async { WeatherLoader.airQuality(target, base.timeZoneIdentifier) }
+        val airTask = async { WeatherLoader.airQuality(target, rawBase.timeZoneIdentifier) }
 
         launch {
             val n = nameTask.await() ?: fallbackName
@@ -209,29 +213,69 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         launch { val a = alertsTask.await(); if (a != null && gen == generation) alerts = a }
         launch { val a = airTask.await(); if (a != null && gen == generation) airQuality = a }
         launch { val n = normalsTask.await(); if (n != null && gen == generation) normals = n }
-        val observed = observedTask.await()
-        if (gen != generation) return@coroutineScope
-        if (observed != null) {
-            ObservationMemory.remember(target, observed)
-            show(with(WeatherLoader) { base.applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast() })
+        // Apply each supplement progressively as it arrives without blocking behind slow station lookups.
+        var currentBase = rawBase
+        var currentObs: Observation? = earlyObs
+        var currentBundle: WeatherLoader.LoadedBundle? = null
+        var currentRadar: RadarNow? = null
+        var currentNoaaMos: NoaaMosForecast? = null
+        fun recomputeAndShow() {
+            val composed = with(WeatherLoader) {
+                currentBase
+                    .applyingMosmixHourly(currentBundle?.mosmixHourly)
+                    .applyingNoaaMos(currentNoaaMos)
+                    .applyingGoogleHourly(currentBundle?.googleHourly)
+                    .applying(currentObs)
+                    .applyingRadar(currentRadar)
+                    .applyingRadarNowcast(currentBundle?.nowcast, currentRadar)
+                    .calibratingEnsemblePop()
+                    .agreeingNowWithNowcast()
+            }
+            show(composed)
         }
-        val googleHourly = googleTask.await()
-        val mosmixHourly = mosmixTask.await()
-        val noaaMos = noaaMosTask.await()
-        if (gen != generation) return@coroutineScope
-        if (googleHourly != null || mosmixHourly != null || noaaMos != null) {
-            show(with(WeatherLoader) {
-                base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).calibratingEnsemblePop().agreeingNowWithNowcast()
-            })
+
+        coroutineScope {
+            launch {
+                val temps = blendTask.await()
+                if (gen == generation && temps != null) {
+                    currentBase = rawBase.applying(temps)
+                    recomputeAndShow()
+                }
+            }
+            if (earlyObs == null) {
+                launch {
+                    val obs = observedTask.await()
+                    if (gen == generation && obs != null) {
+                        ObservationMemory.remember(target, obs)
+                        currentObs = obs
+                        recomputeAndShow()
+                    }
+                }
+            }
+            launch {
+                val b = bundleTask.await()
+                if (gen == generation && b != null) {
+                    b.reports?.let { relayReports = it }
+                    currentBundle = b
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val m = noaaMosTask.await()
+                if (gen == generation && m != null) {
+                    currentNoaaMos = m
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val r = radarTask.await()
+                if (gen == generation && r != null) {
+                    currentRadar = r
+                    recomputeAndShow()
+                }
+            }
         }
-        val radar = radarTask.await()
-        val radarNowcast = nowcastTask.await()
-        val nearbyReports = reportsTask.await()
         if (gen != generation) return@coroutineScope
-        if (nearbyReports != null) relayReports = nearbyReports
-        show(with(WeatherLoader) {
-            base.applyingMosmixHourly(mosmixHourly).applyingNoaaMos(noaaMos).applyingGoogleHourly(googleHourly).applying(observed).applyingRadar(radar).applyingRadarNowcast(radarNowcast, radar).calibratingEnsemblePop().agreeingNowWithNowcast()
-        })
         val loaded = (state as LoadState.Loaded).forecast
         // Keep score of the models for where the user actually is, not saved places.
         if (place == null && !usingFallbackLocation) launch { runCatching { AccuracyTracker.update(loaded) } }
@@ -249,6 +293,18 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Cached temperature & sky condition for a saved place, for quick preview rows in PlacesScreen. */
+    fun cachedPreview(place: SavedPlace): Triple<Double, WeatherCondition, Boolean>? {
+        val mem = cache[place.id]?.takeIf { nowEpoch() - it.savedAt < 2 * 3600 }
+        if (mem != null) {
+            val c = mem.forecast.current
+            return Triple(c.temperature, c.condition, c.isDay)
+        }
+        val disk = SnapshotStore.load(context, place.id, maxAge = 6 * 3600.0) ?: return null
+        val c = disk.forecast.rolledForward().current
+        return Triple(c.temperature, c.condition, c.isDay)
+    }
+
     /** Fetches saved places in the background so the first switch to each one is quick. */
     private suspend fun prefetch(places: List<SavedPlace>) {
         for (place in places.take(3)) {
@@ -261,7 +317,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     val obs = async { WeatherLoader.observation(target) }
                     val radar = async { WeatherLoader.radar(target) }
                     val al = async { WeatherLoader.alerts(target) }
-                    val f = WeatherLoader.full(target, obs.await(), radar.await())
+                    val f = WeatherLoader.full(target, obs.await(), radar.await(), cacheDir = context.cacheDir)
                     val air = WeatherLoader.airQuality(target, f.timeZoneIdentifier)
                     Snapshot(f, place.name, al.await() ?: emptyList(), air, nowEpoch())
                 }

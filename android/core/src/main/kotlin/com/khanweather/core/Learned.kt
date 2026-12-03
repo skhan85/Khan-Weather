@@ -37,8 +37,15 @@ data class LearnedCorrections(
         val brier_raw: Double? = null,
         val brier_learned: Double? = null,
         val wet_hours: Int? = null,
+        val timing: Timing? = null,
         val truth: String? = null,
-    )
+    ) {
+        @Serializable
+        data class Timing(
+            val best_shift_h: Int? = null,
+            val note: String? = null,
+        )
+    }
 
     /** One or two plain sentences for the compare screen. */
     val summary: String
@@ -57,6 +64,11 @@ data class LearnedCorrections(
             if (r != null && r.enabled && r.pop_factor != null) {
                 parts += if (r.pop_factor < 1) "rain came less often than the chance said, so chances here are scaled down"
                 else "rain came more often than the chance said, so chances here are scaled up"
+            }
+            val shift = r?.timing?.best_shift_h
+            if (shift != null && shift != 0) {
+                val dir = if (shift > 0) "later" else "earlier"
+                parts += "rain here tends to arrive ~${abs(shift)} h $dir than forecast"
             }
             if (parts.isEmpty()) {
                 return if (d < 10) "Learning this place: $d of 10 days so far. Nothing is corrected until it proves itself."

@@ -14,7 +14,13 @@ object Region {
 
     fun inGermany(c: Coordinate): Boolean = c.latitude in 47.2..55.1 && c.longitude in 5.8..15.1
     fun inCanada(c: Coordinate): Boolean = c.latitude in 41.6..84.0 && c.longitude in -141.0..-52.0
-    fun inEuropeNational(c: Coordinate): Boolean = c.latitude in 45.7..70.1 && c.longitude in 5.9..31.6 && !inGermany(c)
+    fun inEuropeNational(c: Coordinate): Boolean =
+        (c.latitude in 45.7..70.1 && c.longitude in 2.5..31.6 && !inGermany(c)) ||
+            (c.latitude in 51.3..55.5 && c.longitude in -10.7..-5.9)
+    fun inJapan(c: Coordinate): Boolean = c.latitude in 24.0..46.0 && c.longitude in 122.0..146.0
+    fun inAustralia(c: Coordinate): Boolean = c.latitude in -44.0..-10.0 && c.longitude in 112.0..154.0
+    fun inSingapore(c: Coordinate): Boolean = c.latitude in 1.15..1.50 && c.longitude in 103.6..104.1
+    fun inRelayOfficial(c: Coordinate): Boolean = inEuropeNational(c) || inJapan(c) || inAustralia(c) || inSingapore(c)
 }
 
 /** Netatmo personal weather stations, served by the family relay (it holds the Netatmo key). */
@@ -31,26 +37,34 @@ class NetatmoRelayProvider(
      * official station 8 km away for that whole load. One quick second try fixes that; it isn't made
      * when the relay answered with fresh data and there are simply no stations near.
      */
-    override suspend fun observation(near: Coordinate): Observation? {
+    override suspend fun observation(near: Coordinate): Observation? = observationAndGauges(near).first
+
+    suspend fun observationAndGauges(near: Coordinate): Pair<Observation?, Pair<Int, Double>?> {
         val url = buildUrl(baseURL, "lat" to fmt("%.4f", near.latitude), "lon" to fmt("%.4f", near.longitude))
         try {
             val data = loader.fetch(url, timeoutSeconds = 6)
             val now = nowEpoch()
             val o = parse(data, near, now, radiusKm, maxAge)
-            if (o != null || !hasOnlyStaleStations(data, near, now, radiusKm, maxAge)) return o
+            val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
+            if (o != null || g != null || !hasOnlyStaleStations(data, near, now, radiusKm, maxAge)) return o to g
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             // One retry below.
         }
         kotlinx.coroutines.delay((retryDelay * 1000).toLong())
-        return parse(loader.fetch(url, timeoutSeconds = 6), near, nowEpoch(), radiusKm, maxAge)
+        val data = loader.fetch(url, timeoutSeconds = 6)
+        val now = nowEpoch()
+        val o = parse(data, near, now, radiusKm, maxAge)
+        val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
+        return o to g
     }
 
     companion object {
         const val defaultBaseURL = "https://weather-relay.khanofmilton.ca/v1/netatmo"
         const val fillRadiusKm = 10.0
         const val outlierLimit = 2.5
+        const val warmOutlierLimit = 1.8
         const val retryDelay = 1.5
 
         /** True when the relay listed stations within the radius but every one was too old to use. */
@@ -67,6 +81,21 @@ class NetatmoRelayProvider(
 
         private class S(val temperature: Double?, val humidity: Double?, val city: String?, val rain: Double?,
                         val wind: Double?, val angle: Double?, val gust: Double?)
+
+        /** Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay. */
+        fun parseGauges(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Pair<Int, Double>? {
+            val stations = runCatching { parseJson(data)["stations"].arr }.getOrNull() ?: return null
+            val mm = stations.mapNotNull { s ->
+                val rain = s["rain_60min"].numOnly ?: return@mapNotNull null
+                val t = s["observed"].numOnly ?: return@mapNotNull null
+                val lat = s["lat"].numOnly ?: return@mapNotNull null
+                val lon = s["lon"].numOnly ?: return@mapNotNull null
+                val d = distanceKm(near, Coordinate(lat, lon))
+                if (d > radiusKm || now - t >= maxAge) null else rain
+            }
+            val peak = mm.maxOrNull() ?: return null
+            return mm.size to peak
+        }
 
         /** Median of the (up to) three nearest fresh stations. */
         fun parse(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Observation? {
@@ -87,7 +116,10 @@ class NetatmoRelayProvider(
             var agreeing = fresh
             if (fresh.size >= 3) {
                 val mid = median(fresh.mapNotNull { it.first.temperature })
-                if (mid != null) agreeing = fresh.filter { abs((it.first.temperature ?: mid) - mid) <= outlierLimit }
+                if (mid != null) agreeing = fresh.filter {
+                    val t = it.first.temperature ?: mid
+                    (t - mid) <= warmOutlierLimit && (mid - t) <= outlierLimit
+                }
             }
             val nearest = agreeing.take(3)
             val first = nearest.firstOrNull() ?: return null
@@ -95,15 +127,18 @@ class NetatmoRelayProvider(
             val wind = fresh.firstOrNull { it.first.wind != null }?.first
             val name = if (nearest.size == 1) "Netatmo station" else "${nearest.size} Netatmo stations"
             val gauges = within.mapNotNull { it.first.rain }
+            val sortedTimes = nearest.map { it.third }.sorted()
+            val medianTime = sortedTimes[sortedTimes.size / 2]
             return Observation(
                 stationName = name + (first.first.city?.let { " in $it" } ?: ""),
-                observedAt = nearest.minOf { it.third },
+                observedAt = medianTime,
                 temperature = (temperature * 10).rnd() / 10,
                 humidity = median(nearest.mapNotNull { it.first.humidity }),
                 windSpeed = wind?.wind, windDirection = wind?.angle, windGusts = wind?.gust,
                 distanceKm = first.second,
                 dataProvider = "NETATMO",
-                stationTemperatures = agreeing.take(5).mapNotNull { it.first.temperature },
+                // Preserve all nearby fresh readings (including shaded ones) for downstream model/official checks.
+                stationTemperatures = fresh.take(8).mapNotNull { it.first.temperature },
                 rainGauges = if (gauges.isEmpty()) null else gauges.size,
                 rainLastHourMm = gauges.maxOrNull(),
             )
@@ -119,6 +154,16 @@ class HyperlocalObservationProvider(
     override suspend fun observation(near: Coordinate): Observation? = coroutineScope {
         val a = async { safely { official.observation(near) } }
         // Home stations get a little under the app's wait, so a slow relay still leaves the official reading.
+        if (netatmo is NetatmoRelayProvider) {
+            val b = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { netatmo.observationAndGauges(near) } } }
+            val base = a.await()
+            val res = b.await() ?: (null to null)
+            val local = res.first
+            if (local != null) return@coroutineScope merge(base, local)
+            val gauges = res.second
+            if (base != null && gauges != null) return@coroutineScope mergeGauges(base, gauges)
+            return@coroutineScope base
+        }
         val b = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { netatmo.observation(near) } } }
         val base = a.await()
         val local = b.await() ?: return@coroutineScope base
@@ -127,9 +172,17 @@ class HyperlocalObservationProvider(
 
     companion object {
         const val officialLimit = 2.0
-        /** Past this gap from a road-weather station, the models decide who is right (`Forecast.tieBroken`). */
-        const val tieBreakGap = 3.0
+        /** Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`). */
+        const val tieBreakGap = 1.5
         const val homeDeadline = 7.0
+
+        fun mergeGauges(base: Observation, gauges: Pair<Int, Double>): Observation {
+            return if (base.rainLastHourMm == null || gauges.first >= 2 || (base.distanceKm ?: 0.0) > 5.0) {
+                base.copy(rainGauges = gauges.first, rainLastHourMm = gauges.second)
+            } else {
+                base
+            }
+        }
 
         fun merge(base: Observation?, netatmo: Observation): Observation {
             val local = netatmo.copy()
@@ -253,17 +306,55 @@ class BrightSkyProvider(private val loader: HttpLoader = defaultLoader) : Observ
 
 /** Airport METARs worldwide (NOAA Aviation Weather Center). */
 class METARProvider(private val loader: HttpLoader = defaultLoader) : ObservationProvider {
-    override suspend fun observation(near: Coordinate): Observation? {
+    data class SkyFallback(
+        val condition: WeatherCondition,
+        val conditionText: String?,
+        val stationName: String,
+        val distanceKm: Double,
+        val observedAt: Epoch,
+    )
+
+    override suspend fun observation(near: Coordinate): Observation? = observationAndSky(near).first
+
+    suspend fun observationAndSky(near: Coordinate): Pair<Observation?, SkyFallback?> {
         val c = near.rounded
-        val d = 0.4
+        val d = 0.75
         val bbox = ECCC.bbox(c.latitude - d, c.longitude - d * 1.5, c.latitude + d, c.longitude + d * 1.5)
-        return parse(loader.fetch("https://aviationweather.gov/api/data/metar?bbox=$bbox&format=json"), near, nowEpoch())
+        val data = loader.fetch("https://aviationweather.gov/api/data/metar?bbox=$bbox&format=json")
+        val now = nowEpoch()
+        val obs = parse(data, near, now)
+        val sky = if (obs?.condition == null) parseSkyFallback(data, near, now) else null
+        return obs to sky
     }
 
     companion object {
-    fun parse(data: ByteArray, near: Coordinate, now: Epoch): Observation? {
+    fun parseSkyFallback(
+        data: ByteArray,
+        near: Coordinate,
+        now: Epoch,
+        minDistanceKm: Double = 40.0,
+        maxDistanceKm: Double = Observation.skyFallbackMaxKm,
+    ): SkyFallback? {
         val list = parseJson(data).arr ?: return null
         val best = list.mapNotNull { m ->
+            val lat = m["lat"].numOnly ?: return@mapNotNull null
+            val lon = m["lon"].numOnly ?: return@mapNotNull null
+            val t = m["obsTime"].numOnly ?: return@mapNotNull null
+            val dist = distanceKm(near, Coordinate(lat, lon))
+            if (dist <= minDistanceKm || dist > maxDistanceKm || now - t >= 3 * 3600) return@mapNotNull null
+            val cond = WeatherCondition.fromMetar(m["wxString"].str, m["cover"].str) ?: return@mapNotNull null
+            if (cond != WeatherCondition.thunderstorm && cond != WeatherCondition.thunderstormHail &&
+                cond != WeatherCondition.freezingRain && cond != WeatherCondition.freezingDrizzle) return@mapNotNull null
+            Triple(m, dist, cond to t)
+        }.minByOrNull { it.second } ?: return null
+        val (m, dist, pair) = best
+        val name = (m["name"].str ?: m["icaoId"].str ?: "Airport").split(",").first()
+        return SkyFallback(pair.first, m["wxString"].str, name, dist, pair.second)
+    }
+
+    fun parse(data: ByteArray, near: Coordinate, now: Epoch): Observation? {
+        val list = parseJson(data).arr ?: return null
+        val candidates = list.mapNotNull { m ->
             val lat = m["lat"].numOnly ?: return@mapNotNull null
             val lon = m["lon"].numOnly ?: return@mapNotNull null
             m["temp"].numOnly ?: return@mapNotNull null
@@ -271,14 +362,25 @@ class METARProvider(private val loader: HttpLoader = defaultLoader) : Observatio
             val dist = distanceKm(near, Coordinate(lat, lon))
             if (dist > 40 || now - t >= 3 * 3600) return@mapNotNull null
             Triple(m, dist, t)
-        }.minByOrNull { it.second } ?: return null
-        val (m, distance, time) = best
+        }.sortedBy { it.second }
+        val (m, distance, time) = candidates.firstOrNull() ?: return null
         val temp = m["temp"].numOnly!!
         val name = (m["name"].str ?: m["icaoId"].str ?: "Airport").split(",").first()
-        val o = Observation(name, time, temp, humidity = m["dewp"].numOnly?.let { FeelsLike.relativeHumidity(temp, it) },
+        var o = Observation(name, time, temp, humidity = m["dewp"].numOnly?.let { FeelsLike.relativeHumidity(temp, it) },
             windSpeed = m["wspd"].numOnly?.let { it * 1.852 }, windDirection = m["wdir"].num,
             condition = WeatherCondition.fromMetar(m["wxString"].str, m["cover"].str), distanceKm = distance, dataProvider = "METAR",
             stationCoordinate = Coordinate(m["lat"].numOnly!!, m["lon"].numOnly!!))
+        if (!o.isLocal) {
+            val neighbours = candidates.take(3).mapNotNull { (item, dist, t) ->
+                val lat = item["lat"].numOnly ?: return@mapNotNull null
+                val lon = item["lon"].numOnly ?: return@mapNotNull null
+                val tempI = item["temp"].numOnly ?: return@mapNotNull null
+                if (dist <= Observation.localRadiusKm || dist > Observation.neighbourMaxKm) return@mapNotNull null
+                val nName = (item["name"].str ?: item["icaoId"].str ?: "Airport").split(",").first()
+                NeighbourReading(nName, t, tempI, dist, Coordinate(lat, lon))
+            }
+            if (neighbours.size >= 2) o = o.copy(neighbourReadings = neighbours)
+        }
         // The other airports within reach: drizzle or rain at two of them is widespread light rain.
         val others = list.mapNotNull { x ->
             if (x["icaoId"].str == m["icaoId"].str) return@mapNotNull null
@@ -291,7 +393,17 @@ class METARProvider(private val loader: HttpLoader = defaultLoader) : Observatio
         }.sortedBy { it.second }
         for ((x, dist, t) in others) {
             val n = (x["name"].str ?: x["icaoId"].str ?: "Airport").split(",").first()
-            o.noteDrizzle(n, dist, WeatherCondition.fromMetar(x["wxString"].str, x["cover"].str), t, now)
+            val cond = WeatherCondition.fromMetar(x["wxString"].str, x["cover"].str)
+            o.noteDrizzle(n, dist, cond, t, now)
+            if (o.condition == null && cond != null) {
+                o = o.copy(
+                    condition = cond,
+                    conditionText = x["wxString"].str,
+                    skyStationName = n,
+                    skyDataProvider = "METAR",
+                    skyDistanceKm = dist,
+                )
+            }
         }
         return o
     }
@@ -304,7 +416,7 @@ class RelayOfficialProvider(
     private val loader: HttpLoader = defaultLoader,
 ) : ObservationProvider {
     override suspend fun observation(near: Coordinate): Observation? {
-        if (!Region.inEuropeNational(near)) return null
+        if (!Region.inRelayOfficial(near)) return null
         val url = buildUrl(baseURL, "lat" to fmt("%.3f", near.latitude), "lon" to fmt("%.3f", near.longitude))
         return parse(loader.fetch(url, timeoutSeconds = 4))
     }
@@ -344,14 +456,30 @@ class WorldObservationProvider(
 ) : ObservationProvider {
     companion object { const val airportDeadline = 5.0 }
 
-    override suspend fun observation(near: Coordinate): Observation? {
-        val o = nearest(near) ?: return null
+    override suspend fun observation(near: Coordinate): Observation? = coroutineScope {
+        val o = nearest(near) ?: return@coroutineScope null
         // For a station too far to stand in for the spot, what the blend says at the station
         // itself, so `Forecast.applying` can carry part of the models' error there to the spot.
+        if (o.isLocal || (o.distanceKm ?: Double.POSITIVE_INFINITY) > Observation.neighbourMaxKm) return@coroutineScope o
+        val readings = o.neighbourReadings
+        if (!readings.isNullOrEmpty()) {
+            val filled = deadline(3.0) {
+                coroutineScope {
+                    readings.take(3).map { r ->
+                        async { r.copy(modelAtStation = r.modelAtStation ?: modelAtStation(r.coordinate, r.observedAt)) }
+                    }.map { it.await() }
+                }
+            }
+            if (filled != null) {
+                return@coroutineScope o.copy(
+                    neighbourReadings = filled,
+                    modelAtStation = o.modelAtStation ?: filled.firstOrNull()?.modelAtStation,
+                )
+            }
+        }
         val at = o.stationCoordinate
-        if (o.isLocal || (o.distanceKm ?: Double.POSITIVE_INFINITY) > Observation.neighbourMaxKm || at == null ||
-            o.modelAtStation != null) return o
-        return o.copy(modelAtStation = deadline(3.0) { modelAtStation(at, o.observedAt) })
+        if (at == null || o.modelAtStation != null) return@coroutineScope o
+        o.copy(modelAtStation = deadline(3.0) { modelAtStation(at, o.observedAt) })
     }
 
     private suspend fun nearest(near: Coordinate): Observation? = coroutineScope {
@@ -371,8 +499,11 @@ class WorldObservationProvider(
         val a = async { safely { us.observation(near) } }
         val b = async { safely { germany.observation(near) } }
         val c = async { safely { europeNational.observation(near) } }
-        val d = async { safely { airports.observation(near) } }
-        val sky = d.await()
+        val d = async {
+            if (airports is METARProvider) safely { airports.observationAndSky(near) } ?: (null to null)
+            else safely { airports.observation(near) } to null
+        }
+        val (sky, skyFallback) = d.await()
         val best = listOfNotNull(a.await(), b.await(), c.await(), sky).minByOrNull { it.distanceKm ?: Double.POSITIVE_INFINITY }
             ?: return@coroutineScope null
         if (sky != null && sky.stationName != best.stationName) {
@@ -386,6 +517,14 @@ class WorldObservationProvider(
                 skyStationName = sky.stationName,
                 skyDataProvider = sky.dataProvider,
                 skyDistanceKm = sky.distanceKm,
+            )
+        } else if (best.condition == null && skyFallback != null) {
+            best.copy(
+                condition = skyFallback.condition,
+                conditionText = skyFallback.conditionText,
+                skyStationName = skyFallback.stationName,
+                skyDataProvider = "METAR",
+                skyDistanceKm = skyFallback.distanceKm,
             )
         } else best
     }

@@ -9,6 +9,16 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+@Serializable
+data class NeighbourReading(
+    val stationName: String,
+    val observedAt: Epoch,
+    val temperature: Double,
+    val distanceKm: Double,
+    val coordinate: Coordinate,
+    val modelAtStation: Double? = null,
+)
+
 /** A real measurement from a weather station, as opposed to a model estimate. */
 @Serializable
 data class Observation(
@@ -43,6 +53,8 @@ data class Observation(
     var stationCoordinate: Coordinate? = null,
     /** The model blend at the station's own spot at `observedAt`, for a station beyond `localRadiusKm`. */
     var modelAtStation: Double? = null,
+    /** Nearby stations beyond `localRadiusKm` (up to `neighbourMaxKm`) for IDW bias correction. */
+    var neighbourReadings: List<NeighbourReading>? = null,
     /** A station or airport within `drizzleReachKm` reporting drizzle (radar can't see it). */
     var nearbyDrizzleStation: String? = null,
     var nearbyDrizzleKm: Double? = null,
@@ -86,12 +98,35 @@ data class Observation(
 
     val isLocal: Boolean get() = (distanceKm ?: 0.0) <= localRadiusKm
 
-    /** Degrees to shift the spot's "now" by, from a station beyond `localRadiusKm` (null if none). */
+    /** Degrees to shift the spot's "now" by, from stations beyond `localRadiusKm` (IDW across
+     *  available `neighbourReadings` when multiple are present, else the single primary station). */
     val neighbourShift: Double?
         get() {
+            if (isLocal || dataProvider == "NETATMO") return null
+            val readings = neighbourReadings
+            if (!readings.isNullOrEmpty()) {
+                val valid = readings.filter {
+                    it.temperature.isFinite() && it.distanceKm > localRadiusKm && it.distanceKm <= neighbourMaxKm &&
+                        it.modelAtStation != null && abs(it.temperature - it.modelAtStation) <= neighbourMaxGap
+                }
+                val useIdwShares = valid.size >= 2
+                var weightedSum = 0.0
+                var totalWeight = 0.0
+                for (r in valid) {
+                    val m = r.modelAtStation ?: continue
+                    val gap = r.temperature - m
+                    val k = if (useIdwShares) neighbourIdwShare(r.distanceKm) else neighbourShare(r.distanceKm)
+                    if (k <= 0) continue
+                    val ageFactor = max(0.3, 1.0 - max(0.0, observedAt - r.observedAt) / 7200.0)
+                    val w = (1.0 / max(1.0, r.distanceKm * r.distanceKm)) * ageFactor
+                    weightedSum += k * gap * w
+                    totalWeight += w
+                }
+                if (totalWeight > 0.0) return weightedSum / totalWeight
+            }
             val m = modelAtStation ?: return null
             val d = distanceKm ?: return null
-            if (isLocal || dataProvider == "NETATMO" || !temperature.isFinite()) return null
+            if (!temperature.isFinite()) return null
             val gap = temperature - m
             val k = neighbourShare(d)
             if (k <= 0 || abs(gap) > neighbourMaxGap) return null
@@ -117,8 +152,11 @@ data class Observation(
         const val localRadiusKm = 10.0
         /** Farther than this, a station's reading isn't used for the temperature at all. */
         const val neighbourMaxKm = 40.0
+        /** Tiered airport radius for regional convective/freezing present-weather codes. */
+        const val skyFallbackMaxKm = 75.0
         /** Shares fitted at ~90 airports worldwide, held out by region (tools/score_neighbours.py). */
         val neighbourShares = listOf(0.55, 0.45, 0.35)
+        val neighbourIdwShares = listOf(0.75, 0.55, 0.40)
         const val neighbourMaxGap = 6.0
         const val neighbourFadeHours = 12.0
 
@@ -128,6 +166,14 @@ data class Observation(
             d < 20 -> neighbourShares[0]
             d < 35 -> neighbourShares[1]
             d <= neighbourMaxKm -> neighbourShares[2]
+            else -> 0.0
+        }
+
+        fun neighbourIdwShare(d: Double): Double = when {
+            d < localRadiusKm -> 0.0
+            d < 20 -> neighbourIdwShares[0]
+            d < 35 -> neighbourIdwShares[1]
+            d <= neighbourMaxKm -> neighbourIdwShares[2]
             else -> 0.0
         }
         const val drizzleReachKm = 40.0
@@ -151,6 +197,10 @@ fun distanceKm(a: Coordinate, b: Coordinate): Double {
 
 /** By day, home stations more than this above the forecast are taken to be in the sun. */
 private const val sunWarmLimit = 2.5
+/** Under sunny, light-wind conditions, home sensors without radiation shields warm faster. */
+private const val solarSunWarmLimit = 1.8
+private const val solarDampThreshold = 1.2
+private const val solarLightWindMaxKmh = 12.0
 /** At night, a home station more than this above the forecast is taken to be by a warm wall. */
 private const val nightWarmLimit = 4.0
 /** How long a station reading keeps pulling the forecast toward it. */
@@ -170,11 +220,17 @@ fun Forecast.applying(observation: Observation?): Forecast {
     val o = observation?.let { tieBroken(it) }?.copy() ?: return this
     val copy = deepCopy()
     val c = current.copy()
-    // A sky reported by a station far away says nothing about the sky here.
+    // A sky reported by a station far away says nothing about the sky here, except regional storms/freezing precip.
     if (!o.skyIsLocal) {
-        o.noteDrizzle(o.skyStationName ?: o.stationName, if (o.skyStationName == null) o.distanceKm else o.skyDistanceKm, o.condition)
-        o.condition = null
-        o.conditionText = null
+        val skyKm = if (o.skyStationName == null) (o.distanceKm ?: Double.POSITIVE_INFINITY) else (o.skyDistanceKm ?: Double.POSITIVE_INFINITY)
+        val keepRegionalSevere = skyKm <= Observation.skyFallbackMaxKm &&
+            (o.condition == WeatherCondition.thunderstorm || o.condition == WeatherCondition.thunderstormHail ||
+                o.condition == WeatherCondition.freezingRain || o.condition == WeatherCondition.freezingDrizzle)
+        if (!keepRegionalSevere) {
+            o.noteDrizzle(o.skyStationName ?: o.stationName, if (o.skyStationName == null) o.distanceKm else o.skyDistanceKm, o.condition)
+            o.condition = null
+            o.conditionText = null
+        }
     }
     copy.observation = o
     if (o.condition != null) {
@@ -183,10 +239,14 @@ fun Forecast.applying(observation: Observation?): Forecast {
         copy.skySource = WeatherFormat.plainStationName(name) +
             (km?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: "")
     }
+    val sunnyLightWind = current.isDay &&
+        (current.windSpeed ?: 99.0) < solarLightWindMaxKmh &&
+        (current.condition == WeatherCondition.clear || current.condition == WeatherCondition.mainlyClear ||
+            current.condition == WeatherCondition.partlyCloudy)
     // A home sensor in the sun can read 5-13° high; by day drop stations well above the forecast.
     val temps = o.stationTemperatures
     if (o.dataProvider == "NETATMO" && temps != null && temps.isNotEmpty()) {
-        val limit = if (current.isDay) sunWarmLimit else nightWarmLimit
+        val limit = if (!current.isDay) nightWarmLimit else if (sunnyLightWind) solarSunWarmLimit else sunWarmLimit
         val shaded = temps.filter { it <= current.temperature + limit }
         if (shaded.isEmpty()) {
             o.temperature = Double.POSITIVE_INFINITY
@@ -194,6 +254,11 @@ fun Forecast.applying(observation: Observation?): Forecast {
             val mid = median(shaded.take(3))
             if (mid != null) o.temperature = (mid * 10).rnd() / 10
         }
+    }
+    if (o.dataProvider == "NETATMO" && sunnyLightWind && o.officialTemperature == null &&
+        o.temperature.isFinite() && o.temperature > current.temperature + solarDampThreshold) {
+        val excess = o.temperature - (current.temperature + solarDampThreshold)
+        o.temperature = ((current.temperature + solarDampThreshold + 0.5 * excess) * 10).rnd() / 10
     }
     val pwsLimit = if ((o.stationTemperatures?.size ?: 0) >= 2) 5.0 else 2.5
     val implausible = o.dataProvider == "NETATMO" && !(abs(o.temperature - current.temperature) <= pwsLimit)
@@ -339,10 +404,12 @@ fun Forecast.nudged(observation: Observation, fadeHours: Double = nudgeHours): L
         val share = max(0.0, 1 - max(hoursAhead, 0.0) / fadeHours)
         if (share <= 0) return@map hour
         val h = hour.copy()
-        h.temperature += tempGap * share
-        h.feelsLike = h.feelsLike?.let { it + tempGap * share }
-        h.modelLow = h.modelLow?.let { it + tempGap * share }
-        h.modelHigh = h.modelHigh?.let { it + tempGap * share }
+        val regimeShift = if (current.isDay != hour.isDay) 0.5 else 1.0
+        val tempShare = share * regimeShift
+        h.temperature += tempGap * tempShare
+        h.feelsLike = h.feelsLike?.let { it + tempGap * tempShare }
+        h.modelLow = h.modelLow?.let { it + tempGap * tempShare }
+        h.modelHigh = h.modelHigh?.let { it + tempGap * tempShare }
         val dp = h.dewPoint
         val hum = h.humidity
         if (dewPointGap != null && dp != null) {

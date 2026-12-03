@@ -58,6 +58,16 @@ fun SettingsScreen(onChanged: () -> Unit) {
                 RowDivider()
                 SettingSwitch("Frost tonight", Prefs.frostNotifications) { Prefs.frostNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
+                SettingSwitch("Morning briefing (7–9 AM)", Prefs.morningBriefing) { Prefs.morningBriefing = it; if (it) ensureNotificationPermission(); changed() }
+                RowDivider()
+                val notifGranted = Build.VERSION.SDK_INT < 33 ||
+                    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                Labeled("Notification permission", if (notifGranted) "Allowed" else "Off")
+                RowDivider()
+                val lastCheck = Prefs.lastBackgroundCheck?.let { TimeText.time(it, java.time.ZoneId.systemDefault().id) } ?: "Not yet"
+                Labeled("Last background check", lastCheck)
+                RowDivider()
                 Text("Send a test notification", style = style(16.sp, FontWeight.SemiBold, ChanceBlue),
                     modifier = Modifier.fillMaxWidth().clickable { ensureNotificationPermission(); Notifier.sendTest(context) }.padding(vertical = 12.dp))
             }

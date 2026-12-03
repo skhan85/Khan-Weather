@@ -51,9 +51,11 @@ jobs:
         env:
           KW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          set +e
           set -o pipefail
           ./gradlew :app:assembleRelease -PbuildNumber=${{ github.run_number }} --console=plain 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
+          set -e
           { grep -E "^e: " build.log || true; } | head -40 | while read -r line; do echo "::error::$line"; done
           exit $status
 

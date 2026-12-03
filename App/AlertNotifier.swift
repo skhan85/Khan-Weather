@@ -15,13 +15,28 @@ enum AlertNotifier {
     static let rainKey = "rainNotifications"
     static let frostKey = "frostNotifications"
     static let stormKey = "stormNotifications"
+    static let morningBriefingKey = "morningBriefingNotifications"
+    static let frequencyKey = "notificationFrequency"
     private static let lastStormKey = "lastStormNotification"
     private static let lastFrostDayKey = "lastFrostNotificationDay"
+    private static let lastMorningDayKey = "lastMorningBriefingDay"
     private static let lastRainKey = "lastRainNotification"
     private static let lastLocationKey = "lastCurrentLocation"
     private static let notifiedKey = "notifiedAlertIDs"
     static let lastBackgroundCheckKey = "lastBackgroundCheck"
     static let lastBackgroundReasonKey = "lastBackgroundReason"
+
+    enum Frequency: String, CaseIterable {
+        case frequent, standard
+
+        var label: String {
+            self == .frequent ? "Frequent (1 h cooldown)" : "Standard (3 h cooldown)"
+        }
+
+        var cooldown: TimeInterval {
+            self == .frequent ? 3600 : RainHeadsUp.quietPeriod
+        }
+    }
 
     private static var defaults: UserDefaults { .standard }
     static var isEnabled: Bool { defaults.bool(forKey: enabledKey) }
@@ -29,6 +44,11 @@ enum AlertNotifier {
     static var frostEnabled: Bool { defaults.bool(forKey: frostKey) }
     /// Until it's switched either way, storm heads-ups follow the alert or rain switch.
     static var stormEnabled: Bool { defaults.object(forKey: stormKey) as? Bool ?? (isEnabled || rainEnabled) }
+    static var morningBriefingEnabled: Bool { defaults.object(forKey: morningBriefingKey) as? Bool ?? true }
+    static var frequency: Frequency {
+        Frequency(rawValue: defaults.string(forKey: frequencyKey) ?? "") ?? .frequent
+    }
+    static var rainQuietPeriod: TimeInterval { frequency.cooldown }
 
     // MARK: Scheduling
 
@@ -47,12 +67,12 @@ enum AlertNotifier {
     /// When iOS last let the app check in the background, for the status rows in Settings.
     static var lastBackgroundCheck: Date? { defaults.object(forKey: lastBackgroundCheckKey) as? Date }
     static var lastBackgroundReason: String? { defaults.string(forKey: lastBackgroundReasonKey) }
-    static var anyEnabled: Bool { isEnabled || rainEnabled || frostEnabled || stormEnabled }
+    static var anyEnabled: Bool { isEnabled || rainEnabled || frostEnabled || stormEnabled || morningBriefingEnabled }
 
     /// The app was installed again (sideloading does this often) and iOS forgot the permission,
     /// but the switches are still on: ask again so they mean something.
     static func ensurePermission() async {
-        guard isEnabled || rainEnabled || frostEnabled || stormEnabled else { return }
+        guard anyEnabled else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         if settings.authorizationStatus == .notDetermined { _ = await requestPermission() }
         schedule()
@@ -175,51 +195,74 @@ enum AlertNotifier {
         try? await center.add(UNNotificationRequest(identifier: a.id, content: content, trigger: nil))
     }
 
-    // MARK: Rain, snow and frost heads-ups
+    // MARK: Rain, snow, frost and morning heads-ups
 
-    private static let scheduledRainKey = "scheduledRainNotification"
+    private static let scheduledRainKey = "scheduledRainNotifications"
     private static let scheduledFrostKey = "scheduledFrostNotification"
-    private static let rainAheadID = "rain-ahead"
+    private static let scheduledMorningKey = "scheduledMorningNotification"
+    private static let rainAheadIDs = ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"]
     private static let frostAheadID = "frost-ahead"
+    private static let morningID = "morning-briefing"
 
-    /// One forecast fetch for the rain and frost heads-ups at the last known location. Besides
-    /// posting what's due now, it schedules what's coming (rain later today, frost tonight) as
-    /// timed notifications, because iOS may not wake the app again before then. Every run
-    /// replaces those with the newest forecast. `foreground` skips the "starting now" rain post,
-    /// since the app shows that line on screen.
+    /// One forecast fetch (with hyperlocal radar + nowcast) for rain, frost and morning briefing
+    /// at the last known location. Schedules multiple future wet windows up to 24 hours ahead.
     static func checkForecast(provider: OpenMeteoProvider = OpenMeteoProvider(), foreground: Bool = false) async {
+        ModelBlend.loadCachedState()
         let center = UNUserNotificationCenter.current()
-        guard rainEnabled || frostEnabled, let here = lastLocation else {
-            if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: [rainAheadID]) }
+        guard rainEnabled || frostEnabled || morningBriefingEnabled, let here = lastLocation else {
+            if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
             if !frostEnabled { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
+            if !morningBriefingEnabled { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
             return
         }
-        let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: here) } }
-        async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: here) }
-        async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: here) }
+        let likelyCold = abs(here.latitude) >= 35
+        let bundleTask = Task {
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: here, cold: likelyCold) }
+        }
+        async let radarNow = Deadline.run(5) { try? await ECCCRadarProvider().now(at: here) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: here) }
         guard let base = try? await provider.forecast(
             for: here,
             anchor: { nil },
-            regionalWeights: { await weightsTask.value }
+            regionalWeights: { await bundleTask.value?.weights }
         ) else {
-            if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: [rainAheadID]) }
+            if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
             if !frostEnabled { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
+            if !morningBriefingEnabled { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
             return
         }
-        let forecast = base.applyingMosmixHourly(await mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(await googleHourly).calibratingEnsemblePop()
-        settleScheduled()
-        if rainEnabled { await checkRain(forecast, foreground: foreground) }
-        else { center.removePendingNotificationRequests(withIdentifiers: [rainAheadID]) }
-        if frostEnabled { await checkFrost(forecast) }
-        else { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
+        let radar = await radarNow ?? nil
+        let bundle = await bundleTask.value
+        let forecast = base
+            .applyingMosmixHourly(bundle?.mosmixHourly)
+            .applyingNoaaMos(await noaaMos)
+            .applyingGoogleHourly(bundle?.googleHourly)
+            .applyingRadar(radar)
+            .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
+            .calibratingEnsemblePop()
+            .agreeingNowWithNowcast()
+        await planHeadsUps(using: forecast, foreground: foreground)
     }
 
-    /// A scheduled heads-up whose time has passed has been shown: count it as sent. One still in the
-    /// future is dropped here and planned again from the newer forecast.
+    /// Plans rain, frost and morning briefing notifications from an already-fetched forecast.
+    static func planHeadsUps(using forecast: Forecast, foreground: Bool = false, now: Date = Date()) async {
+        let center = UNUserNotificationCenter.current()
+        settleScheduled(now: now)
+        if rainEnabled { await checkRain(forecast, foreground: foreground, now: now) }
+        else { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
+        if frostEnabled { await checkFrost(forecast, now: now) }
+        else { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
+        if morningBriefingEnabled { await checkMorningBriefing(forecast, now: now) }
+        else { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
+    }
+
+    /// A scheduled heads-up whose time has passed has been shown: count it as sent. Pending ones
+    /// still in the future are replaced cleanly with the newer forecast below.
     private static func settleScheduled(now: Date = Date()) {
-        if let at = defaults.object(forKey: scheduledRainKey) as? Date {
-            if at <= now { defaults.set(at, forKey: lastRainKey) }
+        if let dates = defaults.array(forKey: scheduledRainKey) as? [Date] {
+            if let latestFired = dates.filter({ $0 <= now }).max() {
+                defaults.set(latestFired, forKey: lastRainKey)
+            }
             defaults.removeObject(forKey: scheduledRainKey)
         }
         if let a = defaults.array(forKey: scheduledFrostKey), a.count == 2,
@@ -227,54 +270,85 @@ enum AlertNotifier {
             if at <= now { defaults.set(day, forKey: lastFrostDayKey) }
             defaults.removeObject(forKey: scheduledFrostKey)
         }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [rainAheadID, frostAheadID])
+        if let a = defaults.array(forKey: scheduledMorningKey), a.count == 2,
+           let at = a[0] as? Date, let day = a[1] as? String {
+            if at <= now { defaults.set(day, forKey: lastMorningDayKey) }
+            defaults.removeObject(forKey: scheduledMorningKey)
+        }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: rainAheadIDs + [frostAheadID, morningID]
+        )
     }
 
     private static func checkRain(_ forecast: Forecast, foreground: Bool, now: Date = Date()) async {
         let last = defaults.object(forKey: lastRainKey) as? Date
-        if let last, now.timeIntervalSince(last) < RainHeadsUp.quietPeriod { return }
         let nowcast = forecast.nowcast(at: now)
+        var skipFirstHour = false
 
-        // Starting within the hour: say so now (unless the app is open and already shows it).
-        if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, now: now),
+        // Starting within the hour: fire right away in background (respecting cooldown).
+        if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, quietPeriod: rainQuietPeriod, now: now),
            ModelAgreement.wetAgrees(forecast.hourly, now: now) {
-            guard !foreground else { return }
-            defaults.set(now, forKey: lastRainKey)
-            let content = UNMutableNotificationContent()
-            content.title = soon.kind == .snow ? "Snow on the way" : "Rain on the way"
-            content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone)
-            content.sound = .default
-            content.threadIdentifier = "rain"
-            try? await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "rain-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
-            return
+            skipFirstHour = true
+            if !foreground {
+                defaults.set(now, forKey: lastRainKey)
+                let content = UNMutableNotificationContent()
+                content.title = soon.kind == .snow ? "Snow on the way" : "Rain on the way"
+                content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone)
+                content.sound = .default
+                content.threadIdentifier = "rain"
+                try? await UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: "rain-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
+            }
         }
 
-        // Later: the 15-minute nowcast (next 2 hours) first, then the hourly forecast up to 6 hours.
-        var start: Date?
-        var snow = false
-        if let nowcast, case .starting(let minutes) = nowcast.change {
-            start = now.addingTimeInterval(Double(minutes) * 60)
-            snow = nowcast.kind == .snow
-        } else if let hour = RainHeadsUp.upcomingWetHour(forecast.hourly, now: now, from: 3600) {
-            start = hour.time
-            snow = hour.snow
-        }
-        guard let start else { return }
-        let fireAt = start.addingTimeInterval(-20 * 60)
-        guard fireAt > now.addingTimeInterval(60) else { return }
+        // Also schedule up to 3 distinct upcoming wet spells over the next 24 hours so heads-ups
+        // still fire reliably even if iOS delays background refresh.
+        let windows = RainHeadsUp.upcomingWetWindows(
+            forecast.hourly,
+            now: now,
+            from: skipFirstHour ? 3600 : 0,
+            within: 24,
+            gap: max(rainQuietPeriod, 2 * 3600),
+            maxCount: 3
+        )
         let f = DateFormatter()
         f.timeZone = forecast.timeZone
         f.timeStyle = .short
         f.dateStyle = .none
+        var scheduledDates: [Date] = []
+        for (idx, win) in windows.enumerated() {
+            let fireAt = win.time.addingTimeInterval(-20 * 60)
+            guard fireAt > now.addingTimeInterval(60) else { continue }
+            if let last, fireAt.timeIntervalSince(last) < rainQuietPeriod { continue }
+            let content = UNMutableNotificationContent()
+            content.title = win.snow ? "Snow on the way" : "Rain on the way"
+            content.body = "\(win.snow ? "Snow" : "Rain") expected to start around \(f.string(from: win.time)). Open the app for the latest."
+            content.sound = .default
+            content.threadIdentifier = "rain"
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: fireAt.timeIntervalSince(now), repeats: false)
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "rain-ahead-\(idx)", content: content, trigger: trigger))
+            scheduledDates.append(fireAt)
+        }
+        if !scheduledDates.isEmpty {
+            defaults.set(scheduledDates, forKey: scheduledRainKey)
+        }
+    }
+
+    private static func checkMorningBriefing(_ forecast: Forecast, now: Date = Date()) async {
+        guard let msg = MorningBriefing.next(forecast, now: now),
+              defaults.string(forKey: lastMorningDayKey) != msg.dayKey else { return }
+        let wait = msg.fireAt.timeIntervalSince(now)
+        guard wait > 60 else { return }
         let content = UNMutableNotificationContent()
-        content.title = snow ? "Snow on the way" : "Rain on the way"
-        content.body = "\(snow ? "Snow" : "Rain") expected to start around \(f.string(from: start)). Open the app for the latest."
+        content.title = msg.title
+        content.body = msg.body
         content.sound = .default
-        content.threadIdentifier = "rain"
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: fireAt.timeIntervalSince(now), repeats: false)
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: rainAheadID, content: content, trigger: trigger))
-        defaults.set(fireAt, forKey: scheduledRainKey)
+        content.threadIdentifier = "briefing"
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: morningID, content: content, trigger: trigger))
+        defaults.set([msg.fireAt, msg.dayKey], forKey: scheduledMorningKey)
     }
 
     /// "Frost likely tonight", once a day, delivered in the afternoon or evening, when most models agree.
@@ -309,11 +383,11 @@ enum AlertNotifier {
     static func checkStorm(provider: StormWatchProvider = StormWatchProvider(), now: Date = Date()) async {
         guard stormEnabled, let here = lastLocation else { return }
         let last = defaults.object(forKey: lastStormKey) as? Date
-        if let last, now.timeIntervalSince(last) < StormWatch.quietPeriod { return }
-        guard let storm = StormWatch.shouldNotify(await provider.check(at: here, now: now), lastNotified: last, now: now) else { return }
+        guard let storm = StormWatch.shouldNotify(await provider.check(at: here, now: now),
+                                                  lastNotified: last, quietPeriod: rainQuietPeriod, now: now) else { return }
         defaults.set(now, forKey: lastStormKey)
         defaults.set(now, forKey: lastRainKey)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [rainAheadID])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0"])
         let content = UNMutableNotificationContent()
         content.title = storm.title
         content.body = storm.body(at: now, timeZone: .current,
@@ -325,11 +399,8 @@ enum AlertNotifier {
             UNNotificationRequest(identifier: "storm-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
     }
 
-    /// Opening the app shows the same "rain starting" line, so don't repeat it as a notification.
-    static func markRainSeen(_ nowcast: Nowcast?) {
-        guard let nowcast, case .starting = nowcast.change else { return }
-        defaults.set(Date(), forKey: lastRainKey)
-    }
+    /// Kept for source compatibility; glancing at the app no longer locks out upcoming rain reminders.
+    static func markRainSeen(_ nowcast: Nowcast?) {}
 }
 
 /// Without a delegate iOS hides notifications while the app is open, which made the test

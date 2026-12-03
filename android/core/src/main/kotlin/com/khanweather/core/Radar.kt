@@ -98,15 +98,18 @@ class ECCCRadarProvider(private val loader: HttpLoader = defaultLoader) {
      */
     private suspend fun neighbourhood(layer: String, c: Coordinate): Pair<Double, Epoch>? = coroutineScope {
         val points = neighbourhoodPoints(c)
-        val centreJob = async { sample(layer, points[0]) }
-        val others = points.drop(1).map { p -> async { runCatching { sample(layer, p) }.getOrNull() } }
-        val centre = centreJob.await() ?: return@coroutineScope null
-        val sameFrame = (listOf(centre) + others.mapNotNull { it.await() })
-            .filter { abs(it.second - centre.second) < 60 }.map { it.first }
-        if (sameFrame.size < 3) centre else median(sameFrame) to centre.second
+        val jobs = points.map { p -> async { runCatching { sample(layer, p) }.getOrNull() } }
+        val readings = jobs.map { it.await() }
+        val centre = readings[0]
+        val anchor = centre ?: readings.filterNotNull().maxByOrNull { it.second } ?: return@coroutineScope null
+        val sameFrame = readings.filterNotNull().filter { abs(it.second - anchor.second) < 60 }.map { it.first }
+        if (centre == null && sameFrame.size < 3) return@coroutineScope null
+        if (sameFrame.size < 3) anchor else median(sameFrame) to anchor.second
     }
 
     companion object {
+        fun covers(c: Coordinate): Boolean = c.latitude in 24.0..70.0 && c.longitude in -168.0..-50.0
+
         /** Wider than one 1 km pixel, narrower than any real band of rain or snow. */
         const val neighbourOffsetKm = 2.0
 
@@ -197,13 +200,16 @@ fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
     // the ground, and below 0.5 mm/h it can be clutter. In saturated air (RH >= 90%) nothing evaporates
     // on the way down: a light echo there is drizzle or light rain, so it counts.
     val damp = (current.humidity?.toDouble() ?: 0.0) >= dampEchoHumidity
-    if (current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
-        (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this
-    val rh = current.humidity?.toDouble()
-    if (rh != null && radar.isRaining && !radar.isSnowing && current.temperature > 1.0 &&
-        (observation?.rainLastHourMm ?: 0.0) < 0.1 &&
-        ((rh < 90.0 && radar.rainMmPerHour < 1.0) || (!damp && radar.rainMmPerHour < 0.5))
-    ) return this
+    val groundConfirmed = !observation?.nearbyWetStations.isNullOrEmpty() || observation?.nearbyDrizzleStation != null
+    if (!(groundConfirmed && radar.rainMmPerHour >= 0.2)) {
+        if (current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
+            (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this
+        val rh = current.humidity?.toDouble()
+        if (rh != null && radar.isRaining && !radar.isSnowing && current.temperature > 1.0 &&
+            (observation?.rainLastHourMm ?: 0.0) < 0.1 &&
+            ((rh < 80.0 && radar.rainMmPerHour < 1.0) || (!damp && radar.rainMmPerHour < 0.5))
+        ) return this
+    }
     val condition = radar.condition
     if (condition == null) {
         if (current.temperature <= 1 || !current.condition.isRainLike ||

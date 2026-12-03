@@ -168,7 +168,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                         Screen.Radar -> RadarScreen(forecast?.location ?: Coordinate.fallback)
                         Screen.Sources -> forecast?.let { SourcesScreen(it, model.alerts, selectedId != null) }
                         Screen.Settings -> SettingsScreen { settingsVersion++; Prefs.applyUnits() }
-                        Screen.Places -> PlacesScreen(selectedId) { id ->
+                        Screen.Places -> PlacesScreen(selectedId, preview = { model.cachedPreview(it) }) { id ->
                             selectedId = id
                             Prefs.selectedPlaceId = id
                             back()

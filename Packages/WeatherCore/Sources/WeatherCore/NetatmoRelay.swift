@@ -18,6 +18,7 @@ public struct NetatmoStation: Decodable, Equatable, Sendable {
     public let wind_strength: Double?
     public let wind_angle: Double?
     public let gust_strength: Double?
+    public let source: String?
 }
 
 public struct NetatmoRelayProvider: ObservationProvider {
@@ -46,19 +47,24 @@ public struct NetatmoRelayProvider: ObservationProvider {
     /// refresh). One quick second try fixes that. It isn't made when the relay answered with
     /// fresh data and there simply are no stations near.
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
+        try await observationAndGauges(near: coordinate).observation
+    }
+
+    func observationAndGauges(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?) {
         do {
-            let (o, staleOnly) = try await fetch(near: coordinate)
-            if o != nil || !staleOnly { return o }
+            let (o, g, staleOnly) = try await fetch(near: coordinate)
+            if o != nil || g != nil || !staleOnly { return (o, g) }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             // Fall through to one retry.
         }
         try await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1_000_000_000))
-        return try await fetch(near: coordinate).observation
+        let res = try await fetch(near: coordinate)
+        return (res.observation, res.gauges)
     }
 
-    private func fetch(near coordinate: Coordinate) async throws -> (observation: Observation?, staleOnly: Bool) {
+    private func fetch(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?, staleOnly: Bool) {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "lat", value: String(format: "%.4f", coordinate.latitude)),
                             URLQueryItem(name: "lon", value: String(format: "%.4f", coordinate.longitude))]
@@ -68,7 +74,23 @@ public struct NetatmoRelayProvider: ObservationProvider {
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw ForecastError.httpStatus(http.statusCode) }
         let now = Date()
         let o = try Self.parse(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge)
-        return (o, o == nil && Self.hasOnlyStaleStations(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge))
+        let g = o == nil ? Self.parseGauges(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge) : nil
+        return (o, g, o == nil && g == nil && Self.hasOnlyStaleStations(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge))
+    }
+
+    /// Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay.
+    static func parseGauges(_ data: Data, near c: Coordinate, now: Date, radiusKm: Double, maxAge: TimeInterval) -> (count: Int, maxMm: Double)? {
+        struct R: Decodable { let stations: [NetatmoStation] }
+        guard let stations = try? JSONDecoder().decode(R.self, from: data).stations else { return nil }
+        let mm = stations.compactMap { s -> Double? in
+            guard let rain = s.rain_60min, let t = s.observed else { return nil }
+            let time = Date(timeIntervalSince1970: t)
+            let d = EnvironmentCanadaProvider.distanceKm(c, Coordinate(latitude: s.lat, longitude: s.lon))
+            guard d <= radiusKm, now.timeIntervalSince(time) < maxAge else { return nil }
+            return rain
+        }
+        guard !mm.isEmpty, let peak = mm.max() else { return nil }
+        return (mm.count, peak)
     }
 
     /// True when the relay listed stations within the radius but every one was too old to use.
@@ -87,8 +109,9 @@ public struct NetatmoRelayProvider: ObservationProvider {
     /// How far out to look for stations to make up three when fewer are within the radius.
     static let fillRadiusKm: Double = 10
 
-    /// Degrees from the neighbourhood median beyond which a station is ignored.
+    /// Degrees from the neighbourhood median beyond which a cooler/warmer station is ignored.
     static let outlierLimit: Double = 2.5
+    static let warmOutlierLimit: Double = 1.8
 
     /// Median of the (up to) three nearest fresh stations, so one sensor sitting in the sun
     /// or by a dryer vent can't skew "now".
@@ -116,22 +139,28 @@ public struct NetatmoRelayProvider: ObservationProvider {
         // disagree with the local median by more than a few degrees.
         var agreeing = fresh
         if fresh.count >= 3, let mid = median(fresh.compactMap { $0.0.temperature }) {
-            agreeing = fresh.filter { abs(($0.0.temperature ?? mid) - mid) <= Self.outlierLimit }
+            agreeing = fresh.filter {
+                let t = $0.0.temperature ?? mid
+                return (t - mid) <= Self.warmOutlierLimit && (mid - t) <= Self.outlierLimit
+            }
         }
         let nearest = Array(agreeing.prefix(3))
         guard let first = nearest.first else { return nil }
         let temperature = median(nearest.compactMap { $0.0.temperature })!
         let wind = fresh.first { $0.0.wind_strength != nil }?.0
         let name = nearest.count == 1 ? "Netatmo station" : "\(nearest.count) Netatmo stations"
+        let sortedTimes = nearest.map(\.2).sorted()
+        let medianTime = sortedTimes[sortedTimes.count / 2]
         var o = Observation(stationName: name + (first.0.city.map { " in \($0)" } ?? ""),
-                            observedAt: nearest.map(\.2).min() ?? first.2,
+                            observedAt: medianTime,
                             temperature: (temperature * 10).rounded() / 10,
                             humidity: median(nearest.compactMap { $0.0.humidity }),
                             windSpeed: wind?.wind_strength, windDirection: wind?.wind_angle,
                             distanceKm: first.1)
         o.windGusts = wind?.gust_strength
         o.dataProvider = "NETATMO"
-        o.stationTemperatures = agreeing.prefix(5).compactMap { $0.0.temperature }
+        // Preserve all nearby fresh readings (including shaded ones) so downstream model/official checks can reject sun-heated outliers cleanly.
+        o.stationTemperatures = fresh.prefix(8).compactMap { $0.0.temperature }
         let gauges = within.compactMap(\.0.rain_60min)
         if !gauges.isEmpty {
             o.rainGauges = gauges.count
@@ -159,18 +188,35 @@ public struct HyperlocalObservationProvider: ObservationProvider {
         // Home stations get a little under the app's 8 s wait, so a slow relay still leaves the
         // official reading rather than nothing.
         let netatmo = self.netatmo
+        if let relay = netatmo as? NetatmoRelayProvider {
+            async let b = Deadline.run(Self.homeDeadline) { try? await relay.observationAndGauges(near: coordinate) }
+            let base = await a ?? nil
+            let res = await b ?? (nil, nil)
+            if let local = res.observation { return Self.merge(official: base, netatmo: local) }
+            if let base, let gauges = res.gauges { return Self.mergeGauges(official: base, gauges: gauges) }
+            return base
+        }
         async let b = Deadline.run(Self.homeDeadline) { try? await netatmo.observation(near: coordinate) }
         let base = await a ?? nil
         guard let local = await b ?? nil else { return base }
         return Self.merge(official: base, netatmo: local)
     }
 
+    static func mergeGauges(official base: Observation, gauges: (count: Int, maxMm: Double)) -> Observation {
+        var out = base
+        if out.rainLastHourMm == nil || gauges.count >= 2 || (out.distanceKm ?? 0) > 5 {
+            out.rainGauges = gauges.count
+            out.rainLastHourMm = gauges.maxMm
+        }
+        return out
+    }
+
     static let homeDeadline: Double = 7
 
     /// Further than this from a nearby official station, the Netatmo reading is set aside.
     static let officialLimit: Double = 2
-    /// Past this gap from a road-weather station, the models decide who is right (`Forecast.tieBroken`).
-    public static let tieBreakGap: Double = 3
+    /// Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`).
+    public static let tieBreakGap: Double = 1.5
 
     static func merge(official base: Observation?, netatmo local: Observation) -> Observation {
         var local = local

@@ -259,7 +259,8 @@ data class Forecast(
         h0.windSpeed = c.windSpeed ?: h0.windSpeed
         h0.windDirection = c.windDirection ?: h0.windDirection
         h0.windGusts = c.windGusts ?: h0.windGusts
-        return withoutRoundingBlips(hours, unit, dayExtremeTimes(date)).take(count)
+        val aligned = alignDisplayedExtremes(hours, date, skipFirst = true)
+        return withoutRoundingBlips(aligned, unit, dayExtremeTimes(date)).take(count)
     }
 
     /** The hours of `day` as displayed on the Day screen, smoothed with the same extreme protections. */
@@ -281,7 +282,37 @@ data class Forecast(
                 h0.windGusts = c.windGusts ?: h0.windGusts
             }
         }
-        return withoutRoundingBlips(hrs, unit, dayExtremeTimes(date))
+        val aligned = alignDisplayedExtremes(hrs, date, skipFirst = false)
+        return withoutRoundingBlips(aligned, unit, dayExtremeTimes(date))
+    }
+
+    /**
+     * Aligns each day's warmest displayed hour with `day.high` when `extremesIncludePeak` is true
+     * so the Now summary, hourly curve, and daily rows agree.
+     */
+    private fun alignDisplayedExtremes(hours: List<HourlyForecast>, date: Epoch, skipFirst: Boolean): List<HourlyForecast> {
+        if (extremesIncludePeak != true || hours.isEmpty()) return hours
+        val out = hours.map { it.copy() }
+        val hasActiveNow = abs(current.time - date) < 3600
+        fun isLockedNow(idx: Int): Boolean {
+            if (skipFirst && idx == 0) return true
+            return hasActiveNow && out[idx].time <= date && out[idx].time + 3600 > date
+        }
+        for (day in displayDaily(date)) {
+            val dayHours = hoursOn(day)
+            val peak = dayHours.maxByOrNull { it.temperature }
+            if (peak != null) {
+                val idx = out.indexOfFirst { it.time == peak.time }
+                if (idx >= 0 && !isLockedNow(idx)) {
+                    val delta = day.high - out[idx].temperature
+                    if (delta > 0 && delta <= 2.5) {
+                        out[idx].temperature = day.high
+                        out[idx].feelsLike = out[idx].feelsLike?.let { it + delta }
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /** The hour of each day's highest and lowest temperature, and of tonight's low. */

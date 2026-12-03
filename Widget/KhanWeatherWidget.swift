@@ -58,6 +58,12 @@ struct WeatherWidgetIntent: WidgetConfigurationIntent {
     /// pick up the new default and match the app.
     @Parameter(title: "Home weather stations", default: true)
     var useHomeStations: Bool
+
+    @Parameter(title: "Rain & storm heads-ups", default: true)
+    var precipHeadsUps: Bool
+
+    @Parameter(title: "Morning briefing (7:30 AM)", default: true)
+    var morningBriefing: Bool
 }
 
 /// Alert notifications from the widget. The widget can't read the app's settings or memory (no
@@ -91,10 +97,108 @@ enum WidgetAlertNotifier {
         }
         defaults.set(seen, forKey: seenKey)
     }
+
+    private static let lastRainKey = "widgetLastRainNotification"
+    private static let lastStormKey = "widgetLastStormNotification"
+    private static let lastMorningDayKey = "widgetLastMorningDay"
+    private static let quietPeriod: TimeInterval = 3600
+
+    /// Because iOS wakes widgets 40–70x/day (far more reliably than BGAppRefresh), let the widget
+    /// schedule upcoming 24h rain windows, morning briefings, and immediate rain/storm alerts too.
+    static func notifyHeadsUps(forecast: Forecast, placeName: String?, precip: Bool, morning: Bool, storm: StormHeadsUp?) async {
+        guard precip || morning else { return }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+
+        let defaults = UserDefaults.standard
+        let now = Date()
+        let delivered = await center.deliveredNotifications()
+
+        func recentNotification(prefix: String) -> Date? {
+            let fromDelivered = delivered.compactMap { n -> Date? in
+                guard n.request.identifier.hasPrefix(prefix),
+                      let sec = TimeInterval(n.request.identifier.dropFirst(prefix.count)) else { return nil }
+                return Date(timeIntervalSince1970: sec)
+            }.max()
+            return fromDelivered
+        }
+
+        if precip {
+            let lastStorm = [defaults.object(forKey: lastStormKey) as? Date, recentNotification(prefix: "storm-")].compactMap { $0 }.max()
+            if let storm = StormWatch.shouldNotify(storm, lastNotified: lastStorm, quietPeriod: quietPeriod, now: now) {
+                defaults.set(now, forKey: lastStormKey)
+                defaults.set(now, forKey: lastRainKey)
+                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0"])
+                let content = UNMutableNotificationContent()
+                content.title = storm.title
+                content.body = storm.body(at: now, timeZone: forecast.timeZone,
+                                          distance: { WeatherFormat.distance($0) ?? "\(Int($0)) km" },
+                                          speed: { WeatherFormat.wind($0) })
+                content.sound = .default
+                content.threadIdentifier = "storm"
+                try? await center.add(
+                    UNNotificationRequest(identifier: "storm-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
+            } else {
+                let lastRain = [defaults.object(forKey: lastRainKey) as? Date, recentNotification(prefix: "rain-")].compactMap { $0 }.max()
+                var skipFirstHour = false
+                if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now),
+                   ModelAgreement.wetAgrees(forecast.hourly, now: now) {
+                    skipFirstHour = true
+                    defaults.set(now, forKey: lastRainKey)
+                    let content = UNMutableNotificationContent()
+                    content.title = soon.kind == .snow ? "Snow on the way" : "Rain on the way"
+                    content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone)
+                    content.sound = .default
+                    content.threadIdentifier = "rain"
+                    try? await center.add(
+                        UNNotificationRequest(identifier: "rain-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
+                }
+                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"])
+                let windows = RainHeadsUp.upcomingWetWindows(
+                    forecast.hourly, now: now, from: skipFirstHour ? 3600 : 0, within: 24, gap: 2 * 3600, maxCount: 3
+                )
+                let f = DateFormatter()
+                f.timeZone = forecast.timeZone
+                f.timeStyle = .short
+                f.dateStyle = .none
+                for (idx, win) in windows.enumerated() {
+                    let fireAt = win.time.addingTimeInterval(-20 * 60)
+                    guard fireAt > now.addingTimeInterval(60) else { continue }
+                    if let lastRain, fireAt.timeIntervalSince(lastRain) < quietPeriod { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = win.snow ? "Snow on the way" : "Rain on the way"
+                    content.body = "\(win.snow ? "Snow" : "Rain") expected around \(f.string(from: win.time))\(placeName.map { " in \($0)" } ?? "")."
+                    content.sound = .default
+                    content.threadIdentifier = "rain"
+                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: fireAt.timeIntervalSince(now), repeats: false)
+                    try? await center.add(
+                        UNNotificationRequest(identifier: "rain-ahead-\(idx)", content: content, trigger: trigger))
+                }
+            }
+        }
+
+        if morning, let msg = MorningBriefing.next(forecast, now: now),
+           defaults.string(forKey: lastMorningDayKey) != msg.dayKey {
+            let wait = msg.fireAt.timeIntervalSince(now)
+            if wait > 60 {
+                center.removePendingNotificationRequests(withIdentifiers: ["morning-briefing"])
+                let content = UNMutableNotificationContent()
+                content.title = msg.title
+                content.body = msg.body
+                content.sound = .default
+                content.threadIdentifier = "briefing"
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)
+                try? await center.add(
+                    UNNotificationRequest(identifier: "morning-briefing", content: content, trigger: trigger))
+                defaults.set(msg.dayKey, forKey: lastMorningDayKey)
+            }
+        }
+    }
 }
 
 struct WeatherTimelineProvider: AppIntentTimelineProvider {
-    private let provider = OpenMeteoProvider()
+    private let provider = OpenMeteoProvider(forecastDays: 6)
     private let alerts = WorldAlertProvider()
 
     func placeholder(in context: Context) -> WeatherEntry { .placeholder }
@@ -102,7 +206,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
     func snapshot(for configuration: WeatherWidgetIntent, in context: Context) async -> WeatherEntry {
         if context.isPreview { return .placeholder }
         configuration.units.settings.save()
-        let loaded = await load(notify: .off, hyperlocal: configuration.useHomeStations)
+        let loaded = await load(notify: .off, hyperlocal: configuration.useHomeStations, precip: false, morning: false)
         return loaded.entries(unit: configuration.units.settings.temperature).first ?? .placeholder
     }
 
@@ -111,7 +215,9 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         // notifications) uses the same units as the numbers it draws.
         configuration.units.settings.save()
         let loaded = await load(notify: configuration.alertNotifications,
-                                hyperlocal: configuration.useHomeStations)
+                                hyperlocal: configuration.useHomeStations,
+                                precip: configuration.precipHeadsUps,
+                                morning: configuration.morningBriefing)
         let entries = loaded.entries(unit: configuration.units.settings.temperature)
         // iOS gives a widget roughly 40 to 70 refreshes a day and decides the actual times; asking
         // for 15 minutes gets the most it allows. After a failed fetch, ask again sooner.
@@ -157,32 +263,31 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         }
     }
 
-    private func load(notify: WidgetAlertNotifications, hyperlocal: Bool) async -> Loaded {
+    private func load(notify: WidgetAlertNotifications, hyperlocal: Bool, precip: Bool, morning: Bool) async -> Loaded {
+        ModelBlend.loadCachedState()
         // Widgets can't show a permission prompt; they use the last location iOS knows,
         // which works once the app has been granted location access (NSWidgetWantsLocation).
         let known = CLLocationManager().location.map {
             Coordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
         }
         let coordinate = known ?? .fallback
-        async let place = PlaceNameResolver.name(for: coordinate)
+        async let place = Deadline.run(5) { await PlaceNameResolver.name(for: coordinate) }
         // Extras get a hard deadline: if a station or alert service is slow, iOS would otherwise
         // give up on the whole refresh and keep showing an old widget.
         let observations = ObservationSource.provider(hyperlocal: hyperlocal)
         let alerts = self.alerts
         let previous = WidgetObservationMemory.last(near: coordinate)
-        let likelyCold = previous.map { $0.temperature <= 4 } ?? (abs(coordinate.latitude) >= 25)
+        let likelyCold = previous.map { $0.temperature <= 4 } ?? (abs(coordinate.latitude) >= 35)
         async let observed = Deadline.run(8) { try? await observations.observation(near: coordinate) }?
             .smoothed(after: previous)
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
-        async let radarNowcast = RelayExtrasProvider().nowcast(near: coordinate, cold: likelyCold)
-        let weightsTask = Task { await Deadline.run(3) { await RelayExtrasProvider().regionalWeights(near: coordinate) } }
-        async let googleHourly = Deadline.run(3) { await RelayExtrasProvider().googleHourly(near: coordinate) }
-        async let mosmixHourly = Deadline.run(2.5) { await RelayExtrasProvider().mosmixHourly(near: coordinate) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
-        // "What's it doing now" reports, this phone's included: the widget can't read the app's
-        // storage, so it gets them back from the relay.
-        async let reports = Deadline.run(4) { await RelayExtrasProvider().reports(near: coordinate) }
+        // Skip client-side RadarMotion PNG tile decoding in the widget extension (~30 MB memory limit).
+        let bundleTask = Task {
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold, allowRadarMotion: false) }
+        }
+        async let stormWatch = checkStormIfNeeded(enabled: known != nil && precip, at: coordinate)
         // Only for a real location: the Toronto fallback isn't where the person is.
         if known != nil, let found = await active {
             await WidgetAlertNotifier.notify(found, placeName: await place, setting: notify)
@@ -195,19 +300,26 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             let base = try await provider.forecast(
                 for: coordinate,
                 anchor: { obs?.blendAnchor },
-                regionalWeights: { await weightsTask.value }
+                regionalWeights: { await bundleTask.value?.weights }
             )
             let radar = await radarNow ?? nil
+            let bundle = await bundleTask.value
             let forecast = base
-                .applyingMosmixHourly(await mosmixHourly)
+                .applyingMosmixHourly(bundle?.mosmixHourly)
                 .applyingNoaaMos(await noaaMos)
-                .applyingGoogleHourly(await googleHourly)
+                .applyingGoogleHourly(bundle?.googleHourly)
                 .applying(obs)
                 .applyingRadar(radar)
-                .applyingRadarNowcast(await radarNowcast, radarNow: radar)
+                .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
                 .calibratingEnsemblePop().agreeingNowWithNowcast()
-                .applyingReports(await reports ?? [])
+                .applyingReports(bundle?.reports ?? [])
             WidgetForecastMemory.remember(forecast)
+            if known != nil {
+                await WidgetAlertNotifier.notifyHeadsUps(
+                    forecast: forecast, placeName: await place,
+                    precip: precip, morning: morning, storm: await stormWatch
+                )
+            }
             return Loaded(forecast: forecast, fresh: true, placeName: await place, alert: alertTitle)
         } catch {
             // A failed fetch (no signal, a busy server) keeps showing the last good forecast for this
@@ -218,6 +330,11 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             return Loaded(forecast: nil, fresh: false, placeName: await place, alert: alertTitle,
                           error: error.localizedDescription)
         }
+    }
+
+    private func checkStormIfNeeded(enabled: Bool, at coordinate: Coordinate) async -> StormHeadsUp? {
+        guard enabled else { return nil }
+        return await Deadline.run(4) { await StormWatchProvider().check(at: coordinate) } ?? nil
     }
 }
 
@@ -232,16 +349,24 @@ enum WidgetRefresh {
 /// The widget's last good forecast, shown when a refresh can't reach the servers. Only used for
 /// the same spot (within about 3 km) and for 3 hours; older than that it says it's unavailable.
 enum WidgetForecastMemory {
-    private static let key = "widgetLastForecast"
+    private static let legacyKey = "widgetLastForecast"
     static let maxAge: TimeInterval = 3 * 3600
 
+    private static var cacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("widget-last-forecast.json")
+    }
+
     static func remember(_ f: Forecast) {
-        guard let data = try? JSONEncoder().encode(f) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        guard let url = cacheURL, let data = try? JSONEncoder().encode(f) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     static func last(near c: Coordinate, now: Date = Date()) -> Forecast? {
-        guard let data = UserDefaults.standard.data(forKey: key),
+        let data = cacheURL.flatMap { try? Data(contentsOf: $0) }
+            ?? UserDefaults.standard.data(forKey: legacyKey)
+        guard let data,
               let f = try? JSONDecoder().decode(Forecast.self, from: data),
               now.timeIntervalSince(f.fetchedAt) < maxAge,
               EnvironmentCanadaProvider.distanceKm(f.location, c) < 3 else { return nil }

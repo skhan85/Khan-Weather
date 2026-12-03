@@ -22,6 +22,8 @@ struct SettingsView: View {
     @AppStorage(AlertNotifier.frostKey) private var frostNotifications = false
     /// Nil until switched, so it follows the alert and rain switches (see AlertNotifier.stormEnabled).
     @AppStorage(AlertNotifier.stormKey) private var stormNotifications: Bool?
+    @AppStorage(AlertNotifier.morningBriefingKey) private var morningBriefing = true
+    @AppStorage(AlertNotifier.frequencyKey) private var notificationFrequency = AlertNotifier.Frequency.frequent.rawValue
     @AppStorage(DisplaySettings.showAirQualityKey) private var showAirQuality = true
     @AppStorage(ObservationSource.hyperlocalKey) private var useHyperlocalPWS = ObservationSource.hyperlocalDefault
     @State private var notificationsDenied = false
@@ -123,13 +125,25 @@ struct SettingsView: View {
                                 if allowed { AlertNotifier.schedule(); BackgroundLocation.shared.start() } else { frostNotifications = false }
                             }
                         }
+                    Toggle("Morning briefing (7:30 AM)", isOn: $morningBriefing)
+                        .onChange(of: morningBriefing) { _, on in
+                            guard on else { return }
+                            Task {
+                                let allowed = await AlertNotifier.requestPermission()
+                                notificationsDenied = !allowed
+                                if allowed { AlertNotifier.schedule(); BackgroundLocation.shared.start() } else { morningBriefing = false }
+                            }
+                        }
+                    Picker("Rain & storm frequency", selection: $notificationFrequency) {
+                        ForEach(AlertNotifier.Frequency.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
                 } header: {
                     Text("Notifications")
                 } footer: {
                     if notificationsDenied {
                         Text("Notifications are turned off for Khan Weather. Turn them on in the iPhone Settings app, under Notifications.")
                     } else {
-                        Text("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, snow and frost heads-ups are for your location and only fire when most forecast models agree. Storm heads-ups watch the radar along the path storms take towards you (about 50 km upwind) and fire when a thunderstorm, downpour or snow squall is due within the hour or so; rain at most once per wet spell, frost once an afternoon. Without true push (not available on a free Apple ID), these depend on iOS waking the app, so treat them as a heads-up, not an emergency alarm. The home screen widget sends its own alert notifications; change that under Edit Widget.")
+                        Text("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm and frost heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or widget runs. Without true push (not available on a free Apple ID), live checks depend on iOS waking the app or home screen widget.")
                     }
                 }
                 Section {

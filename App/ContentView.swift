@@ -1,5 +1,4 @@
 import SwiftUI
-import WidgetKit
 import WeatherCore
 
 struct ContentView: View {
@@ -64,7 +63,7 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.5), value: stateKey)
+            .animation(.easeInOut(duration: 0.2), value: stateKey)
             .skyBackground(sky.condition, isDay: sky.isDay)
             .tint(.white)
             .navigationTitle("Khan Weather")
@@ -106,7 +105,7 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: $showingPlaces) {
-                PlacesView(store: places)
+                PlacesView(store: places) { model.cachedPreview(for: $0) }
                     .tint(.blue)
             }
             .sheet(isPresented: $showingSettings) {
@@ -152,8 +151,7 @@ struct ContentView: View {
         AlertNotifier.markSeen(model.alerts)
         // After a failed load, skip the widget reload and prefetch: more requests would only add to a 429.
         guard case .loaded(let f) = model.state else { return }
-        if places.selected == nil { AlertNotifier.markRainSeen(f.nowcast()) }
-        WidgetCenter.shared.reloadAllTimelines()
+        if places.selected == nil { await AlertNotifier.planHeadsUps(using: f, foreground: true) }
         // Warm up the saved places so the first switch to one is quick.
         Task { await model.prefetch(places.places) }
     }
@@ -323,7 +321,7 @@ private struct ForecastList: View {
                                       skySource: forecast.skySource,
                                       today: todayDisplay, outlook: Outlook.text(forecast, hourText: { TimeText.hour($0, forecast.timeZone) }),
                                       wear: WhatToWear.tip(current: forecast.current,
-                                                           upcoming: Array(forecast.upcomingHours(count: 13).dropFirst()),
+                                                           upcoming: Array(forecast.hoursStartingNow(count: 13).dropFirst()),
                                                            hourText: { TimeText.hour($0, forecast.timeZone) }),
                                       vsNormal: vsNormal,
                                       vsYesterday: forecast.changeSinceYesterday().map {
@@ -662,7 +660,7 @@ struct CurrentConditionsView: View {
     @ViewBuilder private func reportRow(_ tap: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button(action: tap) {
-                Label(ownReport == nil ? "What's it doing outside?" : "Changed? Report again",
+                Label(ownReport == nil ? "Wrong Weather Condition?" : "Changed? Report again",
                       systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12)
@@ -878,7 +876,7 @@ struct ReportSheet: View {
                 }
                 .padding()
             }
-            .navigationTitle("What's it doing now?")
+            .navigationTitle("Report Weather Condition")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
