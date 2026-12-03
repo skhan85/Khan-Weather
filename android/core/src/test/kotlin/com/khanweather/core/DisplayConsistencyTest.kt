@@ -84,4 +84,29 @@ class DisplayConsistencyTest {
         assertEquals(0.0, dayHours[0].temperature)
         close(6.4, dayHours[19].temperature, 0.001)
     }
+
+    @Test fun hourlyPeakAndOutlookMatchDailyHighWhenExtremesIncludePeak() {
+        var f = forecast { h -> if (h == 13) 13.1 else if (h == 6) 4.0 else 8.0 }
+        val temps = OpenMeteoProvider.ModelTemperatures()
+        for (h in f.hourly) temps.hourly[h.time.toLong()] = OpenMeteoProvider.ModelTemperatures.Hour(h.temperature, null, h.temperature, h.temperature, 6, 0, 0)
+        f = f.applying(temps)
+        close(14.0, f.daily[0].high, 0.001)
+        val eightAM = midnight + 8 * 3600
+        f.current.time = eightAM
+        f.current.temperature = 5.0
+        val strip = f.hoursStartingNow(eightAM, 24)
+        close(14.0, strip.maxOf { it.temperature }, 0.001)
+        val dayStrip = f.displayHours(f.daily[0], eightAM)
+        close(14.0, dayStrip.maxOf { it.temperature }, 0.001)
+        val hourText: (Epoch) -> String = { ep ->
+            val hr = f.cal.hour(ep)
+            when {
+                hr == 0 -> "12 am"
+                hr < 12 -> "$hr am"
+                hr == 12 -> "12 pm"
+                else -> "${hr - 12} pm"
+            }
+        }
+        assertEquals("Warming to a high of 14° by 1 pm.", Outlook.text(f, eightAM, hourText))
+    }
 }

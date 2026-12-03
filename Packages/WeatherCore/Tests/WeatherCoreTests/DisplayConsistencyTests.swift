@@ -122,4 +122,31 @@ final class DisplayConsistencyTests: XCTestCase {
         XCTAssertEqual(dayHours[0].temperature, 0.0)
         XCTAssertEqual(dayHours[19].temperature, 6.4, accuracy: 0.001)
     }
+
+    func testHourlyPeakAndOutlookMatchDailyHighWhenExtremesIncludePeak() {
+        var f = forecast { h in h == 13 ? 13.1 : (h == 6 ? 4.0 : 8.0) }
+        var temps = OpenMeteoProvider.ModelTemperatures()
+        for h in f.hourly {
+            temps.hourly[Int(h.time.timeIntervalSince1970)] = .init(temperature: h.temperature, feelsLike: nil,
+                                                                    low: h.temperature, high: h.temperature,
+                                                                    count: 6, wet: 0, freezing: 0)
+        }
+        f = f.applying(temps)
+        // Daily high is 13.1 + 0.9 = 14.0.
+        XCTAssertEqual(f.daily[0].high, 14.0, accuracy: 0.001)
+        let eightAM = midnight.addingTimeInterval(8 * 3600)
+        f.current.time = eightAM
+        f.current.temperature = 5.0
+        let strip = f.hoursStartingNow(from: eightAM, count: 24)
+        XCTAssertEqual(strip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
+        let dayStrip = f.displayHours(on: f.daily[0], at: eightAM)
+        XCTAssertEqual(dayStrip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
+
+        let fmt = DateFormatter()
+        fmt.timeZone = toronto
+        fmt.dateFormat = "h a"
+        fmt.amSymbol = "am"
+        fmt.pmSymbol = "pm"
+        XCTAssertEqual(Outlook.text(f, at: eightAM) { fmt.string(from: $0) }, "Warming to a high of 14° by 1 pm.")
+    }
 }

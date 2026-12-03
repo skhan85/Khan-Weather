@@ -334,6 +334,7 @@ public struct Forecast: Equatable, Codable, Sendable {
         hours[0].windSpeed = c.windSpeed ?? hours[0].windSpeed
         hours[0].windDirection = c.windDirection ?? hours[0].windDirection
         hours[0].windGusts = c.windGusts ?? hours[0].windGusts
+        hours = alignDisplayedExtremes(hours, at: date, skipFirst: true)
         return Array(Self.withoutRoundingBlips(hours, keep: dayExtremeTimes(at: date)).prefix(count))
     }
 
@@ -354,7 +355,43 @@ public struct Forecast: Equatable, Codable, Sendable {
             hrs[idx].windDirection = c.windDirection ?? hrs[idx].windDirection
             hrs[idx].windGusts = c.windGusts ?? hrs[idx].windGusts
         }
+        hrs = alignDisplayedExtremes(hrs, at: date, skipFirst: false)
         return Self.withoutRoundingBlips(hrs, keep: dayExtremeTimes(at: date))
+    }
+
+    /// Aligns each day's warmest (and coldest) displayed hour with the day's `high` (`low`) when
+    /// `extremesIncludePeak` is enabled, keeping the Now card summary, hourly curve, and daily rows uniform.
+    private func alignDisplayedExtremes(_ hours: [HourlyForecast], at date: Date, skipFirst: Bool) -> [HourlyForecast] {
+        guard extremesIncludePeak == true, !hours.isEmpty else { return hours }
+        var out = hours
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let hasActiveNow = abs(current.time.timeIntervalSince(date)) < 3600
+        func isLockedNow(_ idx: Int) -> Bool {
+            if skipFirst && idx == 0 { return true }
+            return hasActiveNow && out[idx].time <= date && out[idx].time.addingTimeInterval(3600) > date
+        }
+        for day in displayDaily(at: date) {
+            let dayHours = self.hours(on: day)
+            if let peak = dayHours.max(by: { $0.temperature < $1.temperature }),
+               let idx = out.firstIndex(where: { $0.time == peak.time }), !isLockedNow(idx) {
+                let delta = day.high - out[idx].temperature
+                if delta > 0 && delta <= 2.5 {
+                    out[idx].temperature = day.high
+                    out[idx].feelsLike = out[idx].feelsLike.map { $0 + delta }
+                }
+            }
+            let troughSource = calendar.isDate(day.date, inSameDayAs: date) ? tonightHours(from: date) : dayHours
+            if let trough = troughSource.min(by: { $0.temperature < $1.temperature }),
+               let idx = out.firstIndex(where: { $0.time == trough.time }), !isLockedNow(idx) {
+                let delta = out[idx].temperature - day.low
+                if delta > 0 && delta <= 2.0 {
+                    out[idx].temperature = day.low
+                    out[idx].feelsLike = out[idx].feelsLike.map { $0 - delta }
+                }
+            }
+        }
+        return out
     }
 
     /// The hour of each day's highest and lowest temperature, and of tonight's low. The hourly
