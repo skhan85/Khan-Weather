@@ -287,13 +287,12 @@ data class Forecast(
     }
 
     /**
-     * Aligns each day's warmest (and coldest) displayed hour with the day's `high` (`low`) when
-     * `extremesIncludePeak` is true so the Now summary, hourly curve, and daily rows agree.
+     * Aligns each day's warmest displayed hour with `day.high` when `extremesIncludePeak` is true
+     * so the Now summary, hourly curve, and daily rows agree.
      */
     private fun alignDisplayedExtremes(hours: List<HourlyForecast>, date: Epoch, skipFirst: Boolean): List<HourlyForecast> {
         if (extremesIncludePeak != true || hours.isEmpty()) return hours
         val out = hours.map { it.copy() }
-        val calendar = cal
         val hasActiveNow = abs(current.time - date) < 3600
         fun isLockedNow(idx: Int): Boolean {
             if (skipFirst && idx == 0) return true
@@ -309,18 +308,6 @@ data class Forecast(
                     if (delta > 0 && delta <= 2.5) {
                         out[idx].temperature = day.high
                         out[idx].feelsLike = out[idx].feelsLike?.let { it + delta }
-                    }
-                }
-            }
-            val troughSource = if (calendar.isSameDay(day.date, date)) tonightHours(date) else dayHours
-            val trough = troughSource.minByOrNull { it.temperature }
-            if (trough != null) {
-                val idx = out.indexOfFirst { it.time == trough.time }
-                if (idx >= 0 && !isLockedNow(idx)) {
-                    val delta = out[idx].temperature - day.low
-                    if (delta > 0 && delta <= 2.0) {
-                        out[idx].temperature = day.low
-                        out[idx].feelsLike = out[idx].feelsLike?.let { it - delta }
                     }
                 }
             }

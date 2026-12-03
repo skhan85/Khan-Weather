@@ -359,13 +359,11 @@ public struct Forecast: Equatable, Codable, Sendable {
         return Self.withoutRoundingBlips(hrs, keep: dayExtremeTimes(at: date))
     }
 
-    /// Aligns each day's warmest (and coldest) displayed hour with the day's `high` (`low`) when
-    /// `extremesIncludePeak` is enabled, keeping the Now card summary, hourly curve, and daily rows uniform.
+    /// Aligns each day's warmest displayed hour with `day.high` when `extremesIncludePeak` is
+    /// enabled, keeping the Now card summary, hourly curve, and daily rows uniform.
     private func alignDisplayedExtremes(_ hours: [HourlyForecast], at date: Date, skipFirst: Bool) -> [HourlyForecast] {
         guard extremesIncludePeak == true, !hours.isEmpty else { return hours }
         var out = hours
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
         let hasActiveNow = abs(current.time.timeIntervalSince(date)) < 3600
         func isLockedNow(_ idx: Int) -> Bool {
             if skipFirst && idx == 0 { return true }
@@ -379,15 +377,6 @@ public struct Forecast: Equatable, Codable, Sendable {
                 if delta > 0 && delta <= 2.5 {
                     out[idx].temperature = day.high
                     out[idx].feelsLike = out[idx].feelsLike.map { $0 + delta }
-                }
-            }
-            let troughSource = calendar.isDate(day.date, inSameDayAs: date) ? tonightHours(from: date) : dayHours
-            if let trough = troughSource.min(by: { $0.temperature < $1.temperature }),
-               let idx = out.firstIndex(where: { $0.time == trough.time }), !isLockedNow(idx) {
-                let delta = out[idx].temperature - day.low
-                if delta > 0 && delta <= 2.0 {
-                    out[idx].temperature = day.low
-                    out[idx].feelsLike = out[idx].feelsLike.map { $0 - delta }
                 }
             }
         }
