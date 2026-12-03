@@ -119,6 +119,7 @@ _lock = threading.Lock()
 _next_slot = [0.0]
 PACE = float(os.environ.get("REGION_PACE", "0.8"))   # seconds per Open-Meteo call unit
 FAILS = defaultdict(int)
+DAILY_LIMIT = [False]      # set when Open-Meteo says the day's quota is used up
 
 
 def pace(units):
@@ -140,6 +141,8 @@ def fetch(url, name, units=1.0, kind="json"):
         return None if isinstance(d, dict) and "error" in d else d
     os.makedirs(CACHE, exist_ok=True)
     for attempt in range(4):
+        if "open-meteo" in url and DAILY_LIMIT[0]:
+            return None
         if "open-meteo" in url:
             pace(units)
         try:
@@ -159,6 +162,9 @@ def fetch(url, name, units=1.0, kind="json"):
                     json.dump({"error": msg}, f)
                 return None
             print("  HTTP", e.code, msg[:120], file=sys.stderr, flush=True)
+            if e.code == 429 and "Daily" in msg:     # out for today: stop asking
+                DAILY_LIMIT[0] = True
+                return None
             time.sleep(60 * (attempt + 1) if e.code == 429 else 15 * (attempt + 1))
         except Exception as e:
             print("  retry", attempt, name, e, file=sys.stderr, flush=True)

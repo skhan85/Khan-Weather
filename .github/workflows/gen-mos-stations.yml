@@ -1,0 +1,23 @@
+name: List NOAA MOS stations
+
+# Builds the US airport list for the app's NOAA station-forecast lookup (tools/gen_mos_stations.py).
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - tools/gen_mos_stations.py
+      - .github/workflows/gen-mos-stations.yml
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: tools
+        run: python3 gen_mos_stations.py

@@ -256,6 +256,7 @@ final class WeatherViewModel: ObservableObject {
         let bundleTask = Task {
             await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) }
         }
+        let noaaMosTask = Task { await Deadline.run(3) { await NoaaMosProvider().forecast(near: target) } }
         let alertsTask = Task { try? await alertProvider.alerts(near: target) }
         let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
         let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
@@ -321,6 +322,7 @@ final class WeatherViewModel: ObservableObject {
             case blend(OpenMeteoProvider.ModelTemperatures?)
             case obs(Observation?)
             case bundle(RelayExtrasProvider.RelayBundle?)
+            case noaaMos(NoaaMosForecast?)
             case radar(RadarNow?)
         }
 
@@ -329,9 +331,11 @@ final class WeatherViewModel: ObservableObject {
         if let earlyObs { self.lastObservation[spot] = earlyObs }
         var currentBundle: RelayExtrasProvider.RelayBundle? = nil
         var currentRadar: RadarNow? = nil
+        var currentNoaaMos: NoaaMosForecast? = nil
         func recomputeAndShow() {
             let composed = currentBase
                 .applyingMosmixHourly(currentBundle?.mosmixHourly)
+                .applyingNoaaMos(currentNoaaMos)
                 .applyingGoogleHourly(currentBundle?.googleHourly)
                 .applying(currentObs)
                 .applyingRadar(currentRadar)
@@ -349,6 +353,7 @@ final class WeatherViewModel: ObservableObject {
             group.addTask { .blend(await blendTask?.value) }
             if earlyObs == nil { group.addTask { .obs(await observedTask.value) } }
             group.addTask { .bundle(await bundleTask.value) }
+            group.addTask { .noaaMos(await noaaMosTask.value) }
             group.addTask { .radar(await radarTask.value) }
 
             for await step in group {
@@ -381,6 +386,11 @@ final class WeatherViewModel: ObservableObject {
                     if let bundle {
                         if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
                         currentBundle = bundle
+                        recomputeAndShow()
+                    }
+                case .noaaMos(let mos):
+                    if let mos {
+                        currentNoaaMos = mos
                         recomputeAndShow()
                     }
                 case .radar(let radar):
@@ -434,6 +444,7 @@ final class WeatherViewModel: ObservableObject {
             async let observed = Deadline.run(8) { try? await observations.observation(near: target) }
             async let radar = ECCCRadarProvider.covers(target) ? (try? ECCCRadarProvider().now(at: target)) : nil
             let bundleTask = Task { await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) } }
+            async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: target) }
             async let fetchedAlerts = try? alertProvider.alerts(near: target)
             async let air = try? AirQualityProvider().airQuality(at: target)
             let obs = await observed
@@ -450,7 +461,7 @@ final class WeatherViewModel: ObservableObject {
             guard let base else { continue }
             let radarNow = await radar ?? nil
             let bundle = await bundleTask.value
-            let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
+            let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
                 .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingReports(bundle?.reports ?? [])
             let snap = Snapshot(forecast: full, name: place.name, alerts: await fetchedAlerts ?? [],

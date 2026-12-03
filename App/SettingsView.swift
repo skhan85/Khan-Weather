@@ -227,6 +227,7 @@ struct SettingsView: View {
                     Link("Forecast and air quality: Open-Meteo.com (CC BY 4.0)", destination: URL(string: "https://open-meteo.com/")!)
                     Link("Canada: Environment and Climate Change Canada", destination: URL(string: "https://weather.gc.ca/")!)
                     Link("US: National Weather Service", destination: URL(string: "https://www.weather.gov/")!)
+                    Link("US airport forecasts: NOAA LAMP and MOS via Iowa Environmental Mesonet", destination: URL(string: "https://mesonet.agron.iastate.edu/mos/")!)
                     Link("Germany: Deutscher Wetterdienst via Bright Sky", destination: URL(string: "https://brightsky.dev/")!)
                     Link("Airports: NOAA Aviation Weather Center", destination: URL(string: "https://aviationweather.gov/")!)
                     Link("Personal weather stations: Netatmo", destination: URL(string: "https://weathermap.netatmo.com/")!)

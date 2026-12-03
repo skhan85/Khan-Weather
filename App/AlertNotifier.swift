@@ -220,6 +220,7 @@ enum AlertNotifier {
             await Deadline.run(6) { await RelayExtrasProvider().bundle(near: here, cold: likelyCold) }
         }
         async let radarNow = Deadline.run(5) { try? await ECCCRadarProvider().now(at: here) }
+        async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: here) }
         guard let base = try? await provider.forecast(
             for: here,
             anchor: { nil },
@@ -234,6 +235,7 @@ enum AlertNotifier {
         let bundle = await bundleTask.value
         let forecast = base
             .applyingMosmixHourly(bundle?.mosmixHourly)
+            .applyingNoaaMos(await noaaMos)
             .applyingGoogleHourly(bundle?.googleHourly)
             .applyingRadar(radar)
             .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)

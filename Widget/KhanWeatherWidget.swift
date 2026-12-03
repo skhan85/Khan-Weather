@@ -282,6 +282,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             .smoothed(after: previous)
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
+        async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
         // Skip client-side RadarMotion PNG tile decoding in the widget extension (~30 MB memory limit).
         let bundleTask = Task {
             await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold, allowRadarMotion: false) }
@@ -305,6 +306,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
             let bundle = await bundleTask.value
             let forecast = base
                 .applyingMosmixHourly(bundle?.mosmixHourly)
+                .applyingNoaaMos(await noaaMos)
                 .applyingGoogleHourly(bundle?.googleHourly)
                 .applying(obs)
                 .applyingRadar(radar)

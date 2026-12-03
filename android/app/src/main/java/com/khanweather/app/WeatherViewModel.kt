@@ -171,6 +171,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val observedTask = async { WeatherLoader.observation(target) }
         val radarTask = async { WeatherLoader.radar(target) }
         val bundleTask = async { WeatherLoader.bundle(target, cold = likelyCold, cacheDir = context.cacheDir) }
+        val noaaMosTask = async { WeatherLoader.noaaMos(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
         val blendTask = async {
@@ -217,10 +218,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         var currentObs: Observation? = earlyObs
         var currentBundle: WeatherLoader.LoadedBundle? = null
         var currentRadar: RadarNow? = null
+        var currentNoaaMos: NoaaMosForecast? = null
         fun recomputeAndShow() {
             val composed = with(WeatherLoader) {
                 currentBase
                     .applyingMosmixHourly(currentBundle?.mosmixHourly)
+                    .applyingNoaaMos(currentNoaaMos)
                     .applyingGoogleHourly(currentBundle?.googleHourly)
                     .applying(currentObs)
                     .applyingRadar(currentRadar)
@@ -254,6 +257,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 if (gen == generation && b != null) {
                     b.reports?.let { relayReports = it }
                     currentBundle = b
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val m = noaaMosTask.await()
+                if (gen == generation && m != null) {
+                    currentNoaaMos = m
                     recomputeAndShow()
                 }
             }
