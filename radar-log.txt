@@ -1,0 +1,2 @@
+--------- beginning of main
+12-03 21:16:08.474  7715  7715 I KhanWeatherRadar: LOG radar map 412.19049072265625x790.0952758789062 leaflet css absolute (line 176)
