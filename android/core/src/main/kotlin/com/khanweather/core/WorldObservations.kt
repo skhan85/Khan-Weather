@@ -57,6 +57,7 @@ class NetatmoRelayProvider(
         const val defaultBaseURL = "https://weather-relay.khanofmilton.ca/v1/netatmo"
         const val fillRadiusKm = 10.0
         const val outlierLimit = 2.5
+        const val warmOutlierLimit = 1.8
         const val retryDelay = 1.5
 
         /** True when the relay listed stations within the radius but every one was too old to use. */
@@ -93,7 +94,10 @@ class NetatmoRelayProvider(
             var agreeing = fresh
             if (fresh.size >= 3) {
                 val mid = median(fresh.mapNotNull { it.first.temperature })
-                if (mid != null) agreeing = fresh.filter { abs((it.first.temperature ?: mid) - mid) <= outlierLimit }
+                if (mid != null) agreeing = fresh.filter {
+                    val t = it.first.temperature ?: mid
+                    (t - mid) <= warmOutlierLimit && (mid - t) <= outlierLimit
+                }
             }
             val nearest = agreeing.take(3)
             val first = nearest.firstOrNull() ?: return null
@@ -136,8 +140,8 @@ class HyperlocalObservationProvider(
 
     companion object {
         const val officialLimit = 2.0
-        /** Past this gap from a road-weather station, the models decide who is right (`Forecast.tieBroken`). */
-        const val tieBreakGap = 3.0
+        /** Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`). */
+        const val tieBreakGap = 1.5
         const val homeDeadline = 7.0
 
         fun merge(base: Observation?, netatmo: Observation): Observation {

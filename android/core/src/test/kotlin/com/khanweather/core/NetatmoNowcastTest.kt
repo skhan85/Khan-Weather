@@ -151,6 +151,21 @@ class NetatmoRelayTest {
         assertEquals("NETATMO", mild.observation?.dataProvider)
     }
 
+    @Test fun modelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
+        val road = Observation("CR-27 Campbellville", now, 5.0, distanceKm = 8.3, dataProvider = "ON-MTO")
+        val cluster = Observation("3 Netatmo stations in Milton", now, 6.9, distanceKm = 2.2, dataProvider = "NETATMO",
+            stationTemperatures = listOf(5.9, 6.6, 6.9, 7.6, 8.4))
+        val merged = HyperlocalObservationProvider.merge(road, cluster)
+        assertEquals(5.0, merged.officialTemperature)
+        val fc = Forecast(milton, "America/Toronto",
+            CurrentConditions(now, 4.8, 2.0, FeelsLikeKind.windChill, condition = WeatherCondition.overcast, isDay = false),
+            listOf(now - 1800, now + 1800).map {
+                HourlyForecast(it, 4.8, condition = WeatherCondition.overcast, isDay = false).apply { modelLow = 4.3; modelHigh = 5.3 }
+            }, emptyList(), "t", now).applying(merged)
+        assertEquals(5.0, fc.current.temperature)
+        assertEquals("CR-27 Campbellville", fc.observation?.stationName)
+    }
+
     @Test fun smoothingPreservedWhenNoSunOutlierRemoved() {
         val prev = Observation("2 Netatmo stations", now - 600, 2.0, distanceKm = 1.0).apply { dataProvider = "NETATMO" }
         val cur = Observation("2 Netatmo stations", now, 3.0, distanceKm = 1.0).apply {

@@ -191,6 +191,27 @@ final class NetatmoRelayTests: XCTestCase {
         XCTAssertEqual(mild.observation?.dataProvider, "NETATMO")
     }
 
+    func testModelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
+        var road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 5.0, distanceKm: 8.3)
+        road.dataProvider = "ON-MTO"
+        var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 6.9, distanceKm: 2.2)
+        cluster.dataProvider = "NETATMO"
+        cluster.stationTemperatures = [5.9, 6.6, 6.9, 7.6, 8.4]
+        let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
+        XCTAssertEqual(merged.officialTemperature, 5.0)
+
+        var h0 = HourlyForecast(time: now.addingTimeInterval(-1800), temperature: 4.8, condition: .overcast, isDay: false)
+        var h1 = HourlyForecast(time: now.addingTimeInterval(1800), temperature: 4.8, condition: .overcast, isDay: false)
+        h0.modelLow = 4.3; h0.modelHigh = 5.3
+        h1.modelLow = 4.3; h1.modelHigh = 5.3
+        let fc = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                          current: CurrentConditions(time: now, temperature: 4.8, feelsLike: 2.0, feelsLikeKind: .windChill,
+                                                     condition: .overcast, isDay: false),
+                          hourly: [h0, h1], daily: [], source: "t", fetchedAt: now).applying(merged)
+        XCTAssertEqual(fc.current.temperature, 5.0)
+        XCTAssertEqual(fc.observation?.stationName, "CR-27 Campbellville")
+    }
+
     func testShadedStationIsPreservedWhenNeighborsSitInSun() throws {
         let json = #"""
         {"stations":[

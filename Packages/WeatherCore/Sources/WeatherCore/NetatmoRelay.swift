@@ -88,8 +88,9 @@ public struct NetatmoRelayProvider: ObservationProvider {
     /// How far out to look for stations to make up three when fewer are within the radius.
     static let fillRadiusKm: Double = 10
 
-    /// Degrees from the neighbourhood median beyond which a station is ignored.
+    /// Degrees from the neighbourhood median beyond which a cooler/warmer station is ignored.
     static let outlierLimit: Double = 2.5
+    static let warmOutlierLimit: Double = 1.8
 
     /// Median of the (up to) three nearest fresh stations, so one sensor sitting in the sun
     /// or by a dryer vent can't skew "now".
@@ -117,7 +118,10 @@ public struct NetatmoRelayProvider: ObservationProvider {
         // disagree with the local median by more than a few degrees.
         var agreeing = fresh
         if fresh.count >= 3, let mid = median(fresh.compactMap { $0.0.temperature }) {
-            agreeing = fresh.filter { abs(($0.0.temperature ?? mid) - mid) <= Self.outlierLimit }
+            agreeing = fresh.filter {
+                let t = $0.0.temperature ?? mid
+                return (t - mid) <= Self.warmOutlierLimit && (mid - t) <= Self.outlierLimit
+            }
         }
         let nearest = Array(agreeing.prefix(3))
         guard let first = nearest.first else { return nil }
@@ -173,8 +177,8 @@ public struct HyperlocalObservationProvider: ObservationProvider {
 
     /// Further than this from a nearby official station, the Netatmo reading is set aside.
     static let officialLimit: Double = 2
-    /// Past this gap from a road-weather station, the models decide who is right (`Forecast.tieBroken`).
-    public static let tieBreakGap: Double = 3
+    /// Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`).
+    public static let tieBreakGap: Double = 1.5
 
     static func merge(official base: Observation?, netatmo local: Observation) -> Observation {
         var local = local
