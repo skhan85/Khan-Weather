@@ -37,20 +37,27 @@ class NetatmoRelayProvider(
      * official station 8 km away for that whole load. One quick second try fixes that; it isn't made
      * when the relay answered with fresh data and there are simply no stations near.
      */
-    override suspend fun observation(near: Coordinate): Observation? {
+    override suspend fun observation(near: Coordinate): Observation? = observationAndGauges(near).first
+
+    suspend fun observationAndGauges(near: Coordinate): Pair<Observation?, Pair<Int, Double>?> {
         val url = buildUrl(baseURL, "lat" to fmt("%.4f", near.latitude), "lon" to fmt("%.4f", near.longitude))
         try {
             val data = loader.fetch(url, timeoutSeconds = 6)
             val now = nowEpoch()
             val o = parse(data, near, now, radiusKm, maxAge)
-            if (o != null || !hasOnlyStaleStations(data, near, now, radiusKm, maxAge)) return o
+            val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
+            if (o != null || g != null || !hasOnlyStaleStations(data, near, now, radiusKm, maxAge)) return o to g
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             // One retry below.
         }
         kotlinx.coroutines.delay((retryDelay * 1000).toLong())
-        return parse(loader.fetch(url, timeoutSeconds = 6), near, nowEpoch(), radiusKm, maxAge)
+        val data = loader.fetch(url, timeoutSeconds = 6)
+        val now = nowEpoch()
+        val o = parse(data, near, now, radiusKm, maxAge)
+        val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
+        return o to g
     }
 
     companion object {
@@ -74,6 +81,21 @@ class NetatmoRelayProvider(
 
         private class S(val temperature: Double?, val humidity: Double?, val city: String?, val rain: Double?,
                         val wind: Double?, val angle: Double?, val gust: Double?)
+
+        /** Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay. */
+        fun parseGauges(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Pair<Int, Double>? {
+            val stations = runCatching { parseJson(data)["stations"].arr }.getOrNull() ?: return null
+            val mm = stations.mapNotNull { s ->
+                val rain = s["rain_60min"].numOnly ?: return@mapNotNull null
+                val t = s["observed"].numOnly ?: return@mapNotNull null
+                val lat = s["lat"].numOnly ?: return@mapNotNull null
+                val lon = s["lon"].numOnly ?: return@mapNotNull null
+                val d = distanceKm(near, Coordinate(lat, lon))
+                if (d > radiusKm || now - t >= maxAge) null else rain
+            }
+            val peak = mm.maxOrNull() ?: return null
+            return mm.size to peak
+        }
 
         /** Median of the (up to) three nearest fresh stations. */
         fun parse(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Observation? {
@@ -132,6 +154,16 @@ class HyperlocalObservationProvider(
     override suspend fun observation(near: Coordinate): Observation? = coroutineScope {
         val a = async { safely { official.observation(near) } }
         // Home stations get a little under the app's wait, so a slow relay still leaves the official reading.
+        if (netatmo is NetatmoRelayProvider) {
+            val b = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { netatmo.observationAndGauges(near) } } }
+            val base = a.await()
+            val res = b.await() ?: (null to null)
+            val local = res.first
+            if (local != null) return@coroutineScope merge(base, local)
+            val gauges = res.second
+            if (base != null && gauges != null) return@coroutineScope mergeGauges(base, gauges)
+            return@coroutineScope base
+        }
         val b = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { netatmo.observation(near) } } }
         val base = a.await()
         val local = b.await() ?: return@coroutineScope base
@@ -143,6 +175,14 @@ class HyperlocalObservationProvider(
         /** Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`). */
         const val tieBreakGap = 1.5
         const val homeDeadline = 7.0
+
+        fun mergeGauges(base: Observation, gauges: Pair<Int, Double>): Observation {
+            return if (base.rainLastHourMm == null || gauges.first >= 2 || (base.distanceKm ?: 0.0) > 5.0) {
+                base.copy(rainGauges = gauges.first, rainLastHourMm = gauges.second)
+            } else {
+                base
+            }
+        }
 
         fun merge(base: Observation?, netatmo: Observation): Observation {
             val local = netatmo.copy()

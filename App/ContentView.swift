@@ -321,7 +321,7 @@ private struct ForecastList: View {
                                       skySource: forecast.skySource,
                                       today: todayDisplay, outlook: Outlook.text(forecast, hourText: { TimeText.hour($0, forecast.timeZone) }),
                                       wear: WhatToWear.tip(current: forecast.current,
-                                                           upcoming: Array(forecast.upcomingHours(count: 13).dropFirst()),
+                                                           upcoming: Array(forecast.hoursStartingNow(count: 13).dropFirst()),
                                                            hourText: { TimeText.hour($0, forecast.timeZone) }),
                                       vsNormal: vsNormal,
                                       vsYesterday: forecast.changeSinceYesterday().map {

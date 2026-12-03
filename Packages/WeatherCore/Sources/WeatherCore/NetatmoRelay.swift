@@ -47,19 +47,24 @@ public struct NetatmoRelayProvider: ObservationProvider {
     /// refresh). One quick second try fixes that. It isn't made when the relay answered with
     /// fresh data and there simply are no stations near.
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
+        try await observationAndGauges(near: coordinate).observation
+    }
+
+    func observationAndGauges(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?) {
         do {
-            let (o, staleOnly) = try await fetch(near: coordinate)
-            if o != nil || !staleOnly { return o }
+            let (o, g, staleOnly) = try await fetch(near: coordinate)
+            if o != nil || g != nil || !staleOnly { return (o, g) }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             // Fall through to one retry.
         }
         try await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1_000_000_000))
-        return try await fetch(near: coordinate).observation
+        let res = try await fetch(near: coordinate)
+        return (res.observation, res.gauges)
     }
 
-    private func fetch(near coordinate: Coordinate) async throws -> (observation: Observation?, staleOnly: Bool) {
+    private func fetch(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?, staleOnly: Bool) {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "lat", value: String(format: "%.4f", coordinate.latitude)),
                             URLQueryItem(name: "lon", value: String(format: "%.4f", coordinate.longitude))]
@@ -69,7 +74,23 @@ public struct NetatmoRelayProvider: ObservationProvider {
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw ForecastError.httpStatus(http.statusCode) }
         let now = Date()
         let o = try Self.parse(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge)
-        return (o, o == nil && Self.hasOnlyStaleStations(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge))
+        let g = o == nil ? Self.parseGauges(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge) : nil
+        return (o, g, o == nil && g == nil && Self.hasOnlyStaleStations(data, near: coordinate, now: now, radiusKm: radiusKm, maxAge: maxAge))
+    }
+
+    /// Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay.
+    static func parseGauges(_ data: Data, near c: Coordinate, now: Date, radiusKm: Double, maxAge: TimeInterval) -> (count: Int, maxMm: Double)? {
+        struct R: Decodable { let stations: [NetatmoStation] }
+        guard let stations = try? JSONDecoder().decode(R.self, from: data).stations else { return nil }
+        let mm = stations.compactMap { s -> Double? in
+            guard let rain = s.rain_60min, let t = s.observed else { return nil }
+            let time = Date(timeIntervalSince1970: t)
+            let d = EnvironmentCanadaProvider.distanceKm(c, Coordinate(latitude: s.lat, longitude: s.lon))
+            guard d <= radiusKm, now.timeIntervalSince(time) < maxAge else { return nil }
+            return rain
+        }
+        guard !mm.isEmpty, let peak = mm.max() else { return nil }
+        return (mm.count, peak)
     }
 
     /// True when the relay listed stations within the radius but every one was too old to use.
@@ -167,10 +188,27 @@ public struct HyperlocalObservationProvider: ObservationProvider {
         // Home stations get a little under the app's 8 s wait, so a slow relay still leaves the
         // official reading rather than nothing.
         let netatmo = self.netatmo
+        if let relay = netatmo as? NetatmoRelayProvider {
+            async let b = Deadline.run(Self.homeDeadline) { try? await relay.observationAndGauges(near: coordinate) }
+            let base = await a ?? nil
+            let res = await b ?? (nil, nil)
+            if let local = res.observation { return Self.merge(official: base, netatmo: local) }
+            if let base, let gauges = res.gauges { return Self.mergeGauges(official: base, gauges: gauges) }
+            return base
+        }
         async let b = Deadline.run(Self.homeDeadline) { try? await netatmo.observation(near: coordinate) }
         let base = await a ?? nil
         guard let local = await b ?? nil else { return base }
         return Self.merge(official: base, netatmo: local)
+    }
+
+    static func mergeGauges(official base: Observation, gauges: (count: Int, maxMm: Double)) -> Observation {
+        var out = base
+        if out.rainLastHourMm == nil || gauges.count >= 2 || (out.distanceKm ?? 0) > 5 {
+            out.rainGauges = gauges.count
+            out.rainLastHourMm = gauges.maxMm
+        }
+        return out
     }
 
     static let homeDeadline: Double = 7

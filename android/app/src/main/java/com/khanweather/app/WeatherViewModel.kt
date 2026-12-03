@@ -196,8 +196,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             return@coroutineScope
         }
         if (gen != generation) { blendTask.cancel(); return@coroutineScope }
+        val earlyObs = withTimeoutOrNull(750) { observedTask.await() }
+        if (earlyObs != null) ObservationMemory.remember(target, earlyObs)
+        val recentPrev = ObservationMemory.last(target)?.takeIf { nowEpoch() - it.observedAt < 1800 }
+        if (gen != generation) { blendTask.cancel(); return@coroutineScope }
         if (state !is LoadState.Loaded || showingStaleDiskCache) {
-            show(with(WeatherLoader) { rawBase.calibratingEnsemblePop().agreeingNowWithNowcast() })
+            show(with(WeatherLoader) { rawBase.applying(earlyObs ?: recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast() })
         }
         val airTask = async { WeatherLoader.airQuality(target, rawBase.timeZoneIdentifier) }
 
@@ -210,7 +214,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         launch { val n = normalsTask.await(); if (n != null && gen == generation) normals = n }
         // Apply each supplement progressively as it arrives without blocking behind slow station lookups.
         var currentBase = rawBase
-        var currentObs: Observation? = null
+        var currentObs: Observation? = earlyObs
         var currentBundle: WeatherLoader.LoadedBundle? = null
         var currentRadar: RadarNow? = null
         fun recomputeAndShow() {
@@ -235,12 +239,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     recomputeAndShow()
                 }
             }
-            launch {
-                val obs = observedTask.await()
-                if (gen == generation && obs != null) {
-                    ObservationMemory.remember(target, obs)
-                    currentObs = obs
-                    recomputeAndShow()
+            if (earlyObs == null) {
+                launch {
+                    val obs = observedTask.await()
+                    if (gen == generation && obs != null) {
+                        ObservationMemory.remember(target, obs)
+                        currentObs = obs
+                        recomputeAndShow()
+                    }
                 }
             }
             launch {

@@ -99,7 +99,7 @@ fun ForecastList(
         }
         NowCard(forecast, placeName, isSavedPlace, today,
             listOfNotNull(Outlook.text(forecast, hourText = hourText), Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null },
-            WhatToWear.tip(forecast.current, forecast.upcomingHours(count = 13).drop(1), hourText = hourText),
+            WhatToWear.tip(forecast.current, forecast.hoursStartingNow(count = 13).drop(1), hourText = hourText),
             vsNormal, vsYesterday, ownReport, onReport, onUndoReport)
         Spacer(Modifier.height(14.dp))
 

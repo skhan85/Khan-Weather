@@ -246,4 +246,22 @@ final class NetatmoRelayTests: XCTestCase {
         pws.stationTemperatures = [21.9, 22.0, 22.2]
         XCTAssertEqual(sunnyCalm.applying(pws).current.temperature, 20.0, accuracy: 0.01)
     }
+
+    func testGaugeOnlyStationsPreserveDryRainGaugesWhenTempVetoed() throws {
+        let json = #"""
+        {"stations":[
+          {"lat":43.5142,"lon":-79.8845,"city":"Milton","observed":1794580705,"rain_60min":0.0,"temp_vetoed":true},
+          {"lat":43.52,"lon":-79.84,"city":"Milton","observed":1794580600,"rain_60min":0.0,"temp_vetoed":true}
+        ]}
+        """#
+        XCTAssertNil(try NetatmoRelayProvider.parse(Data(json.utf8), near: milton, now: now, radiusKm: 8, maxAge: 3600))
+        let gauges = try XCTUnwrap(NetatmoRelayProvider.parseGauges(Data(json.utf8), near: milton, now: now, radiusKm: 8, maxAge: 3600))
+        XCTAssertEqual(gauges.count, 2)
+        XCTAssertEqual(gauges.maxMm, 0.0)
+        let road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 5.0, distanceKm: 8.3)
+        let merged = HyperlocalObservationProvider.mergeGauges(official: road, gauges: gauges)
+        XCTAssertEqual(merged.temperature, 5.0)
+        XCTAssertEqual(merged.rainGauges, 2)
+        XCTAssertTrue(merged.gaugesSayDry)
+    }
 }

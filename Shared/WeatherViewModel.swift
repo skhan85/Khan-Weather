@@ -302,10 +302,13 @@ final class WeatherViewModel: ObservableObject {
             return
         }
         guard gen == generation else { blendTask?.cancel(); return }
-        // First paint: dismiss the loading screen as soon as the fast primary forecast arrives,
-        // without waiting on the multi-model blend, station anchor, or relay weights.
+        // Give local stations a brief 0.75s head start so first paint usually lands straight on the
+        // observed temperature instead of flashing the unanchored model first.
+        let earlyObs = await Deadline.run(0.75) { await observedTask.value }
+        let recentPrev = previous.flatMap { Date().timeIntervalSince($0.observedAt) < 1800 ? $0 : nil }
+        guard gen == generation else { blendTask?.cancel(); return }
         if case .loaded = state {} else {
-            show(rawBase.calibratingEnsemblePop().agreeingNowWithNowcast())
+            show(rawBase.applying(earlyObs ?? recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast())
         }
 
         // Apply multi-model blend, station reading, radar, and supplements progressively as each arrives,
@@ -322,7 +325,8 @@ final class WeatherViewModel: ObservableObject {
         }
 
         var currentBase = rawBase
-        var currentObs: Observation? = nil
+        var currentObs: Observation? = earlyObs
+        if let earlyObs { self.lastObservation[spot] = earlyObs }
         var currentBundle: RelayExtrasProvider.RelayBundle? = nil
         var currentRadar: RadarNow? = nil
         func recomputeAndShow() {
@@ -343,7 +347,7 @@ final class WeatherViewModel: ObservableObject {
             group.addTask { .air(await airTask.value) }
             group.addTask { .normals(await normalsTask.value) }
             group.addTask { .blend(await blendTask?.value) }
-            group.addTask { .obs(await observedTask.value) }
+            if earlyObs == nil { group.addTask { .obs(await observedTask.value) } }
             group.addTask { .bundle(await bundleTask.value) }
             group.addTask { .radar(await radarTask.value) }
 

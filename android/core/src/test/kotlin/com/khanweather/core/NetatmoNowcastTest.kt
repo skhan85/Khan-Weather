@@ -178,6 +178,22 @@ class NetatmoRelayTest {
             emptyList(), emptyList(), "test", now)
         assertEquals(2.5, f.applying(cur).current.temperature)
     }
+
+    @Test fun gaugeOnlyStationsPreserveDryRainGaugesWhenTempVetoed() {
+        val json = """{"stations":[
+          {"lat":43.5142,"lon":-79.8845,"city":"Milton","observed":1794580705,"rain_60min":0.0,"temp_vetoed":true},
+          {"lat":43.52,"lon":-79.84,"city":"Milton","observed":1794580600,"rain_60min":0.0,"temp_vetoed":true}
+        ]}"""
+        assertNull(NetatmoRelayProvider.parse(json.toByteArray(), milton, now, 8.0, 3600.0))
+        val gauges = assertNotNull(NetatmoRelayProvider.parseGauges(json.toByteArray(), milton, now, 8.0, 3600.0))
+        assertEquals(2, gauges.first)
+        assertEquals(0.0, gauges.second)
+        val road = Observation("CR-27 Campbellville", now, 5.0, distanceKm = 8.3)
+        val merged = HyperlocalObservationProvider.mergeGauges(road, gauges)
+        assertEquals(5.0, merged.temperature)
+        assertEquals(2, merged.rainGauges)
+        assertTrue(merged.gaugesSayDry)
+    }
 }
 
 class NowcastTest {
