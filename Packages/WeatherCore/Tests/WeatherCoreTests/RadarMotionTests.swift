@@ -56,4 +56,23 @@ final class RadarMotionTests: XCTestCase {
         XCTAssertTrue((128.0...384.0).contains(t.x))
         XCTAssertTrue((128.0...384.0).contains(t.y))
     }
+
+    /// 3 Dec, 9:21 pm in Milton: ECCC's radar was clean, so RainViewer's motion nowcast must not
+    /// put rain into Next 2 hours. Outside the national radars (or with no relay answer) it still may.
+    func testCleanNationalRadarIsNotReplacedByRadarMotion() throws {
+        func nc(_ source: String?, rain: Double) throws -> RelayNowcast {
+            let src = source.map { "\"\($0)\"" } ?? "null"
+            let json = """
+            {"generated": 1796351253, "source": \(src), "step_minutes": 6, "slots": [
+              {"time": "2026-12-04T03:00:00Z", "epoch": 1796353200, "precip_mmh": \(rain), "rain_mmh": \(rain), "snow_cmh": 0}]}
+            """
+            return try JSONDecoder().decode(RelayNowcast.self, from: Data(json.utf8))
+        }
+        XCTAssertFalse(RelayNowcast.motionMayReplace(try nc("ECCC Radar 1km", rain: 0)))
+        XCTAssertFalse(RelayNowcast.motionMayReplace(try nc("MET Norway Radar", rain: 0)))
+        XCTAssertFalse(RelayNowcast.motionMayReplace(try nc("ECCC Radar 1km", rain: 1.2)))
+        XCTAssertTrue(RelayNowcast.motionMayReplace(nil))
+        XCTAssertTrue(RelayNowcast.motionMayReplace(try nc(nil, rain: 0)))
+        XCTAssertTrue(RelayNowcast.motionMayReplace(try nc("none", rain: 0)))
+    }
 }

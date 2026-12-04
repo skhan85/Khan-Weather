@@ -57,6 +57,9 @@ object SnapshotStore {
 
 /** The same fetch steps as the iPhone app, used by the app, widgets and background checks. */
 object WeatherLoader {
+    /** Sources that are a national weather service's own radar extrapolation (relay /v1/nowcast). */
+    val NATIONAL_RADAR_SOURCES = setOf("ECCC Radar 1km", "MET Norway Radar")
+
     val forecastProvider = OpenMeteoProvider()
 
     fun observations(): ObservationProvider = ObservationSource.provider(Prefs.hyperlocal)
@@ -91,7 +94,22 @@ object WeatherLoader {
     )
 
     @Serializable
-    data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList())
+    data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList()) {
+        val hasEcho: Boolean get() = slots.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }
+        val isNationalRadar: Boolean get() = source in NATIONAL_RADAR_SOURCES
+    }
+
+    /**
+     * Whether the app's own RainViewer radar-motion nowcast may stand in for [nc]: only where there is
+     * no national radar answer. A clean ECCC / MET Norway radar means "dry", not "unknown" (3 Dec,
+     * 9:21 pm in Milton: radar, gauges and every model dry, but RainViewer put two light-rain blips
+     * into Next 2 hours under a dry hourly list). Same rule as iOS `RelayNowcast.motionMayReplace`.
+     */
+    fun motionMayReplace(nc: RelayNowcast?): Boolean {
+        if (nc == null) return true
+        if (nc.hasEcho) return false
+        return !nc.isNationalRadar || nc.slots.isEmpty()
+    }
 
     /**
      * The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
@@ -100,7 +118,7 @@ object WeatherLoader {
      */
     suspend fun radarNowcast(target: Coordinate, cold: Boolean = false): RelayNowcast? {
         val relay = relayNowcast(target, cold)
-        if (relay != null && relay.slots.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }) return relay
+        if (!motionMayReplace(relay)) return relay
         val motion = deadline(10.0) { motionNowcast(target) }
         if (motion != null && motion.slots.any { it.rain_mmh > 0 }) return motion
         return relay
@@ -194,7 +212,7 @@ object WeatherLoader {
         val startEpoch = minutely[0].time
         val nearRadarClean = nc.slots.filter { it.epoch >= startEpoch - 360.0 && it.epoch < startEpoch + 2700.0 }
             .all { it.precip_mmh <= 0.0 && it.rain_mmh <= 0.0 && it.snow_cmh <= 0.0 }
-        val dryVeto = (observation?.gaugesSayDry == true || nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar") &&
+        val dryVeto = (observation?.gaugesSayDry == true || nc.isNationalRadar) &&
             temp > 1.0 && nearRadarClean
         val merged = minutely.map { slot ->
             if (dryVeto && slot.time < startEpoch + 2700.0 && slot.snowfall == 0.0 && slot.precipitation < 0.5) {
@@ -619,8 +637,7 @@ object WeatherLoader {
 
         var nc = raw.nowcast
         if (allowRadarMotion) {
-            val hasEcho = nc?.slots?.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 } == true
-            if (!hasEcho) {
+            if (motionMayReplace(nc)) {
                 val motion = deadline(10.0) { motionNowcast(target) }
                 if (motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
             }
