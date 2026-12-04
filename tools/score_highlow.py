@@ -33,7 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import score_regions as sr  # noqa: E402
 
-MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-03,2026-05,2026-07,2026-09,2026-10").split(",")
+MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-02,2026-03,2026-05,2026-07,2026-09,2026-10,2026-11").split(",")
 LEADS = [1, 2]
 HIGH, LOW = 0.4, 0.5          # ModelBlend.highAllowance / lowAllowance today
 EXTRA = ["KHIO", "KORL", "KSFB", "EGLC", "CYHM", "KPDX"]
@@ -41,7 +41,7 @@ TABLE = json.load(open(os.path.join(HERE, "..", "Packages", "WeatherCore", "blen
 IDS = {v: k for k, v in sr.NAMES.items()}
 GHCN = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt"
 GHCN_DATA = ("https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries&stations={}"
-             "&startDate=2026-01-01&endDate=2026-11-20&dataTypes=TMAX,TMIN&format=csv&units=metric")
+             "&startDate=2026-01-01&endDate=2026-12-02&dataTypes=TMAX,TMIN&format=csv&units=metric")
 
 
 def km(a, b, c, d):
@@ -258,8 +258,64 @@ def main():
                       "  ".join(f"{k} {byreg[r][k]/m:.3f}" for k in ("none", "today", "world", "region")))
                 report[f"{kind}-d{lead}"]["regions"][r] = {"n": m, "needed": byreg[r]["needed"] / m,
                                                          **{k: byreg[r][k] / m for k in ("none", "today", "world", "region")}}
+    report["trailing"] = trailing_bias(res, keep)
     with open("highlow-report.json", "w") as f:
         json.dump(report, f, indent=1)
+
+
+def trailing_bias(res, keep):
+    """Does last fortnight's error at the place predict today's? The morning forecast of the day's
+    high (low) plus today's allowance, then plus k * the mean of the same forecast's errors over the
+    previous W days that had finished by the time it was issued (days up to D - lead - 1). W and k
+    are fitted on the other regions (held out by region). Prints MAE with and without it."""
+    Ws, Ks = [3, 7, 14, 30], [i / 10 for i in range(0, 11)]
+    out = {}
+    print("\n=== trailing-bias correction (held out by region)")
+    for kind, now_c in (("high", HIGH), ("low", -LOW)):
+        for lead in LEADS:
+            cases = []   # (region, err after today's allowance, {W: trailing mean err})
+            for k in keep[kind]:
+                rows = sorted((r for r in res[k]["rows"] if r[0] == lead), key=lambda r: r[1])
+                errs_by_day = {}
+                for r in rows:
+                    o = r[2] if kind == "high" else r[3]
+                    f = (r[4] if kind == "high" else r[5]) + now_c
+                    if o is not None:
+                        errs_by_day[r[1]] = o - f
+                for day, e in errs_by_day.items():
+                    d0 = date.fromisoformat(day)
+                    tr = {}
+                    for W in Ws:
+                        prev = [errs_by_day.get((d0 - timedelta(days=lead + 1 + i)).isoformat()) for i in range(W)]
+                        prev = [x for x in prev if x is not None]
+                        if len(prev) >= max(2, W // 2):
+                            tr[W] = sum(prev) / len(prev)
+                    if tr:
+                        cases.append((res[k]["region"], e, tr))
+            if not cases:
+                continue
+            regions = sorted({c[0] for c in cases})
+
+            def mae(rows, W, kk):
+                return sum(abs(e - kk * tr.get(W, 0.0)) for _, e, tr in rows) / len(rows)
+
+            def fit(rows):
+                return min(((W, kk) for W in Ws for kk in Ks), key=lambda p: mae(rows, *p))
+            tot_raw = tot_cor = 0.0
+            n = 0
+            line = []
+            for r in regions:
+                test = [c for c in cases if c[0] == r]
+                W, kk = fit([c for c in cases if c[0] != r])
+                raw, cor = mae(test, W, 0), mae(test, W, kk)
+                tot_raw += raw * len(test); tot_cor += cor * len(test); n += len(test)
+                line.append(f"{r} {raw:.3f}->{cor:.3f} (W{W} k{kk})")
+                out[f"{kind}-d{lead}-{r}"] = {"n": len(test), "today": raw, "trailing": cor, "W": W, "k": kk}
+            W, kk = fit(cases)
+            print(f"  {kind} lead {lead}: n={n} today {tot_raw/n:.3f} -> trailing {tot_cor/n:.3f}  (all-region fit W{W} k{kk})")
+            print("     " + "; ".join(line))
+            out[f"{kind}-d{lead}"] = {"n": n, "today": tot_raw / n, "trailing": tot_cor / n, "W": W, "k": kk}
+    return out
 
 
 if __name__ == "__main__":
