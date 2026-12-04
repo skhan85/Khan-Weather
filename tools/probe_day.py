@@ -41,14 +41,15 @@ for off in range(0, 10000, 2000):
         p = f["properties"]
         name = p.get("stn_nam-value") or p.get("stn_nam")
         t = p.get("air_temp")
+        t = float(t) if isinstance(t, (int, float)) or (isinstance(t, str) and t.replace(".", "", 1).lstrip("-").isdigit()) else None
         tm = p.get("date_tm-value")
         if name and tm:
-            mx = [p.get(k) for k in p if k.startswith("max_air_temp") and not k.endswith(("-uom", "-qa"))]
+            mx = [float(p[k]) for k in p if k.startswith("max_air_temp") and not k.endswith(("-uom", "-qa")) and str(p[k]).replace(".", "", 1).lstrip("-").isdigit()]
             by[name].append((tm, t, [m for m in mx if m is not None], f["geometry"]["coordinates"][:2]))
     if len(feats) < 2000:
         break
 for name, rows in sorted(by.items()):
-    rows.sort()
+    rows.sort(key=lambda r: r[0])
     temps = [r[1] for r in rows if isinstance(r[1], (int, float))]
     mxs = [m for r in rows for m in r[2] if isinstance(m, (int, float))]
     c = rows[0][3]
