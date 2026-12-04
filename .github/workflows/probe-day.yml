@@ -18,4 +18,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tools/probe_day.py 2026-12-03
+      - run: python3 tools/probe_day.py 2026-12-04
+        env:
+          WIN: "12"
+          SWOB_H: "5"

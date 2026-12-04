@@ -11,6 +11,8 @@ TZ = timezone(timedelta(hours=-5))
 DAY = sys.argv[1] if len(sys.argv) > 1 else datetime.now(TZ).date().isoformat()
 d0 = datetime.fromisoformat(DAY).replace(tzinfo=TZ)
 d1 = d0 + timedelta(days=1)
+import os
+WIN = os.environ.get("WIN", "20")
 
 
 def get(url, tries=4):
@@ -115,10 +117,10 @@ for model in ["best_match", "gfs_hrrr", "gem_hrdps_continental", "ncep_nbm_conus
         continue
     m = d.get("minutely_15", {})
     print(model, "15min:", " ".join(f"{t[11:16]}:{p}" for t, p in zip(m.get("time", []), m.get("precipitation", []))
-                                    if p is not None and t >= f"{DAY}T20:00"))
+                                    if p is not None and t >= f"{DAY}T{WIN}:00"))
     h = d.get("hourly", {})
     print(model, "hourly:", " ".join(f"{t[11:13]}:{p}/{pp}" for t, p, pp in zip(h["time"], h["precipitation"], h.get("precipitation_probability", [None] * 99))
-                                     if t >= f"{DAY}T19:00" and t <= (d1 + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")))
+                                     if t >= f"{DAY}T{int(WIN)-1:02d}:00" and t <= (d1 + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")))
 models2 = "gem_seamless,gem_hrdps_continental,gfs_seamless,gfs_hrrr,ncep_nbm_conus,ecmwf_ifs,ecmwf_aifs025_single,icon_seamless,ukmo_seamless"
 q = {"latitude": LAT, "longitude": LON, "hourly": "precipitation", "models": models2, "past_days": 1, "forecast_days": 2,
      "timezone": "America/Toronto"}
@@ -127,12 +129,12 @@ if d:
     h = d["hourly"]
     for k, v in h.items():
         if k != "time":
-            print(f"{k:40s}", " ".join(f"{t[8:13]}:{x}" for t, x in zip(h["time"], v) if f"{DAY}T20" <= t <= (d1 + timedelta(hours=4)).strftime("%Y-%m-%dT%H")))
+            print(f"{k:40s}", " ".join(f"{t[8:13]}:{x}" for t, x in zip(h["time"], v) if f"{DAY}T{WIN}" <= t <= (d1 + timedelta(hours=4)).strftime("%Y-%m-%dT%H")))
 
 print("\n== SWOB precip/present weather since 01Z ==")
 end = datetime.now(timezone.utc)
 q = {"bbox": f"{LON-0.45},{LAT-0.35},{LON+0.55},{LAT+0.25}", "f": "json", "limit": 3000,
-     "datetime": f"{(end - timedelta(hours=3)):%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"}
+     "datetime": f"{(end - timedelta(hours=int(os.environ.get("SWOB_H", "3")))):%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"}
 d = get("https://api.weather.gc.ca/collections/swob-realtime/items?" + urllib.parse.urlencode(q))
 rows = defaultdict(list)
 for f in (d or {}).get("features", []):
@@ -152,5 +154,29 @@ for path in ("v1/nowcast", "v1/netatmo"):
         req = urllib.request.Request(f"https://weather-relay.khanofmilton.ca/{path}?lat={LAT}&lon={LON}",
                                      headers={"User-Agent": "khan-weather-probe"})
         print(path, urllib.request.urlopen(req, timeout=60).read().decode()[:2500])
+    except Exception as e:  # noqa: BLE001
+        print(path, "failed", e)
+
+print("\n== ECCC radar RRAI at Milton (GetFeatureInfo), recent frames ==")
+now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+now -= timedelta(minutes=now.minute % 6)
+for layer in ("RADAR_1KM_RRAI", "Radar_1km_RainPrecipRate"):
+    out = []
+    for k in range(0, 40):
+        t = now - timedelta(minutes=6 * k)
+        q = {"service": "WMS", "version": "1.3.0", "request": "GetFeatureInfo", "layers": layer, "query_layers": layer,
+             "crs": "EPSG:4326", "bbox": f"{LAT-0.1},{LON-0.1},{LAT+0.1},{LON+0.1}", "width": 21, "height": 21,
+             "i": 10, "j": 10, "info_format": "application/json", "time": t.strftime("%Y-%m-%dT%H:%M:00Z")}
+        d = get("https://geo.weather.gc.ca/geomet?" + urllib.parse.urlencode(q), tries=1)
+        vals = [f["properties"].get("value") for f in (d or {}).get("features", [])]
+        out.append(f"{loc(t.timestamp())}:{vals}")
+    print(layer, " ".join(reversed(out)))
+
+print("\n== Relay endpoints raw ==")
+for path in ("v1/nowcast", "v1/reports", "v1/bundle"):
+    try:
+        req = urllib.request.Request(f"https://weather-relay.khanofmilton.ca/{path}?lat={LAT}&lon={LON}",
+                                     headers={"User-Agent": "khan-weather-probe"})
+        print(path, urllib.request.urlopen(req, timeout=60).read().decode()[:4000])
     except Exception as e:  # noqa: BLE001
         print(path, "failed", e)
