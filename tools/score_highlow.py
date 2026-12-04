@@ -35,7 +35,8 @@ import score_regions as sr  # noqa: E402
 
 MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-02,2026-03,2026-05,2026-07,2026-09,2026-10,2026-11").split(",")
 LEADS = [1, 2]
-HIGH, LOW = 0.4, 0.5          # ModelBlend.highAllowance / lowAllowance today
+HIGH, LOW = 0.4, 0.5          # ModelBlend.highAllowance / lowAllowance when fitted
+APP_HIGH = 0.9                # ModelBlend.highAllowance since PR #94
 EXTRA = ["KHIO", "KORL", "KSFB", "EGLC", "CYHM", "KPDX"]
 TABLE = json.load(open(os.path.join(HERE, "..", "Packages", "WeatherCore", "blend-regions.json")))
 IDS = {v: k for k, v in sr.NAMES.items()}
@@ -271,7 +272,8 @@ def trailing_bias(res, keep):
     Ws, Ks = [3, 7, 14, 30], [i / 10 for i in range(0, 11)]
     out = {}
     print("\n=== trailing-bias correction (held out by region)")
-    for kind, now_c in (("high", HIGH), ("low", -LOW)):
+    # The app's allowances since PR #94: high +0.9, low -0.5.
+    for kind, now_c in (("high", APP_HIGH), ("low", -LOW)):
         for lead in LEADS:
             cases = []   # (region, err after today's allowance, {W: trailing mean err})
             for k in keep[kind]:
