@@ -257,6 +257,7 @@ final class WeatherViewModel: ObservableObject {
             await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) }
         }
         let noaaMosTask = Task { await Deadline.run(3) { await NoaaMosProvider().forecast(near: target) } }
+        let observedHighTask = Task { await Deadline.run(6) { await ObservedHighProvider().correction(near: target) } }
         let alertsTask = Task { try? await alertProvider.alerts(near: target) }
         let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
         let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
@@ -323,6 +324,7 @@ final class WeatherViewModel: ObservableObject {
             case obs(Observation?)
             case bundle(RelayExtrasProvider.RelayBundle?)
             case noaaMos(NoaaMosForecast?)
+            case observedHigh(ObservedHighCorrection?)
             case radar(RadarNow?)
         }
 
@@ -332,6 +334,7 @@ final class WeatherViewModel: ObservableObject {
         var currentBundle: RelayExtrasProvider.RelayBundle? = nil
         var currentRadar: RadarNow? = nil
         var currentNoaaMos: NoaaMosForecast? = nil
+        var currentObservedHigh: ObservedHighCorrection? = nil
         func recomputeAndShow() {
             let composed = currentBase
                 .applyingMosmixHourly(currentBundle?.mosmixHourly)
@@ -342,6 +345,7 @@ final class WeatherViewModel: ObservableObject {
                 .applyingRadarNowcast(currentBundle?.nowcast, radarNow: currentRadar)
                 .calibratingEnsemblePop()
                 .agreeingNowWithNowcast()
+                .applyingObservedHigh(currentObservedHigh)
             self.show(composed)
         }
 
@@ -354,6 +358,7 @@ final class WeatherViewModel: ObservableObject {
             if earlyObs == nil { group.addTask { .obs(await observedTask.value) } }
             group.addTask { .bundle(await bundleTask.value) }
             group.addTask { .noaaMos(await noaaMosTask.value) }
+            group.addTask { .observedHigh(await observedHighTask.value) }
             group.addTask { .radar(await radarTask.value) }
 
             for await step in group {
@@ -391,6 +396,11 @@ final class WeatherViewModel: ObservableObject {
                 case .noaaMos(let mos):
                     if let mos {
                         currentNoaaMos = mos
+                        recomputeAndShow()
+                    }
+                case .observedHigh(let correction):
+                    if let correction {
+                        currentObservedHigh = correction
                         recomputeAndShow()
                     }
                 case .radar(let radar):
@@ -445,6 +455,7 @@ final class WeatherViewModel: ObservableObject {
             async let radar = ECCCRadarProvider.covers(target) ? (try? ECCCRadarProvider().now(at: target)) : nil
             let bundleTask = Task { await Deadline.run(6) { await RelayExtrasProvider().bundle(near: target, cold: likelyCold) } }
             async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: target) }
+            async let observedHigh = Deadline.run(6) { await ObservedHighProvider().correction(near: target) }
             async let fetchedAlerts = try? alertProvider.alerts(near: target)
             async let air = try? AirQualityProvider().airQuality(at: target)
             let obs = await observed
@@ -464,6 +475,7 @@ final class WeatherViewModel: ObservableObject {
             let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
                 .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingReports(bundle?.reports ?? [])
+                .applyingObservedHigh(await observedHigh)
             let snap = Snapshot(forecast: full, name: place.name, alerts: await fetchedAlerts ?? [],
                                 airQuality: await air, at: Date())
             // Don't overwrite a fresher entry from a refresh that ran meanwhile.

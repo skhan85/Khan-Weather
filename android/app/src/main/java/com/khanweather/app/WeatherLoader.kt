@@ -335,6 +335,10 @@ object WeatherLoader {
         }
     }
 
+    /** Nearby airports' recorded highs, for today's high once the afternoon is over (core ObservedHigh). */
+    suspend fun observedHigh(target: Coordinate): ObservedHighCorrection? =
+        deadline(6.0) { ObservedHigh.correction(target) }
+
     /** NOAA LAMP + GFS MOS for the nearest US airport within 16 km, straight from IEM (no key). */
     suspend fun noaaMos(target: Coordinate): NoaaMosForecast? {
         val (icao, km) = NoaaMos.nearest(target) ?: return null
@@ -708,6 +712,7 @@ object WeatherLoader {
         val likelyCold = knownTemp?.let { it <= 4.0 } ?: (kotlin.math.abs(target.latitude) >= 35.0)
         val bundleTask = async { bundle(target, cold = likelyCold, cacheDir = cacheDir) }
         val noaaMosTask = async { noaaMos(target) }
+        val observedHighTask = async { observedHigh(target) }
         val base = forecastProvider.forecast(target, regionalWeights = { bundleTask.await()?.weights }) { observed?.blendAnchor }
         observed?.let { ObservationMemory.remember(target, it) }
         val b = bundleTask.await()
@@ -721,6 +726,7 @@ object WeatherLoader {
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
             .applyingReports(reports)
+            .applyingObservedHigh(observedHighTask.await())
     }
 
     @Serializable
