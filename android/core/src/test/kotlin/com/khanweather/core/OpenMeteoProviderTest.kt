@@ -417,8 +417,8 @@ class OpenMeteoProviderTest {
     @Test fun elevationCorrectionWindyBiasDampingAndConvectivePrecipPeak() {
         val valley = Coordinate(46.81, 9.83)
         ModelBlend.setTargetElevation(500.0, valley)
-        close(3.25, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 15.0, isDay = true), 0.001)
-        close(1.0, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 4.0, isDay = false), 0.001)
+        close(0.0, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 15.0, isDay = true), 0.001)
+        close(0.0, ModelBlend.elevationAdjustment(1000.0, valley, windSpeed = 4.0, isDay = false), 0.001)
         close(0.0, ModelBlend.elevationAdjustment(520.0, valley), 0.001)
 
         ModelBlend.setDiurnalBias(listOf(2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), valley)

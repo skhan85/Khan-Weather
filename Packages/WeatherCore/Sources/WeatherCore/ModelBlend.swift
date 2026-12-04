@@ -172,18 +172,17 @@ public enum ModelBlend {
         return _targetElevation[spotKey(coordinate)]
     }
 
-    /// Lapse-rate adjustment (°C) from model grid elevation down to target DEM elevation, damped on calm nights.
+    /// Lapse-rate adjustment (°C) from Open-Meteo's elevation to the spot's. Always 0: Open-Meteo
+    /// already downscales every model to its 90 m terrain height at the spot, and scored at 45
+    /// airports worldwide (tools/score_precip_type.py, Dec 2025-Jul 2026) its elevation was within
+    /// 13 m of each airport's true one, under the 30 m where a correction would start. So a
+    /// correction could only add the error of whatever other elevation it was given. Kept (with
+    /// `setTargetElevation`) so the relay's elevation can be scored again later.
     static func elevationAdjustment(modelElevation: Double?,
                                     coordinate: Coordinate?,
                                     windSpeed: Double? = nil,
                                     isDay: Bool? = nil) -> Double {
-        guard let modelElevation, modelElevation.isFinite,
-              let coordinate, let targetElev = targetElevation(for: coordinate) else { return 0 }
-        let diff = modelElevation - targetElev
-        guard abs(diff) >= 30 else { return 0 }
-        let calmNight = (isDay == false) && (windSpeed ?? 99) < 8.0
-        let rate = calmNight ? 0.0020 : 0.0065
-        return min(5.0, max(-5.0, diff * rate))
+        0
     }
 
     /// Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm).
@@ -389,6 +388,7 @@ public enum ModelBlend {
         let mean = total > 0
             ? sum / total
             : present.values.map { max(0, $0) }.reduce(0, +) / Double(present.count)
+        guard precipNudgeRegions.contains(region.id) else { return mean }
         let wetValues = present.values.map { max(0.0, $0) }.filter { $0 >= wetHourMm }.sorted(by: >)
         if present.count >= 4, wetValues.count >= 2, mean >= 0.1 {
             let top2Mean = (wetValues[0] + wetValues[1]) * 0.5
@@ -396,6 +396,14 @@ public enum ModelBlend {
         }
         return mean
     }
+
+    /// Regions where the hourly rain amount is nudged 30% toward the two wettest models. Scored at
+    /// 45 airports worldwide against whether the airport reported precipitation that hour
+    /// (tools/score_precip_type.py, Dec 2025-Mar 2026 and Jul 2026, today and tomorrow): there the
+    /// blend calls too few wet hours, and the nudge raised the critical success index (CSI) in every
+    /// one, e.g. Eastern North America 0.335 to 0.383, Europe 0.372 to 0.404. In the Middle East and
+    /// South Asia, Australia/NZ and elsewhere, where the blend already calls too many, it lowered it.
+    static let precipNudgeRegions: Set<String> = ["na_east", "na_west", "europe_alps", "europe", "east_asia"]
 
     // MARK: Daily high and low
 
@@ -464,14 +472,22 @@ public enum ModelBlend {
             - 4.686035
     }
 
+    /// The wet-bulb temperature at or above which it's rain, and at or below which it's snow,
+    /// whatever the models say; in between the wet models vote. Scored at 45 airports worldwide on
+    /// 21,000 hours an airport reported rain or snow (tools/score_precip_type.py): wet-bulb with
+    /// +1.5/-1.5 was right 97.8% of the time today and 97.1% tomorrow, against 97.6% and 96.8% for
+    /// the air temperature with +3/-2 used before, and 97.6% / 96.8% for wet-bulb with +3/-2.
+    static let phaseRainAbove: Double = 1.5
+    static let phaseSnowBelow: Double = -1.5
+
     /// Weighted snow share among wet models (0...1), or nil when no model is wet.
     static func precipitationSnowShare(temperature: Double,
                                        precipitation: [WeatherModel: Double],
                                        snowfall: [WeatherModel: Double],
                                        dewPoint: Double? = nil) -> Double? {
         let effectiveT = wetBulbCelsius(temperature: temperature, dewPoint: dewPoint)
-        if effectiveT >= 3 { return 0 }
-        if effectiveT <= -2 { return 1 }
+        if effectiveT >= phaseRainAbove { return 0 }
+        if effectiveT <= phaseSnowBelow { return 1 }
         var wetWeight = 0.0, snowWeight = 0.0
         for (m, p) in precipitation where p >= typeWetMm {
             guard let s = snowfall[m] else { continue }
@@ -488,8 +504,8 @@ public enum ModelBlend {
                                          snowfall: [WeatherModel: Double],
                                          dewPoint: Double? = nil) -> PrecipitationKind {
         let effectiveT = wetBulbCelsius(temperature: temperature, dewPoint: dewPoint)
-        if effectiveT >= 3 { return .rain }
-        if effectiveT <= -2 { return .snow }
+        if effectiveT >= phaseRainAbove { return .rain }
+        if effectiveT <= phaseSnowBelow { return .snow }
         if let share = precipitationSnowShare(temperature: temperature, precipitation: precipitation,
                                               snowfall: snowfall, dewPoint: dewPoint) {
             if share >= 0.7 { return .snow }
