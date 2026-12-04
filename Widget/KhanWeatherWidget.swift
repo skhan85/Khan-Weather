@@ -283,6 +283,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
+        async let observedHigh = Deadline.run(6) { await ObservedHighProvider().correction(near: coordinate) }
         // Skip client-side RadarMotion PNG tile decoding in the widget extension (~30 MB memory limit).
         let bundleTask = Task {
             await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold, allowRadarMotion: false) }
@@ -313,6 +314,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
                 .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
                 .calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingReports(bundle?.reports ?? [])
+                .applyingObservedHigh(await observedHigh)
             WidgetForecastMemory.remember(forecast)
             if known != nil {
                 await WidgetAlertNotifier.notifyHeadsUps(

@@ -172,6 +172,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val radarTask = async { WeatherLoader.radar(target) }
         val bundleTask = async { WeatherLoader.bundle(target, cold = likelyCold, cacheDir = context.cacheDir) }
         val noaaMosTask = async { WeatherLoader.noaaMos(target) }
+        val observedHighTask = async { WeatherLoader.observedHigh(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
         val blendTask = async {
@@ -219,6 +220,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         var currentBundle: WeatherLoader.LoadedBundle? = null
         var currentRadar: RadarNow? = null
         var currentNoaaMos: NoaaMosForecast? = null
+        var currentObservedHigh: ObservedHighCorrection? = null
         fun recomputeAndShow() {
             val composed = with(WeatherLoader) {
                 currentBase
@@ -230,6 +232,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     .applyingRadarNowcast(currentBundle?.nowcast, currentRadar)
                     .calibratingEnsemblePop()
                     .agreeingNowWithNowcast()
+                    .applyingObservedHigh(currentObservedHigh)
             }
             show(composed)
         }
@@ -264,6 +267,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 val m = noaaMosTask.await()
                 if (gen == generation && m != null) {
                     currentNoaaMos = m
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val h = observedHighTask.await()
+                if (gen == generation && h != null) {
+                    currentObservedHigh = h
                     recomputeAndShow()
                 }
             }
