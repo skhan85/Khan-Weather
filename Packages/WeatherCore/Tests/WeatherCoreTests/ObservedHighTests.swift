@@ -18,18 +18,22 @@ final class ObservedHighTests: XCTestCase {
 
     func testDeltaIsInverseDistanceMeanShrunkByBand() {
         XCTAssertNil(ObservedHigh.delta([]))
-        XCTAssertNil(ObservedHigh.delta([(90, 2)]))
-        XCTAssertEqual(ObservedHigh.delta([(15, 1.0)])!, 0.7, accuracy: 1e-9)
+        XCTAssertNil(ObservedHigh.delta([(90.0, 2.0)]))
+        XCTAssertEqual(ObservedHigh.delta([(15.0, 1.0)])!, 0.7, accuracy: 1e-9)
         // 20 km (k .55) and 40 km (k .45): weights 1/400 and 1/1600.
-        let d = ObservedHigh.delta([(20, 1.0), (40, -1.0)])!
-        XCTAssertEqual(d, (0.55 / 400 - 0.45 / 1600) / (1.0 / 400 + 1.0 / 1600), accuracy: 1e-9)
-        XCTAssertEqual(ObservedHigh.delta([(10, 20)])!, 4)
+        let d = ObservedHigh.delta([(20.0, 1.0), (40.0, -1.0)])!
+        let num: Double = 0.55 / 400.0 - 0.45 / 1600.0
+        let den: Double = 1.0 / 400.0 + 1.0 / 1600.0
+        XCTAssertEqual(d, num / den, accuracy: 1e-9)
+        XCTAssertEqual(ObservedHigh.delta([(10.0, 20.0)])!, 4)
     }
 
     func testRecordedHighNeedsEveryHour() {
         let w: [Double] = [0, 3600, 7200]
-        XCTAssertEqual(ObservedHigh.recordedHigh([(60, 5), (3500, 8), (7300, 6), (7200 + 1500, 30)], window: w), 8)
-        XCTAssertNil(ObservedHigh.recordedHigh([(60, 5), (7300, 6)], window: w))
+        let full: [(time: Double, temp: Double)] = [(60.0, 5.0), (3500.0, 8.0), (7300.0, 6.0), (8700.0, 30.0)]
+        let gap: [(time: Double, temp: Double)] = [(60.0, 5.0), (7300.0, 6.0)]
+        XCTAssertEqual(ObservedHigh.recordedHigh(full, window: w), 8)
+        XCTAssertNil(ObservedHigh.recordedHigh(gap, window: w))
     }
 
     func testModelMeansFromArrayAndObject() {
