@@ -79,10 +79,14 @@ if d:
             print("daily", k, v[dd["time"].index(DAY)])
 
 print(f"\n== Relay forward log {DAY} ==")
-d = get(f"https://weather-relay.khanofmilton.ca/v1/forecast-log?since={int(d0.timestamp()) - 3 * 3600}")
-snaps = d if isinstance(d, list) else (d or {}).get("snapshots") or (d or {}).get("lines") or []
-if isinstance(d, dict) and not snaps:
-    print("keys:", list(d.keys())[:10])
+try:
+    req = urllib.request.Request(f"https://weather-relay.khanofmilton.ca/v1/forecast-log?since={int(d0.timestamp()) - 3 * 3600}",
+                                 headers={"User-Agent": "khan-weather-probe"})
+    body = urllib.request.urlopen(req, timeout=60).read().decode()
+    snaps = [json.loads(l) for l in body.splitlines() if l.strip().startswith("{")]
+except Exception as e:  # noqa: BLE001
+    print("relay log failed", e)
+    snaps = []
 for s in snaps:
     if isinstance(s, str):
         s = json.loads(s)
@@ -90,7 +94,7 @@ for s in snaps:
     parts = []
     for k, v in sorted(s.get("sources", {}).items()):
         if k == "netatmo":
-            parts.append("NETATMO=" + ",".join(str(r[1]) for r in v))
+            parts.append("NETATMO=" + ",".join(f"{r[1]}@{r[0]}km" for r in v))
             continue
         t = [r[1] for r in v if d0.timestamp() <= r[0] < d1.timestamp() and r[1] is not None]
         nowv = [r[1] for r in v if abs(r[0] - f) < 1800 and r[1] is not None]
