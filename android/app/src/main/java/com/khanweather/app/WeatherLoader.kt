@@ -57,6 +57,9 @@ object SnapshotStore {
 
 /** The same fetch steps as the iPhone app, used by the app, widgets and background checks. */
 object WeatherLoader {
+    /** Sources that are a national weather service's own radar extrapolation (relay /v1/nowcast). */
+    val NATIONAL_RADAR_SOURCES = setOf("ECCC Radar 1km", "MET Norway Radar")
+
     val forecastProvider = OpenMeteoProvider()
 
     fun observations(): ObservationProvider = ObservationSource.provider(Prefs.hyperlocal)
@@ -91,7 +94,22 @@ object WeatherLoader {
     )
 
     @Serializable
-    data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList())
+    data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList()) {
+        val hasEcho: Boolean get() = slots.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }
+        val isNationalRadar: Boolean get() = source in NATIONAL_RADAR_SOURCES
+    }
+
+    /**
+     * Whether the app's own RainViewer radar-motion nowcast may stand in for [nc]: only where there is
+     * no national radar answer. A clean ECCC / MET Norway radar means "dry", not "unknown" (3 Dec,
+     * 9:21 pm in Milton: radar, gauges and every model dry, but RainViewer put two light-rain blips
+     * into Next 2 hours under a dry hourly list). Same rule as iOS `RelayNowcast.motionMayReplace`.
+     */
+    fun motionMayReplace(nc: RelayNowcast?): Boolean {
+        if (nc == null) return true
+        if (nc.hasEcho) return false
+        return !nc.isNationalRadar || nc.slots.isEmpty()
+    }
 
     /**
      * The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
@@ -100,7 +118,7 @@ object WeatherLoader {
      */
     suspend fun radarNowcast(target: Coordinate, cold: Boolean = false): RelayNowcast? {
         val relay = relayNowcast(target, cold)
-        if (relay != null && relay.slots.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }) return relay
+        if (!motionMayReplace(relay)) return relay
         val motion = deadline(10.0) { motionNowcast(target) }
         if (motion != null && motion.slots.any { it.rain_mmh > 0 }) return motion
         return relay
@@ -198,7 +216,7 @@ object WeatherLoader {
         // wet and the air isn't damp: drizzle falls below the radar beam (27 Nov, Milton).
         val groundWet = (observation?.rainLastHourMm ?: 0.0) >= 0.1 ||
             !observation?.nearbyWetStations.isNullOrEmpty() || observation?.nearbyDrizzleStation != null
-        val radarSaysDry = (nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar") &&
+        val radarSaysDry = nc.isNationalRadar &&
             !groundWet && rh < dampEchoHumidity
         val dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1.0 && nearRadarClean
         val merged = minutely.map { slot ->
@@ -635,17 +653,17 @@ object WeatherLoader {
         val googleTask = async { if (BundlePart.GOOGLE in failed) deadline(PART_SECONDS) { googleHourly(target) } else null }
         val mosmixTask = async { if (BundlePart.MOSMIX in failed) deadline(PART_SECONDS) { mosmixHourly(target) } else null }
         val reportsTask = async { if (BundlePart.REPORTS in failed) deadline(PART_SECONDS) { Reports.nearby(target) } else null }
-        val echoKnown = raw.nowcast?.slots?.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 } == true
-        val motionTask = async { if (allowRadarMotion && !echoKnown) deadline(PART_SECONDS) { motionNowcast(target) } else null }
+        // RainViewer motion only fills in where there's no national radar answer (motionMayReplace).
+        val motionWanted = allowRadarMotion && (BundlePart.NOWCAST in failed || motionMayReplace(raw.nowcast))
+        val motionTask = async { if (motionWanted) deadline(PART_SECONDS) { motionNowcast(target) } else null }
 
         val weights = raw.weights?.weights?.takeIf { it.isNotEmpty() } ?: weightsTask.await()
         var nc = raw.nowcast ?: nowcastTask.await()
         val google = raw.google_hourly ?: googleTask.await()
         val mosmix = raw.mosmix ?: mosmixTask.await()
         val reports = raw.parsedReports() ?: reportsTask.await()
-        val hasEcho = nc?.slots?.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 } == true
         val motion = motionTask.await()
-        if (!hasEcho && motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
+        if (motionMayReplace(nc) && motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
         if (weights == null && nc == null && google == null && mosmix == null && reports == null && raw.learned == null) {
             return@coroutineScope null
         }

@@ -1,0 +1,21 @@
+name: Probe one day
+
+# One-off: observed (ECCC SWOB) vs forecast temperatures around Milton for a day (tools/probe_day.py).
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - tools/probe_day.py
+      - .github/workflows/probe-day.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/probe_day.py 2026-12-03

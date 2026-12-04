@@ -95,6 +95,23 @@ public struct RelayNowcast: Codable, Equatable, Sendable {
     public let source: String?
     public let step_minutes: Int?
     public let slots: [Slot]
+
+    /// Sources that are a national weather service's own radar extrapolation.
+    public static let nationalRadarSources: Set<String> = ["ECCC Radar 1km", "MET Norway Radar"]
+
+    /// Any rain or snow in the slots.
+    public var hasEcho: Bool { slots.contains { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 } }
+
+    /// When the app's own RainViewer radar-motion nowcast may stand in for this one: only where there
+    /// is no national radar answer. A clean national radar is an answer ("dry"), not a gap: 3 Dec,
+    /// 9:21 pm in Milton, ECCC's radar, every gauge and all models were dry, but RainViewer's
+    /// picture put two light-rain blips in Next 2 hours ("Rain starting in about 40 min") under a
+    /// dry hourly list, and the widget (which never runs radar motion) said nothing.
+    public static func motionMayReplace(_ nc: RelayNowcast?) -> Bool {
+        guard let nc else { return true }
+        if nc.hasEcho { return false }
+        return !(nc.source.map(nationalRadarSources.contains) ?? false) || nc.slots.isEmpty
+    }
 }
 
 public struct RelayGoogleHourly: Codable, Equatable, Sendable {
@@ -279,7 +296,7 @@ public extension Forecast {
         let groundWet = (observation?.rainLastHourMm ?? 0) >= 0.1
             || !(observation?.nearbyWetStations ?? []).isEmpty
             || observation?.nearbyDrizzleStation != nil
-        let radarSaysDry = (nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar")
+        let radarSaysDry = nc.source.map(RelayNowcast.nationalRadarSources.contains) == true
             && !groundWet && rh < Self.dampEchoHumidity
         let dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1 && nearRadarClean
         copy.minutely = minutely.map { slot in
@@ -409,12 +426,12 @@ public struct RelayExtrasProvider: Sendable {
         return decoded.stations
     }
     /// The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
-    /// where that's missing or shows no rain at all (outside its radars, or the relay is down), the
+    /// where there is no national radar (outside ECCC's and MET Norway's, or the relay is down), the
     /// app's own radar-motion nowcast from RainViewer (`RadarMotion`) when `allowRadarMotion` is true.
     public func nowcast(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayNowcast? {
         let relay = await relayNowcast(near: c, cold: cold)
         if !allowRadarMotion { return relay }
-        if let relay, relay.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) { return relay }
+        guard RelayNowcast.motionMayReplace(relay) else { return relay }
         if let motion = await RadarMotion.nowcast(near: c),
            motion.slots.contains(where: { $0.rain_mmh > 0 }) { return motion }
         return relay
@@ -546,16 +563,17 @@ public struct RelayExtrasProvider: Sendable {
             ? Deadline.run(Self.partSeconds) { await self.mosmixHourly(near: c) } : nil
         async let reports: [ConditionReport]?? = failed.contains(.reports)
             ? Deadline.run(Self.partSeconds) { await self.reports(near: c) } : nil
-        let echoKnown = out.nowcast?.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) ?? false
-        async let motion: RelayNowcast?? = allowRadarMotion && !echoKnown
+        // RainViewer motion only fills in where there's no national radar answer (a clean ECCC
+        // nowcast is "dry", not a gap): RelayNowcast.motionMayReplace.
+        let motionWanted = allowRadarMotion && (failed.contains(.nowcast) || RelayNowcast.motionMayReplace(out.nowcast))
+        async let motion: RelayNowcast?? = motionWanted
             ? Deadline.run(Self.partSeconds) { await RadarMotion.nowcast(near: c) } : nil
         if let w = await weights { out.weights = w }
         if let n = await nowcast { out.nowcast = n }
         if let g = await google { out.googleHourly = g }
         if let m = await mosmix { out.mosmixHourly = m }
         if let r = await reports { out.reports = r }
-        let hasEcho = out.nowcast?.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) ?? false
-        if !hasEcho, let m = await motion ?? nil, m.slots.contains(where: { $0.rain_mmh > 0 }) {
+        if RelayNowcast.motionMayReplace(out.nowcast), let m = await motion ?? nil, m.slots.contains(where: { $0.rain_mmh > 0 }) {
             out.nowcast = m
         }
         if out.weights == nil, out.nowcast == nil, out.googleHourly == nil, out.mosmixHourly == nil,
