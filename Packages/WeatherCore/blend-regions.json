@@ -182,6 +182,7 @@
    ],
    "useBlend": true,
    "models": [
+    "us",
     "europe",
     "europeAI",
     "germany",
@@ -192,44 +193,51 @@
    ],
    "byDay": [
     {
-     "swiss": 0.34,
-     "germany": 0.2,
-     "europeAI": 0.16,
-     "france": 0.14,
-     "europeHighRes": 0.1,
-     "uk": 0.06
+     "europeAI": 0.113,
+     "germany": 0.453,
+     "uk": 0.023,
+     "france": 0.207,
+     "swiss": 0.204
     },
     {
-     "swiss": 0.26,
-     "europeAI": 0.25,
-     "germany": 0.2,
-     "europeHighRes": 0.17,
-     "uk": 0.12
+     "us": 0.026,
+     "europeAI": 0.148,
+     "germany": 0.367,
+     "uk": 0.03,
+     "europeHighRes": 0.021,
+     "france": 0.146,
+     "swiss": 0.262
     },
     {
-     "swiss": 0.18,
-     "europeAI": 0.34,
-     "germany": 0.2,
-     "europeHighRes": 0.16,
-     "uk": 0.12
+     "us": 0.021,
+     "europeAI": 0.206,
+     "germany": 0.285,
+     "uk": 0.128,
+     "europeHighRes": 0.026,
+     "france": 0.056,
+     "swiss": 0.278
     },
     {
-     "europeAI": 0.45,
-     "europeHighRes": 0.2,
-     "germany": 0.18,
-     "uk": 0.17
+     "europeAI": 0.211,
+     "germany": 0.225,
+     "uk": 0.083,
+     "europeHighRes": 0.094,
+     "france": 0.079,
+     "swiss": 0.308
     },
     {
-     "europeAI": 0.48,
-     "europeHighRes": 0.19,
-     "germany": 0.17,
-     "uk": 0.16
+     "europe": 0.096,
+     "europeAI": 0.2,
+     "germany": 0.168,
+     "uk": 0.164,
+     "swiss": 0.373
     },
     {
-     "europeAI": 0.48,
-     "germany": 0.21,
-     "europeHighRes": 0.18,
-     "uk": 0.13
+     "us": 0.126,
+     "europeAI": 0.399,
+     "germany": 0.201,
+     "uk": 0.116,
+     "europeHighRes": 0.157
     }
    ]
   },
