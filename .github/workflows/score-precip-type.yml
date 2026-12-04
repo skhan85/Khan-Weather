@@ -1,0 +1,43 @@
+name: Score rain/snow and rain-amount changes
+
+# Scores the Nov 29 - Dec 3 blend changes (wet-bulb rain/snow, top-2 rain nudge, coarse global
+# models in rain, elevation correction) at airports worldwide (tools/score_precip_type.py).
+# Linux: GitHub's Mac runners can't reach api.open-meteo.com.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_precip_type.py
+      - .github/workflows/score-precip-type.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: tools/verify-cache
+          key: precip-type-cache-${{ github.run_id }}
+          restore-keys: precip-type-cache-
+      - name: Score
+        working-directory: tools
+        timeout-minutes: 220
+        run: python3 score_precip_type.py | tee precip-type-report.txt
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: tools/verify-cache
+          key: precip-type-cache-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: precip-type-results
+          path: |
+            tools/precip-type-results.json
+            tools/precip-type-report.txt

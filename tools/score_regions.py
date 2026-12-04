@@ -44,14 +44,15 @@ EXTRAS = {
     "europe": ["meteofrance_seamless", "knmi_seamless", "dmi_seamless", "ecmwf_ifs"],
     # JMA's (jma_msm) and CMA's single-run archives have gaps that fail whole calls; not tried.
     "east_asia": ["ecmwf_ifs"],
+    "europe_alps": ["meteoswiss_icon_seamless", "meteofrance_seamless", "ecmwf_ifs"],
 }
 DEFAULT_EXTRAS = ["ecmwf_ifs"]
 EXTRA_MODELS = ["ncep_nbm_conus", "ecmwf_ifs", "meteofrance_seamless", "knmi_seamless", "dmi_seamless",
-                "jma_seamless", "cma_grapes_global"]
+                "jma_seamless", "cma_grapes_global", "meteoswiss_icon_seamless"]
 COVER = 0.75            # share of a region's scored hours a model must cover to be weighted
 NAMES = {"ncep_nbm_conus": "usBlend", "ecmwf_ifs": "europeHighRes", "meteofrance_seamless": "france",
          "knmi_seamless": "netherlands", "dmi_seamless": "denmark", "jma_seamless": "japan",
-         "cma_grapes_global": "china",
+         "cma_grapes_global": "china", "meteoswiss_icon_seamless": "swiss",
          "gem_seamless": "canada", "gem_hrdps_continental": "canadaHighRes", "gfs_seamless": "us",
          "gfs_hrrr": "usHighRes", "ecmwf_ifs025": "europe", "ecmwf_aifs025_single": "europeAI",
          "icon_seamless": "germany", "ukmo_seamless": "uk"}
@@ -60,6 +61,8 @@ NAMES = {"ncep_nbm_conus": "usBlend", "ecmwf_ifs": "europeHighRes", "meteofrance
 REGIONS = [
     ("na_east", "Eastern North America", [[24, 75, -100, -50]]),
     ("na_west", "Western North America", [[24, 75, -170, -100]]),
+    # The Alps and around (MeteoSwiss's ICON-CH covers it); before Europe so it wins there.
+    ("europe_alps", "Alps and Central Europe", [[45.2, 48.2, 5.5, 17.5]]),
     ("europe", "Europe", [[34, 72, -25, 45]]),
     ("sw_asia", "Middle East and South Asia", [[5, 45, 34, 92]]),
     ("east_asia", "East Asia", [[18, 55, 92, 150]]),
@@ -72,6 +75,8 @@ STATIONS = [
     "CYVR", "CYYC", "CYEG", "CYXE", "KSEA", "KSFO", "KLAX", "KPHX", "KDEN", "KSLC", "PANC",
     # Europe
     "EGLL", "EGCC", "EIDW", "LFPG", "EDDF", "EHAM", "LEMD", "LIRF", "ESSA", "EPWA", "LTFM",
+    # Alps and Central Europe
+    "LSZH", "LSGG", "LSZB", "LFSB", "LOWW", "LOWI", "LOWS", "LOWG", "LIMC", "LJLJ", "LIPZ",
     # Middle East and South Asia
     "OMDB", "OERK", "OTHH", "OJAI", "OPKC", "OPLA", "OPIS", "VIDP", "VABB",
     # East Asia
@@ -462,6 +467,15 @@ def main():
             table[rid] = own
         report["regions"][rid] = res
 
+    # The Alps: Europe's weights (fitted without any Alps airport) scored at the Alps airports,
+    # the fair comparison for keeping a region of their own.
+    if "europe_alps" in report["regions"] and "europe" in table:
+        for n, day in enumerate(report["regions"]["europe_alps"]["days"]):
+            v = [(len(rows[(s, n)]), mae(rows[(s, n)], table["europe"][n]))
+                 for s in by_region.get("europe_alps", []) if rows[(s, n)]]
+            if v:
+                day["held_out_europe"] = round(sum(a * b for a, b in v) / sum(a for a, _ in v), 3)
+
     # Against best_match (Previous Runs archive: each model's latest run as "day 0").
     bm = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0, 0]))   # region -> lead -> [blend, bm, n]
     for icao, lat, lon, reg, obs in stations:
@@ -523,6 +537,8 @@ def main():
             print(f"  day{n} hours={day['hours']} held-out MAE region={day.get('held_out_region')} "
                   f"global={day.get('held_out_global')} milton={day.get('held_out_milton')} "
                   f"equal={day.get('held_out_equal')}")
+            if "held_out_europe" in day:
+                print(f"        Europe's weights here: {day['held_out_europe']}")
             print(f"        weights={day['weights']}")
             print(f"        singles={day['single_mae']} bias={day['single_bias']}")
         for k2, v in res.get("vs_best_match", {}).items():

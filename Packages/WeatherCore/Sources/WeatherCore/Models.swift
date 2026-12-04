@@ -369,19 +369,33 @@ public struct Forecast: Equatable, Codable, Sendable {
             if skipFirst && idx == 0 { return true }
             return hasActiveNow && out[idx].time <= date && out[idx].time.addingTimeInterval(3600) > date
         }
+        let extremes = dayExtremeTimes(at: date)
         for day in displayDaily(at: date) {
             let dayHours = self.hours(on: day)
+            let dayTimes = Set(dayHours.map(\.time))
             if let peak = dayHours.max(by: { $0.temperature < $1.temperature }),
                let idx = out.firstIndex(where: { $0.time == peak.time }), !isLockedNow(idx) {
                 let delta = day.high - out[idx].temperature
                 if delta > 0 && delta <= 2.5 {
+                    // Lift the hours either side too, tapering off, so the peak meets the day's high
+                    // without a one-hour spike. They stay below the peak (each was no warmer before),
+                    // and the day's other extremes (its low, tonight's low) and "now" are left alone.
+                    for (offset, share) in Self.peakLiftShares {
+                        let j = idx + offset
+                        guard out.indices.contains(j), dayTimes.contains(out[j].time), !isLockedNow(j),
+                              offset == 0 || !extremes.contains(out[j].time) else { continue }
+                        out[j].temperature += delta * share
+                        out[j].feelsLike = out[j].feelsLike.map { $0 + delta * share }
+                    }
                     out[idx].temperature = day.high
-                    out[idx].feelsLike = out[idx].feelsLike.map { $0 + delta }
                 }
             }
         }
         return out
     }
+
+    /// How much of the lift to the day's high each hour around the peak gets (`alignDisplayedExtremes`).
+    static let peakLiftShares: [(Int, Double)] = [(-2, 0.3), (-1, 0.65), (0, 1), (1, 0.65), (2, 0.3)]
 
     /// The hour of each day's highest and lowest temperature, and of tonight's low. The hourly
     /// curve leaves these as they are, so it always shows the same high and low as the daily rows.

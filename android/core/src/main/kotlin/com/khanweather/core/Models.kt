@@ -298,22 +298,35 @@ data class Forecast(
             if (skipFirst && idx == 0) return true
             return hasActiveNow && out[idx].time <= date && out[idx].time + 3600 > date
         }
+        val extremes = dayExtremeTimes(date)
         for (day in displayDaily(date)) {
             val dayHours = hoursOn(day)
+            val dayTimes = dayHours.map { it.time }.toSet()
             val peak = dayHours.maxByOrNull { it.temperature }
             if (peak != null) {
                 val idx = out.indexOfFirst { it.time == peak.time }
                 if (idx >= 0 && !isLockedNow(idx)) {
                     val delta = day.high - out[idx].temperature
                     if (delta > 0 && delta <= 2.5) {
+                        // Lift the hours either side too, tapering off, so the peak meets the day's
+                        // high without a one-hour spike; the day's other extremes and "now" stay.
+                        for ((offset, share) in PEAK_LIFT_SHARES) {
+                            val j = idx + offset
+                            if (j !in out.indices || out[j].time !in dayTimes || isLockedNow(j)) continue
+                            if (offset != 0 && out[j].time in extremes) continue
+                            out[j].temperature += delta * share
+                            out[j].feelsLike = out[j].feelsLike?.let { it + delta * share }
+                        }
                         out[idx].temperature = day.high
-                        out[idx].feelsLike = out[idx].feelsLike?.let { it + delta }
                     }
                 }
             }
         }
         return out
     }
+
+    /** How much of the lift to the day's high each hour around the peak gets (`alignDisplayedExtremes`). */
+    private val PEAK_LIFT_SHARES: List<Pair<Int, Double>> get() = listOf(-2 to 0.3, -1 to 0.65, 0 to 1.0, 1 to 0.65, 2 to 0.3)
 
     /** The hour of each day's highest and lowest temperature, and of tonight's low. */
     fun dayExtremeTimes(date: Epoch = nowEpoch()): Set<Epoch> {

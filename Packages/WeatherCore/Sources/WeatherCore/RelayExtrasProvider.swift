@@ -290,8 +290,15 @@ public extension Forecast {
         let startEpoch = minutely[0].time.timeIntervalSince1970
         let nearRadarClean = nc.slots.filter { $0.epoch >= startEpoch - 360 && $0.epoch < startEpoch + 2700 }
             .allSatisfy { $0.precip_mmh <= 0 }
-        let dryVeto = (observation?.gaugesSayDry == true || nc.source.map(RelayNowcast.nationalRadarSources.contains) == true)
-            && temp > 1 && nearRadarClean
+        // A clean radar alone vetoes the models' light rain only when nothing on the ground says it's
+        // wet and the air isn't damp: drizzle falls below the radar beam (27 Nov, Milton), so a dry
+        // radar in saturated air, or with a nearby gauge or station reporting rain, proves nothing.
+        let groundWet = (observation?.rainLastHourMm ?? 0) >= 0.1
+            || !(observation?.nearbyWetStations ?? []).isEmpty
+            || observation?.nearbyDrizzleStation != nil
+        let radarSaysDry = nc.source.map(RelayNowcast.nationalRadarSources.contains) == true
+            && !groundWet && rh < Self.dampEchoHumidity
+        let dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1 && nearRadarClean
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
             let end = start + 900
@@ -523,9 +530,67 @@ public struct RelayExtrasProvider: Sendable {
         public var googleHourly: RelayGoogleHourly?
         public var mosmixHourly: RelayMosmixHourly?
         public var reports: [ConditionReport]?
+
+        public init(weights: [String: Double]? = nil, learned: LearnedCorrections? = nil, nowcast: RelayNowcast? = nil,
+                    googleHourly: RelayGoogleHourly? = nil, mosmixHourly: RelayMosmixHourly? = nil,
+                    reports: [ConditionReport]? = nil) {
+            self.weights = weights
+            self.learned = learned
+            self.nowcast = nowcast
+            self.googleHourly = googleHourly
+            self.mosmixHourly = mosmixHourly
+            self.reports = reports
+        }
     }
 
+    /// Everything the relay adds for a spot. One `/v1/bundle` call when the relay has it; any part
+    /// that call doesn't bring back readable (or the whole call, if it fails or is slow) is asked for
+    /// from its own endpoint instead, so one bad or missing part never costs the others. The app's
+    /// radar-motion nowcast gets its own short limit, so a slow RainViewer can't hold up the rest.
+    /// Each stage is capped so the whole thing fits the callers' 6 s.
     public func bundle(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayBundle? {
+        let fetched = await Deadline.run(Self.bundleSeconds) { await self.bundleCall(near: c, cold: cold) }
+        var out = fetched?.bundle ?? RelayBundle()
+        let failed = fetched?.failed ?? Set(BundlePart.allCases)
+        // Parts to ask for one by one, alongside the radar-motion check.
+        async let weights: [String: Double]?? = failed.contains(.weights)
+            ? Deadline.run(Self.partSeconds) { await self.regionalWeights(near: c) } : nil
+        async let nowcast: RelayNowcast?? = failed.contains(.nowcast)
+            ? Deadline.run(Self.partSeconds) { await self.relayNowcast(near: c, cold: cold) } : nil
+        async let google: RelayGoogleHourly?? = failed.contains(.google)
+            ? Deadline.run(Self.partSeconds) { await self.googleHourly(near: c) } : nil
+        async let mosmix: RelayMosmixHourly?? = failed.contains(.mosmix)
+            ? Deadline.run(Self.partSeconds) { await self.mosmixHourly(near: c) } : nil
+        async let reports: [ConditionReport]?? = failed.contains(.reports)
+            ? Deadline.run(Self.partSeconds) { await self.reports(near: c) } : nil
+        // RainViewer motion only fills in where there's no national radar answer (a clean ECCC
+        // nowcast is "dry", not a gap): RelayNowcast.motionMayReplace.
+        let motionWanted = allowRadarMotion && (failed.contains(.nowcast) || RelayNowcast.motionMayReplace(out.nowcast))
+        async let motion: RelayNowcast?? = motionWanted
+            ? Deadline.run(Self.partSeconds) { await RadarMotion.nowcast(near: c) } : nil
+        if let w = await weights { out.weights = w }
+        if let n = await nowcast { out.nowcast = n }
+        if let g = await google { out.googleHourly = g }
+        if let m = await mosmix { out.mosmixHourly = m }
+        if let r = await reports { out.reports = r }
+        if RelayNowcast.motionMayReplace(out.nowcast), let m = await motion ?? nil, m.slots.contains(where: { $0.rain_mmh > 0 }) {
+            out.nowcast = m
+        }
+        if out.weights == nil, out.nowcast == nil, out.googleHourly == nil, out.mosmixHourly == nil,
+           out.reports == nil, out.learned == nil {
+            return nil
+        }
+        return out
+    }
+
+    static let bundleSeconds: Double = 3
+    static let partSeconds: Double = 2.5
+
+    enum BundlePart: CaseIterable, Sendable { case weights, nowcast, google, mosmix, reports }
+
+    /// The `/v1/bundle` call. Each part is read on its own: a part the relay sent but the app can't
+    /// read is listed in `failed` (a part the relay left out or sent as null is just absent).
+    func bundleCall(near c: Coordinate, cold: Bool) async -> (bundle: RelayBundle, failed: Set<BundlePart>)? {
         var parts = URLComponents(url: host.appendingPathComponent("v1/bundle"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [
             URLQueryItem(name: "lat", value: String(format: "%.4f", c.latitude)),
@@ -533,6 +598,13 @@ public struct RelayExtrasProvider: Sendable {
             URLQueryItem(name: "cold", value: cold ? "1" : "0"),
             URLQueryItem(name: "netatmo", value: "0"),
         ]
+        guard let url = parts.url,
+              let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: Self.bundleSeconds)),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return Self.parseBundle(data, near: c)
+    }
+
+    static func parseBundle(_ data: Data, near c: Coordinate) -> (bundle: RelayBundle, failed: Set<BundlePart>)? {
         struct WeightsWire: Decodable {
             let weights: [String: Double]?
             let weights_d1: [String: Double]?
@@ -548,52 +620,103 @@ public struct RelayExtrasProvider: Sendable {
             let lon: Double
         }
         struct ReportsWire: Decodable { let reports: [ReportWire] }
-        struct BundleWire: Decodable {
-            let weights: WeightsWire?
-            let learned: LearnedCorrections?
-            let nowcast: RelayNowcast?
-            let google_hourly: RelayGoogleHourly?
-            let mosmix: RelayMosmixHourly?
-            let reports: ReportsWire?
+        /// Holds any JSON value so each part can be decoded (or fail) separately.
+        struct Raw: Decodable {
+            let parts: [String: AnyPart]
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: AnyKey.self)
+                var p: [String: AnyPart] = [:]
+                for k in box.allKeys { p[k.stringValue] = try? box.decode(AnyPart.self, forKey: k) }
+                parts = p
+            }
         }
-        guard let url = parts.url,
-              let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let decoded = try? JSONDecoder().decode(BundleWire.self, from: data) else { return nil }
-
-        if let w = decoded.weights {
+        guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return nil }
+        var failed = Set<BundlePart>()
+        func part<T: Decodable>(_ key: String, _ type: T.Type, _ which: BundlePart?) -> T? {
+            guard let value = raw.parts[key], !value.isNull else { return nil }
+            if let v = value.decode(T.self) { return v }
+            if let which { failed.insert(which) }
+            return nil
+        }
+        var out = RelayBundle()
+        if let w = part("weights", WeightsWire.self, .weights) {
             if let elev = w.elevation { ModelBlend.setTargetElevation(elev, for: c) }
             if let reg = w.weights, !reg.isEmpty {
                 ModelBlend.setRegionalWeights(reg, day1: w.weights_d1, day3: w.weights_d3, for: c)
             }
-            if let bias = w.diurnal_bias_3h, bias.count == 8 {
-                ModelBlend.setDiurnalBias(bias, for: c)
-            }
+            if let bias = w.diurnal_bias_3h, bias.count == 8 { ModelBlend.setDiurnalBias(bias, for: c) }
+            out.weights = w.weights
         }
-        if let lrn = decoded.learned {
+        if let lrn = part("learned", LearnedCorrections.self, nil) {
             ModelBlend.setLearned(lrn, for: c)
+            out.learned = lrn
         }
         Task.detached(priority: .utility) { ModelBlend.saveCachedState() }
-
-        var nc = decoded.nowcast
-        if allowRadarMotion {
-            if RelayNowcast.motionMayReplace(nc), let motion = await RadarMotion.nowcast(near: c),
-               motion.slots.contains(where: { $0.rain_mmh > 0 }) {
-                nc = motion
-            }
-        }
-        let parsedReports = decoded.reports?.reports.compactMap { w -> ConditionReport? in
+        out.nowcast = part("nowcast", RelayNowcast.self, .nowcast)
+        out.googleHourly = part("google_hourly", RelayGoogleHourly.self, .google)
+        out.mosmixHourly = part("mosmix", RelayMosmixHourly.self, .mosmix)
+        out.reports = part("reports", ReportsWire.self, .reports)?.reports.compactMap { w -> ConditionReport? in
             guard let kind = ReportKind(rawValue: w.kind) else { return nil }
             return ConditionReport(id: w.id, kind: kind, time: Date(timeIntervalSince1970: w.t),
                                    at: Coordinate(latitude: w.lat, longitude: w.lon), mine: false)
         }
-        return RelayBundle(
-            weights: decoded.weights?.weights,
-            learned: decoded.learned,
-            nowcast: nc,
-            googleHourly: decoded.google_hourly,
-            mosmixHourly: decoded.mosmix,
-            reports: parsedReports
-        )
+        return (out, failed)
+    }
+}
+
+/// A coding key for any name (reading `/v1/bundle` part by part).
+struct AnyKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+}
+
+/// One part of a JSON object kept as raw JSON, decoded later into its own type (or not).
+struct AnyPart: Decodable {
+    let json: Data
+    var isNull: Bool { json == Data("null".utf8) }
+
+    init(from decoder: Decoder) throws {
+        json = try JSONSerialization.data(withJSONObject: try JSONValue(from: decoder).foundation,
+                                          options: [.fragmentsAllowed])
+    }
+
+    func decode<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(T.self, from: json) }
+}
+
+/// Minimal JSON tree, to carry a part through as raw JSON.
+indirect enum JSONValue: Decodable {
+    case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        if let box = try? decoder.container(keyedBy: AnyKey.self) {
+            var o: [String: JSONValue] = [:]
+            for k in box.allKeys { o[k.stringValue] = try box.decode(JSONValue.self, forKey: k) }
+            self = .object(o)
+            return
+        }
+        if var list = try? decoder.unkeyedContainer() {
+            var a: [JSONValue] = []
+            while !list.isAtEnd { a.append(try list.decode(JSONValue.self)) }
+            self = .array(a)
+            return
+        }
+        let one = try decoder.singleValueContainer()
+        if one.decodeNil() { self = .null }
+        else if let b = try? one.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? one.decode(Double.self) { self = .number(n) }
+        else { self = .string(try one.decode(String.self)) }
+    }
+
+    var foundation: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .number(let n): return n
+        case .string(let s): return s
+        case .array(let a): return a.map(\.foundation)
+        case .object(let o): return o.mapValues(\.foundation)
+        }
     }
 }

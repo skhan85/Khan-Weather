@@ -43,9 +43,8 @@ final class BlendRegionTests: XCTestCase {
                 XCTAssertEqual(day.values.reduce(0, +), 1, accuracy: 0.01, r.id)
                 for m in day.keys { XCTAssertTrue(r.models.contains(m), "\(r.id) weights \(m) but doesn't ask for it") }
             }
-            if r.id != BlendRegion.fallback.id {
-                XCTAssertEqual(r.shortRange.count, 3, "\(r.id) should have 3 shortRange bands")
-            }
+            // Short-range weights only where they scored better (tools/merge_short_range.py): none, or 3 bands.
+            XCTAssertTrue(r.shortRange.isEmpty || r.shortRange.count == 3, "\(r.id) shortRange bands")
             for band in r.shortRange {
                 XCTAssertEqual(band.values.reduce(0, +), 1, accuracy: 0.01, "\(r.id) shortRange")
                 for m in band.keys { XCTAssertTrue(r.models.contains(m), "\(r.id) short-range weights \(m)") }

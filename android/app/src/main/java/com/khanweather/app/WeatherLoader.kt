@@ -212,8 +212,13 @@ object WeatherLoader {
         val startEpoch = minutely[0].time
         val nearRadarClean = nc.slots.filter { it.epoch >= startEpoch - 360.0 && it.epoch < startEpoch + 2700.0 }
             .all { it.precip_mmh <= 0.0 && it.rain_mmh <= 0.0 && it.snow_cmh <= 0.0 }
-        val dryVeto = (observation?.gaugesSayDry == true || nc.isNationalRadar) &&
-            temp > 1.0 && nearRadarClean
+        // A clean radar alone vetoes the models' light rain only when nothing on the ground says it's
+        // wet and the air isn't damp: drizzle falls below the radar beam (27 Nov, Milton).
+        val groundWet = (observation?.rainLastHourMm ?: 0.0) >= 0.1 ||
+            !observation?.nearbyWetStations.isNullOrEmpty() || observation?.nearbyDrizzleStation != null
+        val radarSaysDry = nc.isNationalRadar &&
+            !groundWet && rh < dampEchoHumidity
+        val dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1.0 && nearRadarClean
         val merged = minutely.map { slot ->
             if (dryVeto && slot.time < startEpoch + 2700.0 && slot.snowfall == 0.0 && slot.precipitation < 0.5) {
                 return@map PrecipitationSlot(slot.time, 0.0, 0.0, 0.0)
@@ -603,14 +608,19 @@ object WeatherLoader {
         val reports: List<ConditionReport>?,
     )
 
-    /** Combined relay fetch (`/v1/bundle`) reducing 6 round trips to 1, with RainViewer motion fallback. */
+    /**
+     * Everything the relay adds for a spot. One `/v1/bundle` call when the relay has it; any part
+     * it doesn't bring back readable (or the whole call, if it fails or is slow) is asked for from
+     * its own endpoint instead, so one bad or missing part never costs the others. RainViewer's
+     * radar motion gets its own short limit. Each stage is capped so the whole fits about 6 s.
+     */
     suspend fun bundle(
         target: Coordinate,
         cold: Boolean = false,
         allowRadarMotion: Boolean = true,
         cacheDir: File? = null,
     ): LoadedBundle? = coroutineScope {
-        val raw = deadline(8.0) {
+        val text = deadline(BUNDLE_SECONDS) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val u = String.format(
@@ -619,17 +629,19 @@ object WeatherLoader {
                         target.latitude, target.longitude, if (cold) 1 else 0,
                     )
                     val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000; readTimeout = 6000
+                        connectTimeout = 3000; readTimeout = 3000
                     }
                     try {
-                        if (conn.responseCode != 200) return@runCatching null
-                        relayJson.decodeFromString(RelayBundle.serializer(), conn.inputStream.bufferedReader().readText())
+                        if (conn.responseCode != 200) null else conn.inputStream.bufferedReader().readText()
                     } finally {
                         conn.disconnect()
                     }
                 }.getOrNull()
             }
-        } ?: return@coroutineScope null
+        }
+        val parsed = text?.let { parseBundle(it) }
+        val raw = parsed?.first ?: RelayBundle()
+        val failed = parsed?.second ?: BundlePart.entries.toSet()
 
         raw.weights?.let { w ->
             w.elevation?.let { ModelBlend.setTargetElevation(it, target) }
@@ -639,20 +651,59 @@ object WeatherLoader {
         raw.learned?.let { ModelBlend.setLearned(it, target) }
         cacheDir?.let { ModelBlend.saveCachedState(it) }
 
-        var nc = raw.nowcast
-        if (allowRadarMotion) {
-            if (motionMayReplace(nc)) {
-                val motion = deadline(10.0) { motionNowcast(target) }
-                if (motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
+        // Parts to ask for one by one, alongside the radar-motion check.
+        val weightsTask = async { if (BundlePart.WEIGHTS in failed) deadline(PART_SECONDS) { regionalWeights(target) } else null }
+        val nowcastTask = async { if (BundlePart.NOWCAST in failed) deadline(PART_SECONDS) { relayNowcast(target, cold) } else null }
+        val googleTask = async { if (BundlePart.GOOGLE in failed) deadline(PART_SECONDS) { googleHourly(target) } else null }
+        val mosmixTask = async { if (BundlePart.MOSMIX in failed) deadline(PART_SECONDS) { mosmixHourly(target) } else null }
+        val reportsTask = async { if (BundlePart.REPORTS in failed) deadline(PART_SECONDS) { Reports.nearby(target) } else null }
+        // RainViewer motion only fills in where there's no national radar answer (motionMayReplace).
+        val motionWanted = allowRadarMotion && (BundlePart.NOWCAST in failed || motionMayReplace(raw.nowcast))
+        val motionTask = async { if (motionWanted) deadline(PART_SECONDS) { motionNowcast(target) } else null }
+
+        val weights = raw.weights?.weights?.takeIf { it.isNotEmpty() } ?: weightsTask.await()
+        var nc = raw.nowcast ?: nowcastTask.await()
+        val google = raw.google_hourly ?: googleTask.await()
+        val mosmix = raw.mosmix ?: mosmixTask.await()
+        val reports = raw.parsedReports() ?: reportsTask.await()
+        val motion = motionTask.await()
+        if (motionMayReplace(nc) && motion != null && motion.slots.any { it.rain_mmh > 0 }) nc = motion
+        if (weights == null && nc == null && google == null && mosmix == null && reports == null && raw.learned == null) {
+            return@coroutineScope null
+        }
+        LoadedBundle(weights = weights, nowcast = nc, googleHourly = google, mosmixHourly = mosmix, reports = reports)
+    }
+
+    private const val BUNDLE_SECONDS = 3.0
+    private const val PART_SECONDS = 2.5
+
+    enum class BundlePart { WEIGHTS, NOWCAST, GOOGLE, MOSMIX, REPORTS }
+
+    /**
+     * Reads `/v1/bundle` part by part. A part the relay sent but the app can't read is listed as
+     * failed (to be fetched on its own); a part left out or sent as null is just absent.
+     */
+    fun parseBundle(text: String): Pair<RelayBundle, Set<BundlePart>>? {
+        val obj = runCatching { relayJson.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+            ?: return null
+        val failed = mutableSetOf<BundlePart>()
+        fun <T> part(key: String, ser: kotlinx.serialization.KSerializer<T>, which: BundlePart?): T? {
+            val el = obj[key] ?: return null
+            if (el is kotlinx.serialization.json.JsonNull) return null
+            return runCatching { relayJson.decodeFromJsonElement(ser, el) }.getOrElse {
+                which?.let { failed.add(it) }
+                null
             }
         }
-        LoadedBundle(
-            weights = raw.weights?.weights?.takeIf { it.isNotEmpty() },
-            nowcast = nc,
-            googleHourly = raw.google_hourly,
-            mosmixHourly = raw.mosmix,
-            reports = raw.parsedReports(),
+        val bundle = RelayBundle(
+            weights = part("weights", RelayWeights.serializer(), BundlePart.WEIGHTS),
+            learned = part("learned", LearnedCorrections.serializer(), null),
+            nowcast = part("nowcast", RelayNowcast.serializer(), BundlePart.NOWCAST),
+            google_hourly = part("google_hourly", RelayGoogleHourly.serializer(), BundlePart.GOOGLE),
+            mosmix = part("mosmix", RelayMosmixHourly.serializer(), BundlePart.MOSMIX),
+            reports = part("reports", RelayBundle.ReportsListing.serializer(), BundlePart.REPORTS),
         )
+        return bundle to failed
     }
 
     suspend fun full(target: Coordinate, observed: Observation?, radar: RadarNow?, cacheDir: File? = null): Forecast = coroutineScope {

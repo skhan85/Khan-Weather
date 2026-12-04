@@ -527,8 +527,8 @@ final class OpenMeteoProviderTests: XCTestCase {
     func testElevationCorrectionWindyBiasDampingAndConvectivePrecipPeak() throws {
         let valley = Coordinate(latitude: 46.81, longitude: 9.83)
         ModelBlend.setTargetElevation(500.0, for: valley)
-        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 15.0, isDay: true), 3.25, accuracy: 0.001)
-        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 4.0, isDay: false), 1.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 15.0, isDay: true), 0.0, accuracy: 0.001)
+        XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 1000.0, coordinate: valley, windSpeed: 4.0, isDay: false), 0.0, accuracy: 0.001)
         XCTAssertEqual(ModelBlend.elevationAdjustment(modelElevation: 520.0, coordinate: valley), 0.0, accuracy: 0.001)
 
         ModelBlend.setDiurnalBias([2.0, 0, 0, 0, 0, 0, 0, 0], for: valley)

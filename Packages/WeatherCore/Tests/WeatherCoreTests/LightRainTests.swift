@@ -141,4 +141,32 @@ final class LightRainTests: XCTestCase {
         XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
         XCTAssertEqual(f.applyingRadar(RadarNow(rainMmPerHour: 0.3, snowCmPerHour: 0, time: now)).current.condition, .drizzle)
     }
+
+    /// A clean ECCC radar used to wipe the models' light rain from Next 2 hours whatever the ground
+    /// said (Dec 2026 change). It still does in dry air, but not with damp air or a wet station.
+    func testCleanECCCRadarDoesNotVetoDrizzleTheGroundReports() {
+        func dryRelay(from start: Date) -> RelayNowcast {
+            let slots = (0..<20).map { i -> String in
+                #"{"time":"","epoch":\#(start.timeIntervalSince1970 + Double(i) * 360),"precip_mmh":0,"rain_mmh":0,"snow_cmh":0}"#
+            }
+            return try! JSONDecoder().decode(RelayNowcast.self, from: Data(
+                #"{"source":"ECCC Radar 1km","slots":[\#(slots.joined(separator: ","))]}"#.utf8))
+        }
+        let now = Date()
+        var f = forecast(temperature: 6, humidity: 80)
+        f.minutely = f.minutely.map { PrecipitationSlot(time: $0.time, precipitation: 0.1, rain: 0.1, snowfall: 0) }
+        let relay = dryRelay(from: f.minutely[0].time)
+        // Dry air, nothing wet nearby: the clean radar wins.
+        XCTAssertEqual(f.applyingRadarNowcast(relay).minutely[0].precipitation, 0)
+        // Damp air: drizzle falls below the beam, so the models' light rain stays.
+        var damp = f
+        damp.current.humidity = 95
+        XCTAssertEqual(damp.applyingRadarNowcast(relay).minutely[0].precipitation, 0.1, accuracy: 0.001)
+        // A nearby station reporting rain keeps it too.
+        var wet = f
+        var o = Observation(stationName: "x", observedAt: now, temperature: 6, distanceKm: 2)
+        o.noteDrizzle(station: "Hamilton Airport", km: 26, condition: .drizzle, observedAt: now)
+        wet.observation = o
+        XCTAssertEqual(wet.applyingRadarNowcast(relay).minutely[0].precipitation, 0.1, accuracy: 0.001)
+    }
 }

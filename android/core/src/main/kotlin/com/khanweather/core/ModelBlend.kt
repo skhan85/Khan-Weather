@@ -136,21 +136,18 @@ object ModelBlend {
 
     fun targetElevation(coordinate: Coordinate): Double? = targetElevationMap[spotKey(coordinate)]
 
-    /** Lapse-rate adjustment (°C) from model grid elevation down to target DEM elevation, damped on calm nights. */
+    /**
+     * Lapse-rate adjustment (°C) from Open-Meteo's elevation to the spot's. Always 0: Open-Meteo
+     * already downscales to its 90 m terrain height, within 13 m of the true elevation at 45
+     * airports worldwide (tools/score_precip_type.py). ModelBlend.swift has the details.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun elevationAdjustment(
         modelElevation: Double?,
         coordinate: Coordinate?,
         windSpeed: Double? = null,
         isDay: Boolean? = null,
-    ): Double {
-        if (modelElevation == null || !modelElevation.isFinite() || coordinate == null) return 0.0
-        val targetElev = targetElevation(coordinate) ?: return 0.0
-        val diff = modelElevation - targetElev
-        if (abs(diff) < 30.0) return 0.0
-        val calmNight = (isDay == false) && (windSpeed ?: 99.0) < 8.0
-        val rate = if (calmNight) 0.0020 else 0.0065
-        return (diff * rate).coerceIn(-5.0, 5.0)
-    }
+    ): Double = 0.0
 
     /** Registers a 3-hour UTC diurnal bias curve (8 bins covering 00..21Z; positive = models run warm). */
     fun setDiurnalBias(bias3h: List<Double>, coordinate: Coordinate? = null) {
@@ -320,6 +317,7 @@ object ModelBlend {
             total += w
         }
         val mean = if (total > 0) sum / total else present.values.sumOf { max(0.0, it) } / present.size
+        if (region.id !in precipNudgeRegions) return mean
         val wetValues = present.values.map { max(0.0, it) }.filter { it >= wetHourMm }.sortedDescending()
         if (present.size >= 4 && wetValues.size >= 2 && mean >= 0.1) {
             val top2Mean = (wetValues[0] + wetValues[1]) * 0.5
@@ -327,6 +325,13 @@ object ModelBlend {
         }
         return mean
     }
+
+    /** Regions where hourly rain is nudged toward the two wettest models (scored; ModelBlend.swift). */
+    val precipNudgeRegions = setOf("na_east", "na_west", "europe_alps", "europe", "east_asia")
+
+    /** Wet-bulb rain/snow thresholds (scored worldwide; ModelBlend.swift has the numbers). */
+    const val phaseRainAbove = 1.5
+    const val phaseSnowBelow = -1.5
 
     // Daily high and low: the real high and low fall between hours. High +0.9 scored worldwide
     // against official daily highs (tools/score_highlow.py; ModelBlend.swift has the numbers).
@@ -368,8 +373,8 @@ object ModelBlend {
     fun precipitationSnowShare(temperature: Double, precipitation: Map<WeatherModel, Double>,
                                snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): Double? {
         val effectiveT = wetBulbCelsius(temperature, dewPoint)
-        if (effectiveT >= 3) return 0.0
-        if (effectiveT <= -2) return 1.0
+        if (effectiveT >= phaseRainAbove) return 0.0
+        if (effectiveT <= phaseSnowBelow) return 1.0
         var wetWeight = 0.0
         var snowWeight = 0.0
         for ((m, p) in precipitation) {
@@ -387,8 +392,8 @@ object ModelBlend {
     fun precipitationType(temperature: Double, precipitation: Map<WeatherModel, Double>,
                           snowfall: Map<WeatherModel, Double>, dewPoint: Double? = null): PrecipitationKind {
         val effectiveT = wetBulbCelsius(temperature, dewPoint)
-        if (effectiveT >= 3) return PrecipitationKind.rain
-        if (effectiveT <= -2) return PrecipitationKind.snow
+        if (effectiveT >= phaseRainAbove) return PrecipitationKind.rain
+        if (effectiveT <= phaseSnowBelow) return PrecipitationKind.snow
         val share = precipitationSnowShare(temperature, precipitation, snowfall, dewPoint)
         if (share != null) {
             return when {

@@ -27,9 +27,8 @@ class ShortRangeBlendTest {
     @Test
     fun tableShortRangeWeightsAreAskedFor() {
         for (r in BlendRegion.regions + BlendRegion.fallback) {
-            if (r.id != BlendRegion.fallback.id) {
-                assertEquals(3, r.shortRange.size, "${r.id} should have 3 shortRange bands")
-            }
+            // Short-range weights only where they scored better (tools/merge_short_range.py): none, or 3 bands.
+            assertTrue(r.shortRange.isEmpty() || r.shortRange.size == 3, "${r.id} shortRange bands")
             assertTrue(r.shortRange.isEmpty() || r.shortRange.size == 3, r.id)
             for (band in r.shortRange) {
                 near(1.0, (band.values.sum() * 100).let { kotlin.math.round(it) / 100 })
