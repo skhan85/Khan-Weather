@@ -221,15 +221,21 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         var currentRadar: RadarNow? = null
         var currentNoaaMos: NoaaMosForecast? = null
         var currentObservedHigh: ObservedHighCorrection? = null
+        // The radar waits for the station reading: whether a light echo is rain reaching the ground
+        // depends on the humidity and nearby rain reports that come with it (applyingRadar). 4 Dec,
+        // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
+        // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
+        var observationSettled = earlyObs != null
         fun recomputeAndShow() {
+            val radarNow = if (observationSettled) currentRadar else null
             val composed = with(WeatherLoader) {
                 currentBase
                     .applyingMosmixHourly(currentBundle?.mosmixHourly)
                     .applyingNoaaMos(currentNoaaMos)
                     .applyingGoogleHourly(currentBundle?.googleHourly)
                     .applying(currentObs)
-                    .applyingRadar(currentRadar)
-                    .applyingRadarNowcast(currentBundle?.nowcast, currentRadar)
+                    .applyingRadar(radarNow)
+                    .applyingRadarNowcast(currentBundle?.nowcast, radarNow)
                     .calibratingEnsemblePop()
                     .agreeingNowWithNowcast()
                     .applyingObservedHigh(currentObservedHigh)
@@ -248,10 +254,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             if (earlyObs == null) {
                 launch {
                     val obs = observedTask.await()
-                    if (gen == generation && obs != null) {
-                        ObservationMemory.remember(target, obs)
-                        currentObs = obs
-                        recomputeAndShow()
+                    if (gen == generation) {
+                        observationSettled = true
+                        if (obs != null) {
+                            ObservationMemory.remember(target, obs)
+                            currentObs = obs
+                        }
+                        if (obs != null || currentRadar != null) recomputeAndShow()
                     }
                 }
             }

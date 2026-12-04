@@ -96,6 +96,12 @@ final class WeatherViewModel: ObservableObject {
 
     /// The last station reading shown, by spot (rounded to ~1 km), to steady the next one.
     private var lastObservation: [String: Observation] = [:]
+    /// The last radar reading over each spot. Environment Canada's radar server often takes longer
+    /// than our 6 s wait (4 Dec, 1:36 pm in Milton: half its answers timed out), and a refresh that
+    /// missed it dropped the light rain the one before had shown. A reading stays usable for
+    /// `radarReuseSeconds`, the same frame the last refresh saw.
+    private var lastRadar: [String: RadarNow] = [:]
+    static let radarReuseSeconds: TimeInterval = 15 * 60
 
     private static func spotKey(_ c: Coordinate) -> String {
         String(format: "%.2f,%.2f", c.latitude, c.longitude)
@@ -335,14 +341,20 @@ final class WeatherViewModel: ObservableObject {
         var currentRadar: RadarNow? = nil
         var currentNoaaMos: NoaaMosForecast? = nil
         var currentObservedHigh: ObservedHighCorrection? = nil
+        // The radar waits for the station reading: whether a light echo is rain reaching the ground
+        // depends on the humidity and nearby rain reports that come with it (`applyingRadar`). 4 Dec,
+        // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
+        // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
+        var observationSettled = earlyObs != nil
         func recomputeAndShow() {
+            let radarNow = observationSettled ? currentRadar : nil
             let composed = currentBase
                 .applyingMosmixHourly(currentBundle?.mosmixHourly)
                 .applyingNoaaMos(currentNoaaMos)
                 .applyingGoogleHourly(currentBundle?.googleHourly)
                 .applying(currentObs)
-                .applyingRadar(currentRadar)
-                .applyingRadarNowcast(currentBundle?.nowcast, radarNow: currentRadar)
+                .applyingRadar(radarNow)
+                .applyingRadarNowcast(currentBundle?.nowcast, radarNow: radarNow)
                 .calibratingEnsemblePop()
                 .agreeingNowWithNowcast()
                 .applyingObservedHigh(currentObservedHigh)
@@ -382,11 +394,12 @@ final class WeatherViewModel: ObservableObject {
                         recomputeAndShow()
                     }
                 case .obs(let observed):
+                    observationSettled = true
                     if let observed {
                         self.lastObservation[spot] = observed
                         currentObs = observed
-                        recomputeAndShow()
                     }
+                    if observed != nil || currentRadar != nil { recomputeAndShow() }
                 case .bundle(let bundle):
                     if let bundle {
                         if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
@@ -403,8 +416,12 @@ final class WeatherViewModel: ObservableObject {
                         currentObservedHigh = correction
                         recomputeAndShow()
                     }
-                case .radar(let radar):
-                    if let radar {
+                case .radar(let fresh):
+                    if let fresh { self.lastRadar[spot] = fresh }
+                    let reused = self.lastRadar[spot].flatMap {
+                        Date().timeIntervalSince($0.time) < Self.radarReuseSeconds ? $0 : nil
+                    }
+                    if let radar = fresh ?? reused {
                         currentRadar = radar
                         recomputeAndShow()
                     }

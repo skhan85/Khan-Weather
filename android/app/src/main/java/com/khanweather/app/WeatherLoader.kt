@@ -34,6 +34,14 @@ object ObservationMemory {
     @Synchronized fun remember(c: Coordinate, o: Observation) { map[key(c)] = o }
 }
 
+object RadarMemory {
+    const val REUSE_SECONDS = 15 * 60.0
+    private val map = mutableMapOf<String, RadarNow>()
+    @Synchronized fun remember(c: Coordinate, r: RadarNow) { map[ObservationMemory.key(c)] = r }
+    @Synchronized fun recent(c: Coordinate): RadarNow? =
+        map[ObservationMemory.key(c)]?.takeIf { nowEpoch() - it.time < REUSE_SECONDS }
+}
+
 object SnapshotStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -70,8 +78,17 @@ object WeatherLoader {
         return deadline(8.0) { runCatching { provider.observation(target) }.getOrNull() }?.smoothed(previous)
     }
 
-    suspend fun radar(target: Coordinate): RadarNow? =
-        if (ECCCRadarProvider.covers(target)) deadline(6.0) { runCatching { ECCCRadarProvider().now(target) }.getOrNull() } else null
+    /**
+     * Environment Canada's radar server often takes longer than the 6 s wait (4 Dec, 1:36 pm in
+     * Milton: half its answers timed out), and a refresh that missed it dropped the light rain the one
+     * before had shown. The last reading over the spot stays usable for [RadarMemory.REUSE_SECONDS].
+     */
+    suspend fun radar(target: Coordinate): RadarNow? {
+        if (!ECCCRadarProvider.covers(target)) return null
+        val fresh = deadline(6.0) { runCatching { ECCCRadarProvider().now(target) }.getOrNull() }
+        if (fresh != null) RadarMemory.remember(target, fresh)
+        return fresh ?: RadarMemory.recent(target)
+    }
 
     suspend fun alerts(target: Coordinate): List<WeatherAlert>? =
         deadline(8.0) { runCatching { WorldAlertProvider().alerts(target) }.getOrNull() }
