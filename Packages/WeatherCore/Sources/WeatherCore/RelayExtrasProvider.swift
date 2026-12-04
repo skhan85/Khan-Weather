@@ -95,6 +95,23 @@ public struct RelayNowcast: Codable, Equatable, Sendable {
     public let source: String?
     public let step_minutes: Int?
     public let slots: [Slot]
+
+    /// Sources that are a national weather service's own radar extrapolation.
+    public static let nationalRadarSources: Set<String> = ["ECCC Radar 1km", "MET Norway Radar"]
+
+    /// Any rain or snow in the slots.
+    public var hasEcho: Bool { slots.contains { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 } }
+
+    /// When the app's own RainViewer radar-motion nowcast may stand in for this one: only where there
+    /// is no national radar answer. A clean national radar is an answer ("dry"), not a gap: 3 Dec,
+    /// 9:21 pm in Milton, ECCC's radar, every gauge and all models were dry, but RainViewer's
+    /// picture put two light-rain blips in Next 2 hours ("Rain starting in about 40 min") under a
+    /// dry hourly list, and the widget (which never runs radar motion) said nothing.
+    public static func motionMayReplace(_ nc: RelayNowcast?) -> Bool {
+        guard let nc else { return true }
+        if nc.hasEcho { return false }
+        return !(nc.source.map(nationalRadarSources.contains) ?? false) || nc.slots.isEmpty
+    }
 }
 
 public struct RelayGoogleHourly: Codable, Equatable, Sendable {
@@ -273,7 +290,7 @@ public extension Forecast {
         let startEpoch = minutely[0].time.timeIntervalSince1970
         let nearRadarClean = nc.slots.filter { $0.epoch >= startEpoch - 360 && $0.epoch < startEpoch + 2700 }
             .allSatisfy { $0.precip_mmh <= 0 }
-        let dryVeto = (observation?.gaugesSayDry == true || nc.source == "ECCC Radar 1km" || nc.source == "MET Norway Radar")
+        let dryVeto = (observation?.gaugesSayDry == true || nc.source.map(RelayNowcast.nationalRadarSources.contains) == true)
             && temp > 1 && nearRadarClean
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
@@ -402,12 +419,12 @@ public struct RelayExtrasProvider: Sendable {
         return decoded.stations
     }
     /// The next 90 minutes or so of radar: Environment Canada's extrapolation from the relay, or,
-    /// where that's missing or shows no rain at all (outside its radars, or the relay is down), the
+    /// where there is no national radar (outside ECCC's and MET Norway's, or the relay is down), the
     /// app's own radar-motion nowcast from RainViewer (`RadarMotion`) when `allowRadarMotion` is true.
     public func nowcast(near c: Coordinate, cold: Bool = false, allowRadarMotion: Bool = true) async -> RelayNowcast? {
         let relay = await relayNowcast(near: c, cold: cold)
         if !allowRadarMotion { return relay }
-        if let relay, relay.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) { return relay }
+        guard RelayNowcast.motionMayReplace(relay) else { return relay }
         if let motion = await RadarMotion.nowcast(near: c),
            motion.slots.contains(where: { $0.rain_mmh > 0 }) { return motion }
         return relay
@@ -560,8 +577,7 @@ public struct RelayExtrasProvider: Sendable {
 
         var nc = decoded.nowcast
         if allowRadarMotion {
-            let hasEcho = nc?.slots.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 }) ?? false
-            if !hasEcho, let motion = await RadarMotion.nowcast(near: c),
+            if RelayNowcast.motionMayReplace(nc), let motion = await RadarMotion.nowcast(near: c),
                motion.slots.contains(where: { $0.rain_mmh > 0 }) {
                 nc = motion
             }
