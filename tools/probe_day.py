@@ -104,3 +104,53 @@ for s in snaps:
 
 print("\n== Relay netatmo now ==")
 print(json.dumps(get(f"https://weather-relay.khanofmilton.ca/v1/netatmo?lat={LAT}&lon={LON}"))[:3000])
+
+print("\n== Rain check: Open-Meteo 15-min + hourly precipitation, evening ==")
+for model in ["best_match", "gfs_hrrr", "gem_hrdps_continental", "ncep_nbm_conus"]:
+    q = {"latitude": LAT, "longitude": LON, "minutely_15": "precipitation", "hourly": "precipitation,precipitation_probability",
+         "models": model, "past_days": 1, "forecast_days": 1, "timezone": "America/Toronto", "past_minutely_15": 24,
+         "forecast_minutely_15": 16}
+    d = get("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q))
+    if not d:
+        continue
+    m = d.get("minutely_15", {})
+    print(model, "15min:", " ".join(f"{t[11:16]}:{p}" for t, p in zip(m.get("time", []), m.get("precipitation", []))
+                                    if p is not None and t >= f"{DAY}T20:00"))
+    h = d.get("hourly", {})
+    print(model, "hourly:", " ".join(f"{t[11:13]}:{p}/{pp}" for t, p, pp in zip(h["time"], h["precipitation"], h.get("precipitation_probability", [None] * 99))
+                                     if t >= f"{DAY}T19:00" and t <= (d1 + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")))
+models2 = "gem_seamless,gem_hrdps_continental,gfs_seamless,gfs_hrrr,ncep_nbm_conus,ecmwf_ifs,ecmwf_aifs025_single,icon_seamless,ukmo_seamless"
+q = {"latitude": LAT, "longitude": LON, "hourly": "precipitation", "models": models2, "past_days": 1, "forecast_days": 2,
+     "timezone": "America/Toronto"}
+d = get("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q))
+if d:
+    h = d["hourly"]
+    for k, v in h.items():
+        if k != "time":
+            print(f"{k:40s}", " ".join(f"{t[8:13]}:{x}" for t, x in zip(h["time"], v) if f"{DAY}T20" <= t <= (d1 + timedelta(hours=4)).strftime("%Y-%m-%dT%H")))
+
+print("\n== SWOB precip/present weather since 01Z ==")
+end = datetime.now(timezone.utc)
+q = {"bbox": f"{LON-0.45},{LAT-0.35},{LON+0.55},{LAT+0.25}", "f": "json", "limit": 3000,
+     "datetime": f"{(end - timedelta(hours=3)):%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"}
+d = get("https://api.weather.gc.ca/collections/swob-realtime/items?" + urllib.parse.urlencode(q))
+rows = defaultdict(list)
+for f in (d or {}).get("features", []):
+    p = f["properties"]
+    keys = {k: v for k, v in p.items() if any(s in k for s in ("pcpn", "rnfl", "prsnt_wx", "precip")) and not k.endswith(("-uom", "-qa"))}
+    rows[p.get("stn_nam-value")].append((p.get("date_tm-value", "")[11:16], p.get("air_temp"), keys))
+for n, r in sorted(rows.items(), key=lambda x: str(x[0])):
+    r.sort(key=lambda x: x[0])
+    print(n)
+    for x in r:
+        if x[0].endswith("0") and (x[0][3:] in ("00", "15", "30", "45")):
+            print("   ", x[0], x[1], {k: v for k, v in x[2].items() if v not in (None, "", "MSNG")})
+
+print("\n== Relay nowcast + netatmo gauges now ==")
+for path in ("v1/nowcast", "v1/netatmo"):
+    try:
+        req = urllib.request.Request(f"https://weather-relay.khanofmilton.ca/{path}?lat={LAT}&lon={LON}",
+                                     headers={"User-Agent": "khan-weather-probe"})
+        print(path, urllib.request.urlopen(req, timeout=60).read().decode()[:2500])
+    except Exception as e:  # noqa: BLE001
+        print(path, "failed", e)
