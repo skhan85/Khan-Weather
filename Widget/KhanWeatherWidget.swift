@@ -59,10 +59,10 @@ struct WeatherWidgetIntent: WidgetConfigurationIntent {
     @Parameter(title: "Home weather stations", default: true)
     var useHomeStations: Bool
 
-    @Parameter(title: "Rain & storm heads-ups", default: true)
+    @Parameter(title: "Rain & storm heads-ups", description: "Also follows the rain and storm switches in the app's Settings.", default: true)
     var precipHeadsUps: Bool
 
-    @Parameter(title: "Morning briefing (7:30 AM)", default: true)
+    @Parameter(title: "Morning briefing (7:30 AM)", description: "Also follows the morning briefing switch in the app's Settings.", default: true)
     var morningBriefing: Bool
 }
 
@@ -106,7 +106,14 @@ enum WidgetAlertNotifier {
     /// Because iOS wakes widgets 40–70x/day (far more reliably than BGAppRefresh), let the widget
     /// schedule upcoming 24h rain windows, morning briefings, and immediate rain/storm alerts too.
     static func notifyHeadsUps(forecast: Forecast, placeName: String?, precip: Bool, morning: Bool, storm: StormHeadsUp?) async {
-        guard precip || morning else { return }
+        // The app's switches win where it has left them (NotificationShare): off in the app's
+        // Settings is off here too. The widget's own switches can turn them off as well.
+        let app = await NotificationShare.appSwitches()
+        let rainOn = precip && (app?.rain ?? true)
+        let stormOn = precip && (app?.storm ?? true)
+        let morningOn = morning && (app?.morning ?? true)
+        let quietPeriod = app?.cooldown ?? Self.quietPeriod
+        guard rainOn || stormOn || morningOn else { return }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
@@ -115,18 +122,14 @@ enum WidgetAlertNotifier {
         let now = Date()
         let delivered = await center.deliveredNotifications()
 
-        func recentNotification(prefix: String) -> Date? {
-            let fromDelivered = delivered.compactMap { n -> Date? in
-                guard n.request.identifier.hasPrefix(prefix),
-                      let sec = TimeInterval(n.request.identifier.dropFirst(prefix.count)) else { return nil }
-                return Date(timeIntervalSince1970: sec)
-            }.max()
-            return fromDelivered
+        // Heads-ups the app or the widget showed, by thread (the shared cooldown).
+        func recentNotification(threads: Set<String>) -> Date? {
+            delivered.filter { threads.contains($0.request.content.threadIdentifier) }.map(\.date).max()
         }
 
-        if precip {
-            let lastStorm = [defaults.object(forKey: lastStormKey) as? Date, recentNotification(prefix: "storm-")].compactMap { $0 }.max()
-            if let storm = StormWatch.shouldNotify(storm, lastNotified: lastStorm, quietPeriod: quietPeriod, now: now) {
+        if rainOn || stormOn {
+            let lastStorm = [defaults.object(forKey: lastStormKey) as? Date, recentNotification(threads: ["storm"])].compactMap { $0 }.max()
+            if stormOn, let storm = StormWatch.shouldNotify(storm, lastNotified: lastStorm, quietPeriod: quietPeriod, now: now) {
                 defaults.set(now, forKey: lastStormKey)
                 defaults.set(now, forKey: lastRainKey)
                 center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0"])
@@ -139,8 +142,9 @@ enum WidgetAlertNotifier {
                 content.threadIdentifier = "storm"
                 try? await center.add(
                     UNNotificationRequest(identifier: "storm-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
-            } else {
-                let lastRain = [defaults.object(forKey: lastRainKey) as? Date, recentNotification(prefix: "rain-")].compactMap { $0 }.max()
+            } else if rainOn {
+                let lastRain = [defaults.object(forKey: lastRainKey) as? Date,
+                                recentNotification(threads: ["rain", "storm"])].compactMap { $0 }.max()
                 var skipFirstHour = false
                 if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now),
                    ModelAgreement.wetAgrees(forecast.hourly, now: now) {
@@ -156,7 +160,7 @@ enum WidgetAlertNotifier {
                 }
                 center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"])
                 let windows = RainHeadsUp.upcomingWetWindows(
-                    forecast.hourly, now: now, from: skipFirstHour ? 3600 : 0, within: 24, gap: 2 * 3600, maxCount: 3
+                    forecast.hourly, now: now, from: skipFirstHour ? 3600 : 0, within: 24, gap: max(quietPeriod, 2 * 3600), maxCount: 3
                 )
                 let f = DateFormatter()
                 f.timeZone = forecast.timeZone
@@ -178,7 +182,10 @@ enum WidgetAlertNotifier {
             }
         }
 
-        if morning, let msg = MorningBriefing.next(forecast, now: now),
+        if !morningOn, app?.morning == false {
+            center.removePendingNotificationRequests(withIdentifiers: ["morning-briefing"])
+        }
+        if morningOn, let msg = MorningBriefing.next(forecast, now: now),
            defaults.string(forKey: lastMorningDayKey) != msg.dayKey {
             let wait = msg.fireAt.timeIntervalSince(now)
             if wait > 60 {
@@ -283,9 +290,11 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
-        // Skip client-side RadarMotion PNG tile decoding in the widget extension (~30 MB memory limit).
+        // Radar motion runs here too (RadarMotion.Grid keeps two frames in a few MB, well inside a
+        // widget's ~30 MB), so outside Environment Canada's radar the widget's Next 2 hours and
+        // "now" match the app's.
         let bundleTask = Task {
-            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold, allowRadarMotion: false) }
+            await Deadline.run(6) { await RelayExtrasProvider().bundle(near: coordinate, cold: likelyCold) }
         }
         async let stormWatch = checkStormIfNeeded(enabled: known != nil && precip, at: coordinate)
         // Only for a real location: the Toronto fallback isn't where the person is.

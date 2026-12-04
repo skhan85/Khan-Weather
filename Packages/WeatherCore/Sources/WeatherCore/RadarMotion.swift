@@ -27,18 +27,31 @@ public enum RadarMotion {
     static let stepMinutes = 5
     static let minDBZ = 10.0
 
-    /// A mosaic of radar reflectivity (dBZ, nil where there's no echo), row by row.
+    /// A mosaic of radar rain and snow rates, row by row. Kept as 32-bit floats, and without the
+    /// reflectivity it was read from, so two frames fit easily in a widget's ~30 MB (the widget
+    /// runs this too, so it shows the same Next 2 hours as the app).
     struct Grid {
         var width: Int
         var height: Int
-        var dbz: [Double?]
-        var rain: [Double]
+        /// Rain rate, mm/h.
+        var rain: [Float]
+        /// Snow rate, cm/h.
+        var snow: [Float]
+        /// Any radar echo at all in the mosaic.
+        var hasEcho: Bool
 
+        /// From reflectivity in dBZ, nil where there's no echo.
         init(width: Int, height: Int, dbz: [Double?]) {
+            self.init(width: width, height: height, dbzValues: dbz.map { $0.map { Float($0) } ?? .nan })
+        }
+
+        /// From reflectivity in dBZ, NaN where there's no echo.
+        init(width: Int, height: Int, dbzValues: [Float]) {
             self.width = width
             self.height = height
-            self.dbz = dbz
-            rain = dbz.map { RadarMotion.rainRate($0) }
+            rain = dbzValues.map { Float(RadarMotion.rainRate($0.isNaN ? nil : Double($0))) }
+            snow = dbzValues.map { Float(RadarMotion.snowRate($0.isNaN ? nil : Double($0))) }
+            hasEcho = dbzValues.contains { !$0.isNaN }
         }
 
         func index(_ x: Int, _ y: Int) -> Int { y * width + x }
@@ -121,8 +134,8 @@ public enum RadarMotion {
         let x0 = max(Int(cx) - window, reach), x1 = min(Int(cx) + window, new.width - reach - 1)
         let y0 = max(Int(cy) - window, reach), y1 = min(Int(cy) + window, new.height - reach - 1)
         guard x1 > x0, y1 > y0 else { return (0, 0) }
-        let a = new.rain.map { log1p($0) }
-        let b = old.rain.map { log1p($0) }
+        let a = new.rain.map { Float(log1p(Double($0))) }
+        let b = old.rain.map { Float(log1p(Double($0))) }
         var echo = 0
         for y in y0..<y1 { for x in x0..<x1 where a[new.index(x, y)] > 0 { echo += 1 } }
         guard echo >= minEchoPixels else { return (0, 0) }
@@ -135,7 +148,7 @@ public enum RadarMotion {
                     let rowA = y * new.width, rowB = (y - dy) * old.width
                     for x in x0..<x1 {
                         let va = a[rowA + x], vb = b[rowB + x - dx]
-                        if va > 0 || vb > 0 { sum += abs(va - vb); n += 1 }
+                        if va > 0 || vb > 0 { sum += Double(abs(va - vb)); n += 1 }
                     }
                 }
                 guard n >= minEchoPixels else { continue }
@@ -150,18 +163,18 @@ public enum RadarMotion {
     }
 
     /// The 3x3 mean around a point, nil off the edge.
-    static func sample(_ values: [Double], width: Int, height: Int, x: Double, y: Double) -> Double? {
+    static func sample(_ values: [Float], width: Int, height: Int, x: Double, y: Double) -> Double? {
         let xi = Int(x.rounded()), yi = Int(y.rounded())
         guard xi >= 1, yi >= 1, xi < width - 1, yi < height - 1 else { return nil }
         var s = 0.0
-        for j in -1...1 { for i in -1...1 { s += values[(yi + j) * width + xi + i] } }
+        for j in -1...1 { for i in -1...1 { s += Double(values[(yi + j) * width + xi + i]) } }
         return s / 9
     }
 
     /// The nowcast at a spot from two frames `minutes` apart (newest at `time`).
     static func nowcast(old: Grid, new: Grid, time: Date, minutes: Double, x: Double, y: Double, km: Double) -> RelayNowcast {
         let v = motion(old: old, new: new, x: x, y: y, minutes: minutes, km: km)
-        let snow = new.dbz.map { snowRate($0) }
+        let snow = new.snow
         let iso = ISO8601DateFormatter()
         var slots: [RelayNowcast.Slot] = []
         for lead in stride(from: 0, through: maxLeadMinutes, by: stepMinutes) {
@@ -208,7 +221,7 @@ public enum RadarMotion {
         let t = tiles(for: c)
         // Fetch and check the newest mosaic first so clear skies never download or retain the older frame.
         guard let new = await mosaic(host: index.host, path: pair.new.path, tx: t.tx, ty: t.ty),
-              new.dbz.contains(where: { $0 != nil }),
+              new.hasEcho,
               let old = await mosaic(host: index.host, path: pair.old.path, tx: t.tx, ty: t.ty) else { return nil }
         return nowcast(old: old, new: new, time: Date(timeIntervalSince1970: pair.new.time),
                        minutes: (pair.new.time - pair.old.time) / 60, x: t.x, y: t.y, km: pixelKm(c))
@@ -220,7 +233,7 @@ public enum RadarMotion {
     #if canImport(ImageIO) && canImport(CoreGraphics)
     static func mosaic(host: String, path: String, tx: Int, ty: Int) async -> Grid? {
         let n = 1 << zoom
-        var dbz = [Double?](repeating: nil, count: 4 * tile * tile)
+        var dbz = [Float](repeating: .nan, count: 4 * tile * tile)
         for j in 0..<2 {
             for i in 0..<2 {
                 let x = ((tx + i) % n + n) % n, y = ty + j
@@ -232,12 +245,13 @@ public enum RadarMotion {
                 for yy in 0..<tile {
                     for xx in 0..<tile {
                         let k = (yy * tile + xx) * 4
-                        dbz[(j * tile + yy) * (2 * tile) + i * tile + xx] = Self.dbz(r: px[k], g: px[k + 1], b: px[k + 2], a: px[k + 3])
+                        dbz[(j * tile + yy) * (2 * tile) + i * tile + xx] =
+                            Self.dbz(r: px[k], g: px[k + 1], b: px[k + 2], a: px[k + 3]).map { Float($0) } ?? .nan
                     }
                 }
             }
         }
-        return Grid(width: 2 * tile, height: 2 * tile, dbz: dbz)
+        return Grid(width: 2 * tile, height: 2 * tile, dbzValues: dbz)
     }
 
     /// A PNG's pixels as straight (not premultiplied) RGBA bytes.

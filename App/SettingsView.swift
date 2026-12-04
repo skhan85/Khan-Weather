@@ -241,6 +241,7 @@ struct SettingsView: View {
                 locationAuthorization = BackgroundLocation.shared.authorization
             }
             .navigationTitle("Settings")
+            .onDisappear { AlertNotifier.publishSwitches() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }

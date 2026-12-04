@@ -52,8 +52,16 @@ enum AlertNotifier {
 
     // MARK: Scheduling
 
+    /// Leaves the rain, storm and morning-briefing switches where the widget reads them, so its
+    /// heads-ups follow them (see NotificationShare).
+    static func publishSwitches() {
+        NotificationShare.publish(.init(rain: rainEnabled, storm: stormEnabled, morning: morningBriefingEnabled,
+                                        cooldown: rainQuietPeriod))
+    }
+
     /// Asks iOS for the next background check. iOS decides the actual time.
     static func schedule() {
+        publishSwitches()
         guard isEnabled || rainEnabled || frostEnabled || stormEnabled else { return }
         let request = BGAppRefreshTaskRequest(identifier: taskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
@@ -281,7 +289,9 @@ enum AlertNotifier {
     }
 
     private static func checkRain(_ forecast: Forecast, foreground: Bool, now: Date = Date()) async {
-        let last = defaults.object(forKey: lastRainKey) as? Date
+        // The widget posts these too: the latest from either counts for the cooldown.
+        let last = [defaults.object(forKey: lastRainKey) as? Date,
+                    await NotificationShare.lastPosted(threads: ["rain", "storm"])].compactMap { $0 }.max()
         let nowcast = forecast.nowcast(at: now)
         var skipFirstHour = false
 
@@ -382,7 +392,8 @@ enum AlertNotifier {
     /// few hours, and it also counts as the rain heads-up so the two don't both fire.
     static func checkStorm(provider: StormWatchProvider = StormWatchProvider(), now: Date = Date()) async {
         guard stormEnabled, let here = lastLocation else { return }
-        let last = defaults.object(forKey: lastStormKey) as? Date
+        let last = [defaults.object(forKey: lastStormKey) as? Date,
+                    await NotificationShare.lastPosted(threads: ["storm"])].compactMap { $0 }.max()
         guard let storm = StormWatch.shouldNotify(await provider.check(at: here, now: now),
                                                   lastNotified: last, quietPeriod: rainQuietPeriod, now: now) else { return }
         defaults.set(now, forKey: lastStormKey)

@@ -141,6 +141,11 @@ final class DisplayConsistencyTests: XCTestCase {
         XCTAssertEqual(strip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
         let dayStrip = f.displayHours(on: f.daily[0], at: eightAM)
         XCTAssertEqual(dayStrip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
+        // The hours either side rise too (0.9 x 0.65, 0.9 x 0.3), so the peak isn't a one-hour spike.
+        func at(_ h: Double) -> Double? { dayStrip.first { $0.time == midnight.addingTimeInterval(h * 3600) }?.temperature }
+        XCTAssertEqual(at(12) ?? 0, 8.0 + 0.9 * 0.65, accuracy: 0.001)
+        XCTAssertEqual(at(15) ?? 0, 8.0 + 0.9 * 0.3, accuracy: 0.001)
+        XCTAssertEqual(at(17) ?? 0, 8.0, accuracy: 0.001)
 
         let fmt = DateFormatter()
         fmt.timeZone = toronto
