@@ -19,15 +19,29 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
-      - name: Probe
-        run: |
-          B="https://satellite-api.open-meteo.com/v1/archive"
-          for q in \
-            "latitude=43.5&longitude=-79.9&hourly=shortwave_radiation,direct_normal_irradiance,shortwave_radiation_instant,terrestrial_radiation_instant&temporal_resolution=native&models=satellite_radiation_seamless" \
-            "latitude=43.5&longitude=-79.9&hourly=shortwave_radiation&temporal_resolution=native&past_days=1" \
-            "latitude=51.5&longitude=-0.1&hourly=shortwave_radiation,shortwave_radiation_clear_sky&temporal_resolution=native&start_date=2026-01-15&end_date=2026-01-15" \
-            "latitude=31.5&longitude=74.4&hourly=shortwave_radiation&temporal_resolution=native&start_date=2026-01-15&end_date=2026-01-15" \
-            "latitude=-33.9&longitude=151.2&hourly=shortwave_radiation&start_date=2026-07-15&end_date=2026-07-15" \
-            "latitude=43.5,43.55&longitude=-79.9,-79.9&hourly=shortwave_radiation&start_date=2026-07-15&end_date=2026-07-15" \
-            ; do echo "== $q"; curl -s -m 60 "$B?$q" | head -c 2500; echo; done
-          date -u
+      - uses: actions/cache/restore@v4
+        with:
+          path: tools/verify-cache
+          key: sat-cache-${{ github.run_id }}
+          restore-keys: |
+            sat-cache-
+            sky-cache-
+      - name: Observations
+        working-directory: tools
+        run: SAT_STAGE=obs python3 score_satellite.py
+      - name: Score
+        working-directory: tools
+        timeout-minutes: 300
+        run: python3 score_satellite.py | tee satellite-report.txt
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: tools/verify-cache
+          key: sat-cache-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: satellite-results
+          path: |
+            tools/satellite-report.json
+            tools/satellite-report.txt
