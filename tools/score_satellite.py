@@ -34,7 +34,9 @@ import score_sky as ss      # noqa: E402
 MONTHS = os.environ.get("SAT_MONTHS", "2026-01,2026-04,2026-07,2026-10").split(",")
 LAGS = [0, 30, 60]          # minutes between the newest satellite step and the airport report
 SHIP_LAG = 30
+WINDOW = int(os.environ.get("SAT_WINDOW", "40"))   # minutes of satellite steps averaged
 ELEV_BANDS = [5, 10, 15, 20, 30]
+SHIP_ELEV = 15              # mornings and afternoons count too; the gain is about the same as at 30°
 STATIONS = sr.STATIONS + ss.EXTRA
 
 
@@ -152,12 +154,24 @@ def station(icao):
                     f[lag] = x
             if SHIP_LAG not in f:
                 continue
-            rows.append({"t": key, "elev": e, "obs": o, "bm": b, "f": f, "step": step})
+            # The steps of the last WINDOW minutes the app would have: their mean and spread.
+            ks = []
+            last = latest_before(sat, t, SHIP_LAG)
+            k = last
+            while k is not None and (last - k).total_seconds() < WINDOW * 60:
+                x = features(sat, step, k, lat, lon, elev)
+                if x:
+                    ks.append(x[0])
+                k = k - timedelta(minutes=step) if (k - timedelta(minutes=step)) in sat else None
+            w = (sum(ks) / len(ks), max(ks) - min(ks), len(ks)) if ks else None
+            rows.append({"t": key, "elev": e, "obs": o, "bm": b, "f": f, "w": w, "step": step})
     return icao, {"region": rid, "rows": rows, "lat": lat, "lon": lon}
 
 
 # ---------- fitting and scoring ----------
 def feature(r, lag, kind):
+    if kind in ("kcm", "kcm_var"):
+        return r["w"][0] if r.get("w") and lag == SHIP_LAG else None
     x = r["f"].get(lag)
     if not x:
         return None
@@ -207,18 +221,51 @@ def fit(rows, lag, kind):
     return best[1], best[2]
 
 
+VAR_GRID = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 9.0]
+
+
+def spread(r):
+    return r["w"][1] if r.get("w") and r["w"][2] >= 2 else 0.0
+
+
+def predict(r, lag, kind, th):
+    v = feature(r, lag, kind)
+    if v is None:
+        return None
+    if kind == "kcm_var" and spread(r) >= th[2]:
+        return 1
+    return classify(v, th[0], th[1])
+
+
+def fit_any(rows, lag, kind):
+    """(hi, lo) or, for kcm_var, (hi, lo, spread at which a mixed sky is called partly cloudy)."""
+    if kind != "kcm_var":
+        return fit(rows, lag, kind)
+    best = None
+    for v in VAR_GRID:
+        calm = [r for r in rows if spread(r) < v]
+        mixed = sum(1 for r in rows if spread(r) >= v and feature(r, lag, kind) is not None
+                    and ss.sky_class(r["obs"]) == 1)
+        th = fit(calm, lag, kind) or (1.0, 0.5)
+        hits = mixed + sum(1 for r in calm if feature(r, lag, kind) is not None
+                           and classify(feature(r, lag, kind), *th) == ss.sky_class(r["obs"]))
+        if best is None or hits > best[0]:
+            best = (hits, th[0], th[1], v)
+    return best[1:]
+
+
 def score(rows, lag, kind, th, min_elev):
     """(n, satellite hits, forecast hits) over rows where the satellite has a value."""
     n = hs = hb = 0
     for r in rows:
         if r["elev"] < min_elev:
             continue
-        v = feature(r, lag, kind)
-        if v is None:
+        p = predict(r, lag, kind, th)
+        if p is None:
             continue
         c = ss.sky_class(r["obs"])
         n += 1
-        hs += classify(v, *th) == c
+        hs += p == c
         hb += ss.sky_class(r["bm"]) == c
     return n, hs, hb
 
@@ -241,7 +288,7 @@ def main():
         per = {}
         for i, test in enumerate(folds):
             train = [r for k in folds[1 - i] for r in results[k]["rows"] if r["elev"] >= min_elev]
-            th = fit(train, lag, kind)
+            th = fit_any(train, lag, kind)
             if not th:
                 continue
             for k in test:
@@ -249,8 +296,8 @@ def main():
         return per
 
     best = None
-    for kind in ("kc", "kb", "mix"):
-        for lag in LAGS:
+    for kind in ("kc", "kb", "mix", "kcm", "kcm_var"):
+        for lag in (LAGS if kind in ("kc", "kb", "mix") else [SHIP_LAG]):
             for me in ELEV_BANDS:
                 per = held_out(lag, kind, me)
                 n = sum(p[0] for p in per.values())
@@ -262,10 +309,11 @@ def main():
                 report["variants"][f"{kind}-lag{lag}-elev{me}"] = {"n": n, "sat": hs, "fc": hb, "wins": wins, "of": len(per)}
                 print(f"{kind:3s} lag {lag:2d} min sun>={me:2d}°  n={n:6d}  satellite {100*hs:5.1f}%  "
                       f"forecast {100*hb:5.1f}%  airports won {wins}/{len(per)}")
-                if lag == SHIP_LAG and (best is None or hs - hb > best[0]):
+                if lag == SHIP_LAG and me == SHIP_ELEV and (best is None or hs - hb > best[0]):
                     best = (hs - hb, kind, me)
     print()
     _, kind, me = best
+    kind = os.environ.get("SAT_KIND", kind)
     print(f"Chosen at lag {SHIP_LAG}: {kind}, sun >= {me}°\n")
     per = held_out(SHIP_LAG, kind, me)
     for rid in sorted({v["region"] for v in results.values()}) + ["ALL"]:
@@ -283,15 +331,26 @@ def main():
     for month in MONTHS:
         tot = [0, 0, 0]
         for i, test in enumerate(folds):
-            th = fit([r for k in folds[1 - i] for r in results[k]["rows"] if r["elev"] >= me], SHIP_LAG, kind)
+            th = fit_any([r for k in folds[1 - i] for r in results[k]["rows"] if r["elev"] >= me], SHIP_LAG, kind)
             for k in test:
                 s = score([r for r in results[k]["rows"] if r["t"].startswith(month)], SHIP_LAG, kind, th, me)
                 tot = [a + b for a, b in zip(tot, s)]
         if tot[0]:
             print(f"  {month}  n={tot[0]:6d}  satellite {100*tot[1]/tot[0]:5.1f}%  forecast {100*tot[2]/tot[0]:5.1f}%")
-    th = fit([r for v in results.values() for r in v["rows"] if r["elev"] >= me], SHIP_LAG, kind)
-    report["ship"] = {"kind": kind, "min_elev": me, "lag": SHIP_LAG, "clear_at_or_above": th[0], "cloudy_below": th[1]}
-    print(f"\nThresholds fitted on all airports: clear when {kind} >= {th[0]:.2f}, cloudy below {th[1]:.2f}")
+    allrows = [r for v in results.values() for r in v["rows"] if r["elev"] >= me]
+    th = fit_any(allrows, SHIP_LAG, kind)
+    report["ship"] = {"kind": kind, "min_elev": me, "lag": SHIP_LAG, "window": WINDOW, "thresholds": th}
+    print(f"\nThresholds fitted on all airports ({kind}): {th}")
+    # How each observed sky was called (fitted on all, so a little flattering), and the
+    # forecast's, so a choice that never says "partly cloudy" shows up.
+    for name, pick in (("satellite", lambda r: predict(r, SHIP_LAG, kind, th)),
+                       ("forecast", lambda r: ss.sky_class(r["bm"]))):
+        m = [[0] * 3 for _ in range(3)]
+        for r in allrows:
+            p = pick(r)
+            if p is not None and predict(r, SHIP_LAG, kind, th) is not None:
+                m[ss.sky_class(r["obs"])][p] += 1
+        print(f"  {name:9s} observed clear -> {m[0]}, partly -> {m[1]}, cloudy -> {m[2]} (called clear, partly, cloudy)")
     # Per airport, held out.
     print("\nPer airport (held out): satellite / forecast hits %")
     line = []
