@@ -356,6 +356,10 @@ object WeatherLoader {
     suspend fun observedHigh(target: Coordinate): ObservedHighCorrection? =
         deadline(6.0) { ObservedHigh.correction(target) }
 
+    /** The satellite's sunshine over this spot, by day where it's scored to help. */
+    suspend fun satellite(target: Coordinate): SatelliteSky? =
+        if (!SatelliteSkyProvider.covers(target)) null else deadline(6.0) { SatelliteSkyProvider().latest(target) }
+
     /** NOAA LAMP + GFS MOS for the nearest US airport within 16 km, straight from IEM (no key). */
     suspend fun noaaMos(target: Coordinate): NoaaMosForecast? {
         val (icao, km) = NoaaMos.nearest(target) ?: return null
@@ -730,6 +734,7 @@ object WeatherLoader {
         val bundleTask = async { bundle(target, cold = likelyCold, cacheDir = cacheDir) }
         val noaaMosTask = async { noaaMos(target) }
         val observedHighTask = async { observedHigh(target) }
+        val satelliteTask = async { satellite(target) }
         val base = forecastProvider.forecast(target, regionalWeights = { bundleTask.await()?.weights }) { observed?.blendAnchor }
         observed?.let { ObservationMemory.remember(target, it) }
         val b = bundleTask.await()
@@ -742,6 +747,7 @@ object WeatherLoader {
             .applyingRadarNowcast(b?.nowcast, radar)
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
+            .applyingSatelliteSky(satelliteTask.await())
             .applyingReports(reports)
             .applyingObservedHigh(observedHighTask.await())
     }

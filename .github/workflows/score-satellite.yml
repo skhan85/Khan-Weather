@@ -1,0 +1,47 @@
+name: Score satellite sky
+
+# Runs tools/score_satellite.py at ~70 airports worldwide (by hand, or on a push that changes it).
+# Linux: GitHub's Mac runners can't reach api.open-meteo.com.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_satellite.py
+      - .github/workflows/score-satellite.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: tools/verify-cache
+          key: sat-cache-${{ github.run_id }}
+          restore-keys: |
+            sat-cache-
+            sky-cache-
+      - name: Observations
+        working-directory: tools
+        run: SAT_STAGE=obs python3 score_satellite.py
+      - name: Score
+        working-directory: tools
+        timeout-minutes: 300
+        run: python3 score_satellite.py | tee satellite-report.txt
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: tools/verify-cache
+          key: sat-cache-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: satellite-results
+          path: |
+            tools/satellite-report.json
+            tools/satellite-report.txt

@@ -173,6 +173,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val bundleTask = async { WeatherLoader.bundle(target, cold = likelyCold, cacheDir = context.cacheDir) }
         val noaaMosTask = async { WeatherLoader.noaaMos(target) }
         val observedHighTask = async { WeatherLoader.observedHigh(target) }
+        val satelliteTask = async { WeatherLoader.satellite(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
         val blendTask = async {
@@ -221,6 +222,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         var currentRadar: RadarNow? = null
         var currentNoaaMos: NoaaMosForecast? = null
         var currentObservedHigh: ObservedHighCorrection? = null
+        var currentSatellite: SatelliteSky? = null
         // The radar waits for the station reading: whether a light echo is rain reaching the ground
         // depends on the humidity and nearby rain reports that come with it (applyingRadar). 4 Dec,
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
@@ -238,6 +240,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     .applyingRadarNowcast(currentBundle?.nowcast, radarNow)
                     .calibratingEnsemblePop()
                     .agreeingNowWithNowcast()
+                    .applyingSatelliteSky(if (observationSettled) currentSatellite else null)
                     .applyingObservedHigh(currentObservedHigh)
             }
             show(composed)
@@ -260,7 +263,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                             ObservationMemory.remember(target, obs)
                             currentObs = obs
                         }
-                        if (obs != null || currentRadar != null) recomputeAndShow()
+                        if (obs != null || currentRadar != null || currentSatellite != null) recomputeAndShow()
                     }
                 }
             }
@@ -290,6 +293,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 val r = radarTask.await()
                 if (gen == generation && r != null) {
                     currentRadar = r
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val s = satelliteTask.await()
+                if (gen == generation && s != null) {
+                    currentSatellite = s
                     recomputeAndShow()
                 }
             }
