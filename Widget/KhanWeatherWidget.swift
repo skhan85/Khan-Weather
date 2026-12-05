@@ -291,6 +291,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         async let radarNow = Deadline.run(6) { try? await ECCCRadarProvider().now(at: coordinate) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: coordinate) }
         async let observedHigh = Deadline.run(6) { await ObservedHighProvider().correction(near: coordinate) }
+        async let satellite = Deadline.run(6) { await SatelliteSkyProvider().latest(at: coordinate) }
         // Radar motion runs here too (RadarMotion.Grid keeps two frames in a few MB, well inside a
         // widget's ~30 MB), so outside Environment Canada's radar the widget's Next 2 hours and
         // "now" match the app's.
@@ -322,6 +323,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
                 .applyingRadar(radar)
                 .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
                 .calibratingEnsemblePop().agreeingNowWithNowcast()
+                .applyingSatelliteSky(await satellite)
                 .applyingReports(bundle?.reports ?? [])
                 .applyingObservedHigh(await observedHigh)
             WidgetForecastMemory.remember(forecast)
