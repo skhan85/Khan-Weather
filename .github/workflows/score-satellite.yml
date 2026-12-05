@@ -1,0 +1,33 @@
+name: Score satellite sky
+
+# Runs tools/score_satellite.py at ~70 airports worldwide (by hand, or on a push that changes it).
+# Linux: GitHub's Mac runners can't reach api.open-meteo.com.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_satellite.py
+      - .github/workflows/score-satellite.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        run: |
+          B="https://satellite-api.open-meteo.com/v1/archive"
+          for q in \
+            "latitude=43.5&longitude=-79.9&hourly=shortwave_radiation,direct_normal_irradiance,shortwave_radiation_instant,terrestrial_radiation_instant&temporal_resolution=native&models=satellite_radiation_seamless" \
+            "latitude=43.5&longitude=-79.9&hourly=shortwave_radiation&temporal_resolution=native&past_days=1" \
+            "latitude=51.5&longitude=-0.1&hourly=shortwave_radiation,shortwave_radiation_clear_sky&temporal_resolution=native&start_date=2026-01-15&end_date=2026-01-15" \
+            "latitude=31.5&longitude=74.4&hourly=shortwave_radiation&temporal_resolution=native&start_date=2026-01-15&end_date=2026-01-15" \
+            "latitude=-33.9&longitude=151.2&hourly=shortwave_radiation&start_date=2026-07-15&end_date=2026-07-15" \
+            "latitude=43.5,43.55&longitude=-79.9,-79.9&hourly=shortwave_radiation&start_date=2026-07-15&end_date=2026-07-15" \
+            ; do echo "== $q"; curl -s -m 60 "$B?$q" | head -c 2500; echo; done
+          date -u
