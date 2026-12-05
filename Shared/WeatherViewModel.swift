@@ -267,6 +267,7 @@ final class WeatherViewModel: ObservableObject {
         let alertsTask = Task { try? await alertProvider.alerts(near: target) }
         let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
         let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
+        let satelliteTask = Task { await Deadline.run(6) { await SatelliteSkyProvider().latest(at: target) } }
 
         let om = provider as? OpenMeteoProvider
         let blendTask: Task<OpenMeteoProvider.ModelTemperatures?, Never>? = om.map { provider in
@@ -332,6 +333,7 @@ final class WeatherViewModel: ObservableObject {
             case noaaMos(NoaaMosForecast?)
             case observedHigh(ObservedHighCorrection?)
             case radar(RadarNow?)
+            case satellite(SatelliteSky?)
         }
 
         var currentBase = rawBase
@@ -341,6 +343,7 @@ final class WeatherViewModel: ObservableObject {
         var currentRadar: RadarNow? = nil
         var currentNoaaMos: NoaaMosForecast? = nil
         var currentObservedHigh: ObservedHighCorrection? = nil
+        var currentSatellite: SatelliteSky? = nil
         // The radar waits for the station reading: whether a light echo is rain reaching the ground
         // depends on the humidity and nearby rain reports that come with it (`applyingRadar`). 4 Dec,
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
@@ -357,6 +360,7 @@ final class WeatherViewModel: ObservableObject {
                 .applyingRadarNowcast(currentBundle?.nowcast, radarNow: radarNow)
                 .calibratingEnsemblePop()
                 .agreeingNowWithNowcast()
+                .applyingSatelliteSky(observationSettled ? currentSatellite : nil)
                 .applyingObservedHigh(currentObservedHigh)
             self.show(composed)
         }
@@ -372,6 +376,7 @@ final class WeatherViewModel: ObservableObject {
             group.addTask { .noaaMos(await noaaMosTask.value) }
             group.addTask { .observedHigh(await observedHighTask.value) }
             group.addTask { .radar(await radarTask.value) }
+            group.addTask { .satellite(await satelliteTask.value) }
 
             for await step in group {
                 guard gen == self.generation else { continue }
@@ -399,7 +404,7 @@ final class WeatherViewModel: ObservableObject {
                         self.lastObservation[spot] = observed
                         currentObs = observed
                     }
-                    if observed != nil || currentRadar != nil { recomputeAndShow() }
+                    if observed != nil || currentRadar != nil || currentSatellite != nil { recomputeAndShow() }
                 case .bundle(let bundle):
                     if let bundle {
                         if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
@@ -423,6 +428,11 @@ final class WeatherViewModel: ObservableObject {
                     }
                     if let radar = fresh ?? reused {
                         currentRadar = radar
+                        recomputeAndShow()
+                    }
+                case .satellite(let sky):
+                    if let sky {
+                        currentSatellite = sky
                         recomputeAndShow()
                     }
                 }
@@ -475,6 +485,7 @@ final class WeatherViewModel: ObservableObject {
             async let observedHigh = Deadline.run(6) { await ObservedHighProvider().correction(near: target) }
             async let fetchedAlerts = try? alertProvider.alerts(near: target)
             async let air = try? AirQualityProvider().airQuality(at: target)
+            async let satellite = Deadline.run(6) { await SatelliteSkyProvider().latest(at: target) }
             let obs = await observed
             let base: Forecast?
             if let om = provider as? OpenMeteoProvider {
@@ -491,6 +502,7 @@ final class WeatherViewModel: ObservableObject {
             let bundle = await bundleTask.value
             let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
                 .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
+                .applyingSatelliteSky(await satellite)
                 .applyingReports(bundle?.reports ?? [])
                 .applyingObservedHigh(await observedHigh)
             let snap = Snapshot(forecast: full, name: place.name, alerts: await fetchedAlerts ?? [],
