@@ -1,0 +1,13 @@
+name: probe-pws
+on:
+  push:
+    branches: [claude/project-thread-bmzz7u]
+    paths: [tools/probe_pws.py, .github/workflows/probe-pws.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/probe_pws.py | tee probe.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: probe, path: probe.txt}
