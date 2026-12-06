@@ -124,7 +124,16 @@ public enum WeatherFormat {
             place = plainStationName(o.stationName) + ","
         }
         guard let km = o.distanceKm else { return place.trimmingCharacters(in: [","]) }
-        return place + " about " + roughDistance(km) + " away"
+        let near = roughDistance(km)
+        // Several stations: say how far the nearest and the farthest are ("4–7 km away"), not
+        // just the nearest, so it's clear the reading spans that area.
+        if let far = o.farthestKm.map({ roughDistance($0) }), far != near {
+            for unit in [" km", " miles"] where near.hasSuffix(unit) && far.hasSuffix(unit) {
+                return place + " " + near.dropLast(unit.count) + "–" + far + " away"
+            }
+            return place + " " + near + " to " + far + " away"
+        }
+        return place + " about " + near + " away"
     }
 }
 

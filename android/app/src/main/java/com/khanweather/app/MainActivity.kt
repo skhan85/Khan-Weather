@@ -152,6 +152,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                         ForecastList(state.forecast, model.alerts, model.airQuality, model.normals,
                                             model.placeName, selectedId != null, model.usingFallbackLocation, ::nav,
                                             ownReport = if (here) model.activeOwnReport else null,
+                                            refreshing = model.refreshing,
                                             // Reports are for where you're standing, so only on Current location.
                                             onReport = if (here) { k -> model.report(k) } else null,
                                             onUndoReport = { model.undoReport() })

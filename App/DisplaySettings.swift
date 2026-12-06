@@ -83,4 +83,16 @@ enum TimeText {
         case .twentyFourHour: return formatter("HH:mm", timeZone).string(from: date)
         }
     }
+
+    /// "9:40 pm", or "yesterday at 9:40 pm" when it's from an earlier day.
+    static func dayAndTime(_ date: Date, _ timeZone: TimeZone, now: Date = Date()) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let t = time(date, timeZone)
+        if calendar.isDate(date, inSameDayAs: now) { return t }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: y) {
+            return "yesterday at " + t
+        }
+        return date.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.wide)) + " at " + t
+    }
 }

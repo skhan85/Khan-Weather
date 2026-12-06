@@ -125,7 +125,16 @@ object WeatherFormat {
             plainStationName(o.stationName) + ","
         }
         val km = o.distanceKm ?: return place.trim(',')
-        return place + " about " + roughDistance(km) + " away"
+        val near = roughDistance(km)
+        // Several stations: the nearest and the farthest ("4–7 km away"), not just the nearest.
+        val far = o.farthestKm?.let { roughDistance(it) }
+        if (far != null && far != near) {
+            for (unit in listOf(" km", " miles")) {
+                if (near.endsWith(unit) && far.endsWith(unit)) return place + " " + near.dropLast(unit.length) + "–" + far + " away"
+            }
+            return "$place $near to $far away"
+        }
+        return "$place about $near away"
     }
 
     /** 8-point compass for the direction the wind comes from: "NW". */

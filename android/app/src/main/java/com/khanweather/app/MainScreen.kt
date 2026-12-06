@@ -56,6 +56,8 @@ fun ForecastList(
     /** null hides "What's it doing outside?" (saved places, or no real location). */
     onReport: ((ReportKind) -> Unit)? = null,
     onUndoReport: () -> Unit = {},
+    /** A refresh is running: an old copy on screen says "Updating" rather than "Couldn't refresh". */
+    refreshing: Boolean = false,
 ) {
     val zone = forecast.timeZoneIdentifier
     val days = forecast.displayDaily()
@@ -76,7 +78,9 @@ fun ForecastList(
         }
         if (nowEpoch() - forecast.fetchedAt > 45 * 60) {
             Section(null, null) {
-                NoteRow(Icons.Filled.History, "Couldn't refresh. This is the forecast from ${TimeText.time(forecast.fetchedAt, zone)}; pull down to try again.")
+                val from = TimeText.dayAndTime(forecast.fetchedAt, zone)
+                NoteRow(Icons.Filled.History, if (refreshing) "Updating. This is the forecast from $from."
+                    else "Couldn't refresh. This is the forecast from $from; pull down to try again.")
             }
         }
         var hazards by remember(forecast.fetchedAt) { mutableStateOf<WeatherLoader.RelayHazards?>(null) }

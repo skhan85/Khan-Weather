@@ -93,11 +93,12 @@ object WeatherLoader {
     suspend fun alerts(target: Coordinate): List<WeatherAlert>? =
         deadline(8.0) { runCatching { WorldAlertProvider().alerts(target) }.getOrNull() }
 
+    // Capped like the rest, so a refresh ends (and the "Updating" note goes) within ~10 s.
     suspend fun airQuality(target: Coordinate, zone: String): AirQuality? =
-        runCatching { AirQualityProvider().airQuality(target, zone) }.getOrNull()
+        deadline(10.0) { runCatching { AirQualityProvider().airQuality(target, zone) }.getOrNull() }
 
     suspend fun normals(context: Context, target: Coordinate): ClimateNormals? =
-        runCatching { ClimateNormalsProvider(File(context.cacheDir, "normals")).normals(target) }.getOrNull()
+        deadline(10.0) { runCatching { ClimateNormalsProvider(File(context.cacheDir, "normals")).normals(target) }.getOrNull() }
 
     /** Model forecast, re-weighted by the station reading when it's local, then the reading and radar on top. */
     private val relayJson = Json { ignoreUnknownKeys = true }

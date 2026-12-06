@@ -34,6 +34,8 @@ data class Observation(
     var condition: WeatherCondition? = null,
     var conditionText: String? = null,
     var distanceKm: Double? = null,
+    /** For a reading made from several home stations: how far the farthest one used is ("4–7 km away"). */
+    var farthestKm: Double? = null,
     /** Who runs the station when it isn't ECCC itself, e.g. "ON-MTO" or "NETATMO". */
     var dataProvider: String? = null,
     /** When the sky (condition) came from a different station than the readings. */

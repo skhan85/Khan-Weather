@@ -296,8 +296,8 @@ private struct ForecastList: View {
             if Date().timeIntervalSince(forecast.fetchedAt) > 45 * 60 {
                 Section {
                     Label(isRefreshing
-                          ? "Updating. This is the forecast from \(TimeText.time(forecast.fetchedAt, forecast.timeZone))."
-                          : "Couldn't refresh. This is the forecast from \(TimeText.time(forecast.fetchedAt, forecast.timeZone)); pull down to try again.",
+                          ? "Updating. This is the forecast from \(TimeText.dayAndTime(forecast.fetchedAt, forecast.timeZone))."
+                          : "Couldn't refresh. This is the forecast from \(TimeText.dayAndTime(forecast.fetchedAt, forecast.timeZone)); pull down to try again.",
                           systemImage: "clock.arrow.circlepath")
                         .font(.footnote)
                 }
