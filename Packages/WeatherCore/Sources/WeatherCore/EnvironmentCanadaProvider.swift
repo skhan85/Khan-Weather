@@ -20,6 +20,9 @@ public struct Observation: Equatable, Codable, Sendable {
     public var conditionText: String?
     /// How far the station is from the user, when known.
     public var distanceKm: Double?
+    /// For a reading made from several home stations: how far the farthest one used is.
+    /// `distanceKm` is the nearest, so the card can say "4–7 km away" instead of only the nearest.
+    public var farthestKm: Double?
     /// Who runs the station when it isn't ECCC itself, e.g. "ON-MTO" or "NAV CANADA".
     public var dataProvider: String?
     /// When the sky (condition) came from a different station than the readings.

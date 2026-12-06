@@ -64,6 +64,11 @@ final class NetatmoRelayTests: XCTestCase {
         var home = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 2, distanceKm: 2.9)
         home.dataProvider = "NETATMO"
         XCTAssertEqual(WeatherFormat.readingSource(home), "3 home weather stations about 3 km away")
+        home.distanceKm = 4.6
+        home.farthestKm = 7.2
+        XCTAssertEqual(WeatherFormat.readingSource(home), "3 home weather stations 5–7 km away")
+        home.farthestKm = 5.1
+        XCTAssertEqual(WeatherFormat.readingSource(home), "3 home weather stations about 5 km away")
         let official = Observation(stationName: "Toronto Pearson", observedAt: now, temperature: 2, distanceKm: 25.2)
         XCTAssertEqual(WeatherFormat.readingSource(official), "Toronto Pearson, about 25 km away")
         XCTAssertEqual(WeatherFormat.plainStationName("CR-27 Campbellville"), "Campbellville")

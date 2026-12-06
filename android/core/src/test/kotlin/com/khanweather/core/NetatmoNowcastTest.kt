@@ -58,6 +58,8 @@ class NetatmoRelayTest {
     @Test fun plainSourceWords() {
         val home = Observation("3 Netatmo stations in Milton", now, 2.0, distanceKm = 2.9, dataProvider = "NETATMO")
         assertEquals("3 home weather stations about 3 km away", WeatherFormat.readingSource(home))
+        assertEquals("3 home weather stations 5–7 km away", WeatherFormat.readingSource(home.copy(distanceKm = 4.6, farthestKm = 7.2)))
+        assertEquals("3 home weather stations about 5 km away", WeatherFormat.readingSource(home.copy(distanceKm = 4.6, farthestKm = 5.1)))
         assertEquals("Toronto Pearson, about 25 km away", WeatherFormat.readingSource(Observation("Toronto Pearson", now, 2.0, distanceKm = 25.2)))
         assertEquals("Campbellville", WeatherFormat.plainStationName("CR-27 Campbellville"))
         assertEquals("Burlington Lift Bridge", WeatherFormat.plainStationName("Burlington Lift Bridge"))

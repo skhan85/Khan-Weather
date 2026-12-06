@@ -39,6 +39,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private var lastPlaceKey: String? = "unset"
     private val cache = mutableMapOf<String?, Snapshot>()
     private val cacheAge = 45 * 60.0
+    /** How old a saved copy may be and still show at once on launch, while the fresh one loads. */
+    private val launchCacheAge = 24 * 3600.0
 
     private val context get() = getApplication<Application>()
 
@@ -123,11 +125,13 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             relayReports = emptyList()
             unreported = null
             val memSnap = cache[key]?.takeIf { nowEpoch() - it.savedAt < cacheAge }
-            val snap = memSnap ?: SnapshotStore.load(context, key, maxAge = 2 * 3600.0)?.let { disk ->
+            // Last night's copy too (6 Dec, 10:22 am: a morning launch sat on "Getting your weather…"):
+            // it shows at once, rolled forward with an "Updating" note, until the fresh forecast lands.
+            val snap = memSnap ?: SnapshotStore.load(context, key, maxAge = launchCacheAge)?.let { disk ->
                 showingStaleDiskCache = true
                 val f = if (nowEpoch() - disk.forecast.fetchedAt < cacheAge) disk.forecast else disk.forecast.rolledForward()
                 // Saved forecasts were calibrated before saving; calibrating again would push rain chances up.
-                disk.copy(forecast = f)
+                disk.copy(forecast = f, alerts = disk.alerts.filter { (it.expiresAt ?: Double.MAX_VALUE) > nowEpoch() })
             }
             if (snap != null) {
                 state = LoadState.Loaded(snap.forecast)
@@ -205,6 +209,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (gen != generation) { blendTask.cancel(); return@coroutineScope }
         if (state !is LoadState.Loaded || showingStaleDiskCache) {
             show(with(WeatherLoader) { rawBase.applying(earlyObs ?: recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast() })
+            // Keep a copy now, so closing the app before the slower services answer still leaves
+            // the next launch something recent to show at once.
+            (state as? LoadState.Loaded)?.forecast?.let { first ->
+                val early = Snapshot(first, placeName, alerts, airQuality, nowEpoch(), !usingFallbackLocation)
+                launch(kotlinx.coroutines.Dispatchers.IO) { SnapshotStore.save(context, key, early) }
+            }
         }
         val airTask = async { WeatherLoader.airQuality(target, rawBase.timeZoneIdentifier) }
 

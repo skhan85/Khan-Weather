@@ -165,6 +165,7 @@ public struct NetatmoRelayProvider: ObservationProvider {
                             windSpeed: wind?.wind_strength, windDirection: wind?.wind_angle,
                             distanceKm: first.1)
         o.windGusts = wind?.gust_strength
+        o.farthestKm = nearest.count > 1 ? nearest.last?.1 : nil
         o.dataProvider = "NETATMO"
         // Preserve all nearby fresh readings (including shaded ones) so downstream model/official checks can reject sun-heated outliers cleanly.
         o.stationTemperatures = fresh.prefix(8).compactMap { $0.0.temperature }
@@ -253,6 +254,8 @@ public struct HyperlocalObservationProvider: ObservationProvider {
             let mid = v.count % 2 == 1 ? v[v.count / 2] : (v[v.count / 2 - 1] + v[v.count / 2]) / 2
             local.temperature = (mid * 10).rounded() / 10
             local.stationTemperatures = agreeing
+            // Which stations are left isn't known by distance any more.
+            local.farthestKm = nil
             let place = local.stationName.range(of: " in ").map { String(local.stationName[$0.lowerBound...]) } ?? ""
             local.stationName = (v.count == 1 ? "Netatmo station" : "\(v.count) Netatmo stations") + place
         }

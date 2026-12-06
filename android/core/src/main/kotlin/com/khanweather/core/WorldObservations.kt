@@ -143,6 +143,7 @@ class NetatmoRelayProvider(
                 humidity = median(nearest.mapNotNull { it.first.humidity }),
                 windSpeed = wind?.wind, windDirection = wind?.angle, windGusts = wind?.gust,
                 distanceKm = first.second,
+                farthestKm = if (nearest.size > 1) nearest.last().second else null,
                 dataProvider = "NETATMO",
                 // Preserve all nearby fresh readings (including shaded ones) for downstream model/official checks.
                 stationTemperatures = fresh.take(8).mapNotNull { it.first.temperature },
@@ -235,6 +236,8 @@ class HyperlocalObservationProvider(
                 val mid = if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2
                 local.temperature = (mid * 10).rnd() / 10
                 local.stationTemperatures = agreeing
+                // Which stations are left isn't known by distance any more.
+                local.farthestKm = null
                 val i = local.stationName.indexOf(" in ")
                 val place = if (i >= 0) local.stationName.substring(i) else ""
                 local.stationName = (if (v.size == 1) "Netatmo station" else "${v.size} Netatmo stations") + place

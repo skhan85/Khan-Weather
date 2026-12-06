@@ -128,7 +128,10 @@ final class WeatherViewModel: ObservableObject {
     private let cacheAge: TimeInterval = 45 * 60
     /// The last good forecast per place, kept as a file in Caches (a 10-day forecast is too big
     /// for UserDefaults, which loads whole at launch). Shown immediately on cold launch (rolled
-    /// forward) and when loading fails, for up to 6 hours.
+    /// forward, with an "Updating" note) for up to `launchCacheAge`, and when loading fails for up
+    /// to 6 hours. 6 Dec, 10:22 am: opening the app in the morning showed "Getting your weather…"
+    /// for a while because last night's copy was over 6 hours old.
+    static let launchCacheAge: TimeInterval = 24 * 3600
     private struct DiskSnapshot: Codable, Sendable {
         var forecast: Forecast
         var name: String?
@@ -184,6 +187,8 @@ final class WeatherViewModel: ObservableObject {
         let key = place?.id
         // Switching places or cold-launching: show what we had for this place, or a spinner.
         var showingStaleDiskCache = false
+        // An old copy (over 45 min) is swapped for the fresh forecast the moment it arrives.
+        var showingOldCopy = false
         if lastPlaceID != .some(key) {
             lastPlaceID = .some(key)
             relayReports = []
@@ -194,13 +199,14 @@ final class WeatherViewModel: ObservableObject {
                 placeName = snap.name
                 alerts = snap.alerts
                 airQuality = snap.airQuality
-            } else if let cached = Self.loadDiskCache(for: key, maxAge: 6 * 3600) {
+            } else if let cached = Self.loadDiskCache(for: key, maxAge: Self.launchCacheAge) {
                 let shown = Date().timeIntervalSince(cached.forecast.fetchedAt) < cacheAge
                     ? cached.forecast : cached.forecast.rolledForward()
                 state = .loaded(shown)
                 showingStaleDiskCache = true
+                showingOldCopy = Date().timeIntervalSince(cached.forecast.fetchedAt) >= cacheAge
                 placeName = place?.name ?? cached.name
-                alerts = cached.alerts
+                alerts = cached.alerts.filter { ($0.expiresAt ?? .distantFuture) > Date() }
                 airQuality = cached.airQuality
             } else {
                 state = .loading
@@ -264,9 +270,11 @@ final class WeatherViewModel: ObservableObject {
         }
         let noaaMosTask = Task { await Deadline.run(3) { await NoaaMosProvider().forecast(near: target) } }
         let observedHighTask = Task { await Deadline.run(6) { await ObservedHighProvider().correction(near: target) } }
-        let alertsTask = Task { try? await alertProvider.alerts(near: target) }
-        let airTask = Task { try? await AirQualityProvider().airQuality(at: target) }
-        let normalsTask = Task { try? await ClimateNormalsProvider().normals(at: target) }
+        // Capped like the rest, so the refresh ends (and the "Updating" note goes) within ~10 s
+        // even when one of these services hangs; a missed answer keeps the last copy.
+        let alertsTask = Task { await Deadline.run(10) { try? await alertProvider.alerts(near: target) } }
+        let airTask = Task { await Deadline.run(10) { try? await AirQualityProvider().airQuality(at: target) } }
+        let normalsTask = Task { await Deadline.run(10) { try? await ClimateNormalsProvider().normals(at: target) } }
         let satelliteTask = Task { await Deadline.run(6) { await SatelliteSkyProvider().latest(at: target) } }
 
         let om = provider as? OpenMeteoProvider
@@ -303,7 +311,7 @@ final class WeatherViewModel: ObservableObject {
             if let cached = Self.loadDiskCache(for: key) {
                 state = .loaded(cached.forecast.rolledForward())
                 placeName = place?.name ?? cached.name
-                alerts = cached.alerts
+                alerts = cached.alerts.filter { ($0.expiresAt ?? .distantFuture) > Date() }
                 airQuality = cached.airQuality
                 return
             }
@@ -316,8 +324,10 @@ final class WeatherViewModel: ObservableObject {
         let earlyObs = await Deadline.run(0.75) { await observedTask.value }
         let recentPrev = previous.flatMap { Date().timeIntervalSince($0.observedAt) < 1800 ? $0 : nil }
         guard gen == generation else { blendTask?.cancel(); return }
-        if case .loaded = state {} else {
+        var paintedFresh = false
+        if case .loaded = state, !showingOldCopy {} else {
             show(rawBase.applying(earlyObs ?? recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast())
+            paintedFresh = true
         }
 
         // Apply multi-model blend, station reading, radar, and supplements progressively as each arrives,
@@ -334,6 +344,13 @@ final class WeatherViewModel: ObservableObject {
             case observedHigh(ObservedHighCorrection?)
             case radar(RadarNow?)
             case satellite(SatelliteSky?)
+        }
+
+        // Keep a copy as soon as there's a fresh forecast on screen, so closing the app before the
+        // slower services answer still leaves next launch something recent to show at once.
+        if paintedFresh, case .loaded(let first) = state {
+            let snap = DiskSnapshot(forecast: first, name: placeName, alerts: alerts, airQuality: airQuality)
+            Task.detached(priority: .utility) { Self.saveDiskCache(snap, for: key) }
         }
 
         var currentBase = rawBase

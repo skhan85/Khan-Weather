@@ -160,6 +160,18 @@ object TimeText {
         if (twelve()) fix(pattern("h:mm a", zone).format(Instant.ofEpochSecond(t.toLong())))
         else pattern("HH:mm", zone).format(Instant.ofEpochSecond(t.toLong()))
 
+    /** "9:40 pm", or "yesterday at 9:40 pm" when it's from an earlier day. */
+    fun dayAndTime(t: Epoch, zone: String, now: Epoch = nowEpoch()): String {
+        val z = ZoneId.of(zone)
+        val day = Instant.ofEpochSecond(t.toLong()).atZone(z).toLocalDate()
+        val today = Instant.ofEpochSecond(now.toLong()).atZone(z).toLocalDate()
+        return when (day) {
+            today -> time(t, zone)
+            today.minusDays(1) -> "yesterday at " + time(t, zone)
+            else -> format(t, zone, "EEEE") + " at " + time(t, zone)
+        }
+    }
+
     fun format(t: Epoch, zone: String, p: String): String = fix(pattern(p, zone).format(Instant.ofEpochSecond(t.toLong())))
 
     /** "Mon" */
