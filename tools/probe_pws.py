@@ -1,8 +1,7 @@
 """One-off probe: which free station networks have stations near Milton, ON (and other family places)."""
 import json, math, time, urllib.request, urllib.parse, sys
 
-PLACES = {"Milton": (43.51, -79.88), "Oakville": (43.45, -79.68), "Mississauga": (43.59, -79.64),
-          "Hillsboro": (45.52, -122.99), "London": (51.51, -0.13)}
+PLACES = {"Milton centre": (43.51, -79.88), "Milton south (phone 6 Dec)": (43.48, -79.86)}
 
 def get(url, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": "khan-weather-probe", **(headers or {})})
@@ -39,7 +38,8 @@ def ambient(lat, lon):
         if "lat" not in c: continue
         age = round((time.time() * 1000 - ld.get("dateutc", 0)) / 60000)
         t = ld.get("tempf"); tc = round((t - 32) / 1.8, 1) if t is not None else None
-        out.append((round(km(lat, lon, c["lat"], c["lon"]), 1), info.get("name"), f"{tc}C", f"{ld.get('humidity')}%", f"{age} min"))
+        if age > 120: continue
+        out.append((round(km(lat, lon, c["lat"], c["lon"]), 1), f'{c["lat"]:.4f},{c["lon"]:.4f}', info.get("name"), f"{tc}C", f"{ld.get('humidity')}%", f"{age} min"))
     return out
 
 def sensor_community(lat, lon):
@@ -55,17 +55,20 @@ def sensor_community(lat, lon):
 
 def weatherxm(lat, lon):
     out = []
+    global CELLS
     for path in ["https://api.weatherxm.com/api/v1/cells"]:
-        cells = get(path)
+        if "CELLS" not in globals(): CELLS = get(path)
+        cells = CELLS
         near = [c for c in cells if km(lat, lon, c["center"]["lat"], c["center"]["lon"]) <= 15]
         for c in near:
+            time.sleep(3)
             devs = get(f"https://api.weatherxm.com/api/v1/cells/{c['index']}/devices")
             for dv in devs:
                 cw = dv.get("current_weather") or {}
                 loc = dv.get("location") or c["center"]
-                out.append((round(km(lat, lon, loc["lat"], loc["lon"]), 1), dv.get("name"), cw.get("temperature"), cw.get("timestamp"), dv.get("isActive")))
+                if not dv.get("isActive"): continue
+                out.append((round(km(lat, lon, loc["lat"], loc["lon"]), 1), f'{loc["lat"]:.4f},{loc["lon"]:.4f}', dv.get("name"), cw.get("temperature"), cw.get("humidity"), cw.get("timestamp"), dv.get("bundle", {}).get("name"), json.dumps({k: dv.get(k) for k in ("metrics", "location_validated", "qod", "pol") if k in dv})[:200]))
     return out
 
 section("Ambient Weather Network (open endpoint, no key)", ambient)
-section("Sensor.Community (no key)", sensor_community)
 section("WeatherXM public explorer API (no key)", weatherxm)
