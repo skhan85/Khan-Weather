@@ -38,7 +38,14 @@ public struct NetatmoRelayProvider: ObservationProvider {
     }
 
     /// Pause before asking the relay a second time.
-    static let retryDelay: TimeInterval = 1.5
+    static let retryDelay: TimeInterval = 0.5
+    /// The first ask gets this long, the retry what's left of `HyperlocalObservationProvider.homeDeadline`.
+    /// A slow first answer (6 s) followed by a 1.5 s pause used to blow the 7 s budget, so the app
+    /// showed the official station even though the relay answered (5 Dec, 8:45 pm in Milton: the
+    /// relay had 4 home stations, the card said Campbellville). The relay caches what it fetched for
+    /// the slow first ask, so the retry is usually instant.
+    static let firstTimeout: TimeInterval = 4.5
+    static let retryTimeout: TimeInterval = 2
 
     /// The first call after the app has been closed for a while can come back empty: the relay
     /// errors or hands back readings that are too old while it fetches new ones from Netatmo.
@@ -52,7 +59,7 @@ public struct NetatmoRelayProvider: ObservationProvider {
 
     func observationAndGauges(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?) {
         do {
-            let (o, g, staleOnly) = try await fetch(near: coordinate)
+            let (o, g, staleOnly) = try await fetch(near: coordinate, timeout: Self.firstTimeout)
             if o != nil || g != nil || !staleOnly { return (o, g) }
         } catch is CancellationError {
             throw CancellationError()
@@ -60,15 +67,15 @@ public struct NetatmoRelayProvider: ObservationProvider {
             // Fall through to one retry.
         }
         try await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1_000_000_000))
-        let res = try await fetch(near: coordinate)
+        let res = try await fetch(near: coordinate, timeout: Self.retryTimeout)
         return (res.observation, res.gauges)
     }
 
-    private func fetch(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?, staleOnly: Bool) {
+    private func fetch(near coordinate: Coordinate, timeout: TimeInterval) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?, staleOnly: Bool) {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "lat", value: String(format: "%.4f", coordinate.latitude)),
                             URLQueryItem(name: "lon", value: String(format: "%.4f", coordinate.longitude))]
-        var request = URLRequest(url: parts.url!, timeoutInterval: 6)
+        var request = URLRequest(url: parts.url!, timeoutInterval: timeout)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await loader(request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw ForecastError.httpStatus(http.statusCode) }
@@ -192,7 +199,15 @@ public struct HyperlocalObservationProvider: ObservationProvider {
             async let b = Deadline.run(Self.homeDeadline) { try? await relay.observationAndGauges(near: coordinate) }
             let base = await a ?? nil
             let res = await b ?? (nil, nil)
-            if let local = res.observation { return Self.merge(official: base, netatmo: local) }
+            if let local = res.observation {
+                HomeStationMemory.remember(local, near: coordinate)
+                return Self.merge(official: base, netatmo: local)
+            }
+            // The relay didn't answer in time (or errored): the last home-station reading for this
+            // spot, while it's fresh, beats jumping to an official station kilometres away.
+            if res.gauges == nil, let recent = HomeStationMemory.recent(near: coordinate) {
+                return Self.merge(official: base, netatmo: recent)
+            }
             if let base, let gauges = res.gauges { return Self.mergeGauges(official: base, gauges: gauges) }
             return base
         }
@@ -262,6 +277,36 @@ public struct HyperlocalObservationProvider: ObservationProvider {
             merged.windGusts = base.windGusts ?? merged.windGusts
         }
         return merged
+    }
+}
+
+/// The last home-station reading per spot, kept in memory so a slow or failed relay answer
+/// doesn't flip "now" to an official station for one refresh.
+enum HomeStationMemory {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var entries: [(at: Coordinate, observation: Observation)] = []
+    /// Readings older than this (by the stations' own time) aren't reused.
+    static let maxAge: TimeInterval = 40 * 60
+    /// Only for the same neighbourhood.
+    static let maxKm: Double = 2
+
+    static func remember(_ o: Observation, near c: Coordinate) {
+        lock.lock(); defer { lock.unlock() }
+        entries.removeAll { EnvironmentCanadaProvider.distanceKm($0.at, c) <= maxKm }
+        entries.append((c, o))
+        if entries.count > 20 { entries.removeFirst(entries.count - 20) }
+    }
+
+    static func recent(near c: Coordinate, now: Date = Date()) -> Observation? {
+        lock.lock(); defer { lock.unlock() }
+        return entries.last {
+            EnvironmentCanadaProvider.distanceKm($0.at, c) <= maxKm && now.timeIntervalSince($0.observation.observedAt) < maxAge
+        }?.observation
+    }
+
+    static func clear() {
+        lock.lock(); defer { lock.unlock() }
+        entries.removeAll()
     }
 }
 
