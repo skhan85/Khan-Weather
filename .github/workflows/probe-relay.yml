@@ -14,7 +14,7 @@ jobs:
       - run: |
           R=https://weather-relay.khanofmilton.ca
           echo "== health"; curl -s -m 20 $R/health | head -c 3000; echo
-          for i in 1 2 3; do
+          for i in 1 2; do
             for p in "43.5183&lon=-79.8774" "43.4675&lon=-79.6877" "43.589&lon=-79.644" "51.5072&lon=-0.1276" "45.5229&lon=-122.9898"; do
               echo "== $i netatmo $p"; curl -s -m 20 "$R/v1/netatmo?lat=$p" | python3 -c "import sys,json,time;d=json.load(sys.stdin);s=d.get('stations',[]);print('gen',d.get('generated'),'now',int(time.time()),'n',len(s));[print(' ',{k:x.get(k) for k in list(x)[:8]}) for x in s[:4]]" 2>&1 | head -8
             done
