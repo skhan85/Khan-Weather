@@ -42,7 +42,7 @@ class NetatmoRelayProvider(
     suspend fun observationAndGauges(near: Coordinate): Pair<Observation?, Pair<Int, Double>?> {
         val url = buildUrl(baseURL, "lat" to fmt("%.4f", near.latitude), "lon" to fmt("%.4f", near.longitude))
         try {
-            val data = loader.fetch(url, timeoutSeconds = 6)
+            val data = loader.get(url, null, (firstTimeout * 1000).toInt())
             val now = nowEpoch()
             val o = parse(data, near, now, radiusKm, maxAge)
             val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
@@ -53,7 +53,7 @@ class NetatmoRelayProvider(
             // One retry below.
         }
         kotlinx.coroutines.delay((retryDelay * 1000).toLong())
-        val data = loader.fetch(url, timeoutSeconds = 6)
+        val data = loader.get(url, null, (retryTimeout * 1000).toInt())
         val now = nowEpoch()
         val o = parse(data, near, now, radiusKm, maxAge)
         val g = if (o == null) parseGauges(data, near, now, radiusKm, maxAge) else null
@@ -65,7 +65,14 @@ class NetatmoRelayProvider(
         const val fillRadiusKm = 10.0
         const val outlierLimit = 2.5
         const val warmOutlierLimit = 1.8
-        const val retryDelay = 1.5
+        /**
+         * First ask gets firstTimeout, the retry what's left of homeDeadline. A slow first answer (6 s)
+         * plus a 1.5 s pause used to blow the 7 s budget, so the app showed the official station
+         * though the relay answered (5 Dec, 8:45 pm, Milton). Same as NetatmoRelay.swift.
+         */
+        const val retryDelay = 0.5
+        const val firstTimeout = 4.5
+        const val retryTimeout = 2.0
 
         /** True when the relay listed stations within the radius but every one was too old to use. */
         fun hasOnlyStaleStations(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Boolean {
@@ -147,6 +154,27 @@ class NetatmoRelayProvider(
 }
 
 /** Official observations for the sky, with nearby Netatmo stations for temperature and humidity. */
+/** The last home-station reading per spot, so a slow or failed relay answer doesn't flip "now". */
+object HomeStationMemory {
+    /** Readings older than this (by the stations' own time) aren't reused. */
+    const val maxAge = 40.0 * 60
+    /** Only for the same neighbourhood. */
+    const val maxKm = 2.0
+    private val entries = mutableListOf<Pair<Coordinate, Observation>>()
+
+    @Synchronized fun remember(o: Observation, near: Coordinate) {
+        entries.removeAll { distanceKm(it.first, near) <= maxKm }
+        entries.add(near to o.copy())
+        while (entries.size > 20) entries.removeAt(0)
+    }
+
+    @Synchronized fun recent(near: Coordinate, now: Epoch = nowEpoch()): Observation? =
+        entries.lastOrNull { distanceKm(it.first, near) <= maxKm && now - it.second.observedAt < maxAge }
+            ?.second?.copy()
+
+    @Synchronized fun clear() = entries.clear()
+}
+
 class HyperlocalObservationProvider(
     private val official: ObservationProvider = WorldObservationProvider(),
     private val netatmo: ObservationProvider = NetatmoRelayProvider(),
@@ -159,7 +187,13 @@ class HyperlocalObservationProvider(
             val base = a.await()
             val res = b.await() ?: (null to null)
             val local = res.first
-            if (local != null) return@coroutineScope merge(base, local)
+            if (local != null) {
+                HomeStationMemory.remember(local, near)
+                return@coroutineScope merge(base, local)
+            }
+            // Relay slow or erroring: the last home-station reading for this spot, while fresh,
+            // beats jumping to an official station kilometres away.
+            if (res.second == null) HomeStationMemory.recent(near)?.let { return@coroutineScope merge(base, it) }
             val gauges = res.second
             if (base != null && gauges != null) return@coroutineScope mergeGauges(base, gauges)
             return@coroutineScope base
