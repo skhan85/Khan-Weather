@@ -1,5 +1,5 @@
 name: Probe relay
-# One-off: relay health and Netatmo answers around family places.
+# One-off: raw relay Netatmo answer for Milton.
 on:
   push:
     branches-ignore: [main]
@@ -9,14 +9,9 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - run: |
-          R=https://weather-relay.khanofmilton.ca
-          echo "== health"; curl -s -m 20 $R/health | head -c 3000; echo
-          for i in 1 2; do
-            for p in "43.5183&lon=-79.8774" "43.4675&lon=-79.6877" "43.589&lon=-79.644" "51.5072&lon=-0.1276" "45.5229&lon=-122.9898"; do
-              echo "== $i netatmo $p"; curl -s -m 20 "$R/v1/netatmo?lat=$p" | python3 -c "import sys,json,time;d=json.load(sys.stdin);s=d.get('stations',[]);print('gen',d.get('generated'),'now',int(time.time()),'n',len(s));[print(' ',{k:x.get(k) for k in list(x)[:8]}) for x in s[:4]]" 2>&1 | head -8
-            done
-            sleep 60
+          for p in "43.5183&lon=-79.8774" "43.5130&lon=-79.8820" "43.5100&lon=-79.8700"; do
+            echo "== $p"; curl -s -m 20 -w "\n time %{time_total}\n" -A "KhanWeather/0.1 (github.com/skhan85/Khan-Weather)" "https://weather-relay.khanofmilton.ca/v1/netatmo?lat=$p"
           done
