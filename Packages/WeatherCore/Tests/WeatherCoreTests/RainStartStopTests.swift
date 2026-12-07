@@ -54,7 +54,7 @@ final class RainStartStopTests: XCTestCase {
         XCTAssertFalse(Self.band(now: now, source: "RainViewer motion").radarRainDue(at: now))
         XCTAssertTrue(Self.band(now: now).radarRainDue(at: now))
         // Rain overhead now: not "due".
-        XCTAssertFalse(Self.band(now: now.addingTimeInterval(48 * 60)).radarRainDue(at: now.addingTimeInterval(54 * 60)))
+        XCTAssertFalse(Self.band(now: now).radarRainDue(at: now.addingTimeInterval(48 * 60)))
     }
 
     func testDrizzleCardWithRainComingSaysSo() {
