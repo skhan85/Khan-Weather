@@ -141,6 +141,12 @@ public extension Forecast {
         copy.current.condition = report.kind.condition
         copy.observation?.conditionText = report.kind.conditionText
         if !report.kind.isWet || report.kind == .thunderstorm { copy.radar = nil }
+        var evidence = copy.nowcastEvidence ?? NowcastEvidence()
+        evidence.reportText = report.kind.conditionText
+        evidence.reportTime = report.time
+        evidence.reportMine = report.mine
+        evidence.reportWet = report.kind.isWet
+        copy.nowcastEvidence = evidence
         let minutes = max(0, Int((now.timeIntervalSince(report.time) / 60).rounded()))
         let ago = minutes < 1 ? "just now" : "\(minutes) min ago"
         if report.mine {

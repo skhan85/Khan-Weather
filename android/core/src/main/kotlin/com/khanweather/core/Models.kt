@@ -226,6 +226,8 @@ data class Forecast(
     var recentHours: List<HourlyForecast>? = null,
     /** True when the daily highs and lows include the between-hours allowance. */
     var extremesIncludePeak: Boolean? = null,
+    /** What radar, the models and reports each said about the next two hours (chips under Next 2 hours). */
+    var nowcastEvidence: NowcastEvidence? = null,
 ) {
     /** A copy whose lists and nested values can be changed without touching this one. */
     fun deepCopy(): Forecast = copy(

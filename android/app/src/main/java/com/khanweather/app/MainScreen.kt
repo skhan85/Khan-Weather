@@ -107,70 +107,112 @@ fun ForecastList(
                 Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null })
         Spacer(Modifier.height(14.dp))
 
-        forecast.nowcast()?.let { n ->
-            Section("Next 2 hours", Icons.Filled.Umbrella) { NextTwoHours(n, forecast.nowcastSlots()) }
+        var orderText by remember { mutableStateOf(Prefs.homeCardOrder) }
+        var hiddenText by remember { mutableStateOf(Prefs.homeCardsHidden) }
+        var showDetails by remember { mutableStateOf(Prefs.showDetails) }
+        var showAir by remember { mutableStateOf(Prefs.showAirQuality) }
+        var customizing by remember { mutableStateOf(Prefs.prefs.getBoolean("customizeScreen", false)) }
+        fun isShown(card: HomeCard) = when (card) {
+            HomeCard.details -> showDetails
+            HomeCard.airQuality -> showAir
+            else -> card !in HomeCard.hidden(hiddenText)
         }
-        val parts = forecast.dayParts()
-        if (parts.size == 4) Section("Today and tonight", Icons.Filled.WbTwilight, PaddingValues(10.dp)) { DayPartsRow(parts) }
-
-        val count = Prefs.hourlyCount
-        Section("Next $count hours", Icons.Filled.Schedule, PaddingValues(vertical = 8.dp)) {
-            HourlyCurve(forecast.hoursStartingNow(count = count), zone, firstIsNow = true) { nav(Screen.Hour(it, zone)) }
-        }
-
-        // Live radar loop. Environment Canada in Canada and the US, RainViewer elsewhere.
-        Section("Radar", Icons.Filled.Radar, PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
-            RadarCard(forecast.location) { nav(Screen.Radar) }
-        }
-
-        Box(
-
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-
-                .background(Color.White.copy(alpha = 0.10f))
-
-                .clickable { nav(Screen.Weekend) }
-
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-
-        ) {
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-
-                Icon(Icons.Filled.WbSunny, null, tint = rgb(1.0, 0.82, 0.28), modifier = Modifier.size(20.dp))
-
-                Column(Modifier.weight(1f)) {
-
-                    Text("Weekend forecast", style = style(14.sp, FontWeight.SemiBold, Color.White))
-
-                    Text("Fri–Sun · Morn / Aft / Eve / Night", style = style(12.sp, color = Color.White.copy(alpha = 0.68f)))
-
+        for (card in HomeCard.order(orderText).filter { isShown(it) }) {
+            when (card) {
+                HomeCard.nextTwoHours -> {
+                    val n = forecast.nowcast()
+                    val dry = if (n == null) forecast.dryHeadline() else null
+                    if (n != null || dry != null) {
+                        Section("Next 2 hours", Icons.Filled.Umbrella) {
+                            NextTwoHours(n, forecast.nowcastSlots(), dry, forecast.nowcastChips(), zone)
+                        }
+                    }
                 }
-
-                Icon(Icons.Filled.ChevronRight, null, tint = Color.White.copy(alpha = 0.55f))
-
-            }
-
-        }
-
-        Section("${forecast.daily.size}-day forecast", Icons.Filled.CalendarMonth, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
-            WeekOutlook.text(days, zone)?.let {
-                Text(it, style = style(14.sp, FontWeight.SemiBold), modifier = Modifier.padding(vertical = 10.dp))
-                RowDivider()
-            }
-            days.forEachIndexed { i, day ->
-                LinkRow({ nav(Screen.Day(day, i)) }) {
-                    DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
-                        normalHigh(day)?.let { NormalComparison.trend(day.high, it) })
+                HomeCard.todayTonight -> {
+                val parts = forecast.dayParts()
+                if (parts.size == 4) Section("Today and tonight", Icons.Filled.WbTwilight, PaddingValues(10.dp)) { DayPartsRow(parts) }
                 }
-                if (i < days.lastIndex) RowDivider()
+                HomeCard.hourly -> {
+                val count = Prefs.hourlyCount
+                Section("Next $count hours", Icons.Filled.Schedule, PaddingValues(vertical = 8.dp)) {
+                    HourlyCurve(forecast.hoursStartingNow(count = count), zone, firstIsNow = true) { nav(Screen.Hour(it, zone)) }
+                }
+                }
+                HomeCard.radar -> {
+                // Live radar loop. Environment Canada in Canada and the US, RainViewer elsewhere.
+                Section("Radar", Icons.Filled.Radar, PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
+                    RadarCard(forecast.location) { nav(Screen.Radar) }
+                }
+                }
+                HomeCard.weekend -> {
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable { nav(Screen.Weekend) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Filled.WbSunny, null, tint = rgb(1.0, 0.82, 0.28), modifier = Modifier.size(20.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Weekend forecast", style = style(14.sp, FontWeight.SemiBold, Color.White))
+                            Text("Fri–Sun · Morn / Aft / Eve / Night", style = style(12.sp, color = Color.White.copy(alpha = 0.68f)))
+                        }
+                        Icon(Icons.Filled.ChevronRight, null, tint = Color.White.copy(alpha = 0.55f))
+                    }
+                }
+                }
+                HomeCard.daily -> {
+                Section("${forecast.daily.size}-day forecast", Icons.Filled.CalendarMonth, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+                    WeekOutlook.text(days, zone)?.let {
+                        Text(it, style = style(14.sp, FontWeight.SemiBold), modifier = Modifier.padding(vertical = 10.dp))
+                        RowDivider()
+                    }
+                    days.forEachIndexed { i, day ->
+                        LinkRow({ nav(Screen.Day(day, i)) }) {
+                            DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
+                                normalHigh(day)?.let { NormalComparison.trend(day.high, it) })
+                        }
+                        if (i < days.lastIndex) RowDivider()
+                    }
+                }
+                }
+                HomeCard.details -> Section("Today", Icons.Filled.WbSunny, PaddingValues(10.dp)) { TodayDetails(forecast) }
+                HomeCard.airQuality -> if (airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)) {
+                    Section("Air quality", Icons.Filled.Air) { AirQualityCard(airQuality) }
+                }
             }
         }
 
-        if (Prefs.showDetails) Section("Today", Icons.Filled.WbSunny, PaddingValues(10.dp)) { TodayDetails(forecast) }
-
-        if (Prefs.showAirQuality && airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)) {
-            Section("Air quality", Icons.Filled.Air) { AirQualityCard(airQuality) }
+        Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { customizing = true }.padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Tune, null, tint = Gold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Customize weather screen", style = style(14.sp, FontWeight.SemiBold))
+            }
+        }
+        if (customizing) {
+            CustomizeHomeDialog(
+                order = HomeCard.order(orderText), isShown = { isShown(it) },
+                onOrder = { cards -> orderText = cards.joinToString(",") { it.name }; Prefs.homeCardOrder = orderText },
+                onShown = { card, on ->
+                    when (card) {
+                        HomeCard.details -> { showDetails = on; Prefs.showDetails = on }
+                        HomeCard.airQuality -> { showAir = on; Prefs.showAirQuality = on }
+                        else -> {
+                            val hidden = HomeCard.hidden(hiddenText).toMutableSet()
+                            if (on) hidden.remove(card) else hidden.add(card)
+                            hiddenText = hidden.map { it.name }.sorted().joinToString(",")
+                            Prefs.homeCardsHidden = hiddenText
+                        }
+                    }
+                },
+                onReset = {
+                    orderText = ""; hiddenText = ""; showDetails = true; showAir = true
+                    Prefs.homeCardOrder = ""; Prefs.homeCardsHidden = ""; Prefs.showDetails = true; Prefs.showAirQuality = true
+                },
+                onDismiss = { customizing = false; Prefs.prefs.edit().putBoolean("customizeScreen", false).apply() },
+            )
         }
 
         Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
@@ -470,14 +512,62 @@ fun DayPartsRow(parts: List<DayPart>) {
 
 /** Next two hours in 15-minute bars. */
 @Composable
-fun NextTwoHours(nowcast: Nowcast, slots: List<PrecipitationSlot>) {
+fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: String? = null,
+                 chips: List<NowcastChip> = emptyList(), zone: String = java.time.ZoneId.systemDefault().id) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val nowcastIcon = when (nowcast.kind) {
+        val nowcastIcon = when (nowcast?.kind) {
+            null -> Icons.Filled.CheckCircle
             Nowcast.Kind.snow -> Icons.Filled.AcUnit
             Nowcast.Kind.mixed -> Icons.Filled.Grain
             Nowcast.Kind.rain -> Icons.Filled.Umbrella
         }
-        LabelLine(nowcastIcon, nowcast.text)
+        LabelLine(nowcastIcon, nowcast?.text ?: dryText ?: "Dry for at least the next 2 hours")
+        // The clock time of the change: "Dry until about 10:45 am".
+        val m = nowcast?.minutesUntilChange
+        if (nowcast != null && m != null) {
+            val t = TimeText.time(nowEpoch() + m * 60.0, zone)
+            val line = when (nowcast.change) {
+                is Nowcast.Change.Starting -> "Dry until about $t"
+                is Nowcast.Change.Stopping -> "${nowcast.kind.noun} ends around $t, then dry"
+                is Nowcast.Change.Heavier -> "Heavier rain from about $t"
+                Nowcast.Change.Continuing -> null
+            }
+            if (line != null) Text(line, style = style(13.sp, color = White82), modifier = Modifier.padding(start = 26.dp))
+        }
+        if (chips.isNotEmpty()) SourceChips(chips)
+        if (nowcast != null) NextTwoHoursBars(slots)
+    }
+}
+
+/** What radar, the models, stations and reports each say; a gold dot marks those agreeing with the line above. */
+@Composable
+fun SourceChips(chips: List<NowcastChip>) {
+    chips.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (c in row) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = if (c.agrees) 0.10f else 0.05f))
+                        .border(1.dp, if (c.agrees) Gold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(if (c.agrees) Gold else Color.White.copy(alpha = 0.35f)))
+                        Spacer(Modifier.width(5.dp))
+                        Text(c.source, style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.75f)))
+                    }
+                    Text(c.value, style = style(14.sp, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    c.detail?.let { Text(it, style = style(11.sp, color = Color.White.copy(alpha = 0.7f)), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun NextTwoHoursBars(slots: List<PrecipitationSlot>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val midEpoch = if (slots.size > 4) slots[slots.size / 2].time else nowEpoch() + 3600.0
         val endEpoch = (slots.lastOrNull()?.time?.plus(900.0)) ?: (nowEpoch() + 7200.0)
         fun tickLabel(epoch: Double): String {
@@ -536,7 +626,9 @@ fun NextTwoHours(nowcast: Nowcast, slots: List<PrecipitationSlot>) {
 }
 
 private data class Tile(val title: String, val value: String, val icon: androidx.compose.ui.graphics.vector.ImageVector,
-                        val note: String = "", val trend: Int? = null)
+                        val note: String = "", val trend: Int? = null,
+                        /** A small trend line under the note, and the index of now in it. */
+                        val spark: Pair<List<Double>, Int>? = null)
 
 /** Sun arc, moon and a grid of today's extra numbers. */
 @Composable
@@ -547,20 +639,33 @@ fun TodayDetails(forecast: Forecast) {
     val day = forecast.day()
     val tiles = mutableListOf<Tile>()
     val restOfToday = forecast.upcomingHours(count = 24).filter { forecast.cal.isSameDay(it.time, nowEpoch()) }
-    WeatherFormat.uvLevel(hour?.uvIndex)?.let {
-        tiles += Tile("UV index", it, Icons.Filled.WbSunny, DetailNotes.uv(restOfToday) { t -> TimeText.hour(t, zone) })
-    }
-    (now.windGusts ?: hour?.windGusts)?.let { gusts ->
-        var text = WeatherFormat.wind(gusts)
-        WeatherFormat.compass(now.windDirection)?.let { text = "$it, $text" }
-        tiles += Tile("Gusts", text, Icons.Filled.Air, DetailNotes.gusts(gusts, now.windSpeed))
+    // The next 24 hours as the hourly list shows them, starting with the Now card's numbers.
+    val shown = forecast.hoursStartingNow(count = 24)
+    fun line(v: (HourlyForecast) -> Double?): Pair<List<Double>, Int>? = shown.mapNotNull(v).takeIf { it.size >= 3 }?.let { it to 0 }
+    tiles += Tile("Feels like", WeatherFormat.temperature(now.feelsLike), Icons.Filled.Thermostat,
+        feelsLikeNote(shown) { t -> TimeText.hour(t, zone) }, spark = line { it.feelsLike ?: it.temperature })
+    (now.windSpeed ?: hour?.windSpeed)?.let { wind ->
+        var text = WeatherFormat.wind(wind)
+        WeatherFormat.compass(now.windDirection ?: hour?.windDirection)?.let { text = "$it $text" }
+        val gusts = now.windGusts ?: hour?.windGusts
+        var note = ""
+        if (gusts != null) {
+            note = "Gusts ${WeatherFormat.wind(gusts)}."
+            if (gusts >= 40) note += " " + DetailNotes.gusts(gusts, null).trim()
+        }
+        tiles += Tile("Wind", text, Icons.Filled.Air, note, spark = line { it.windGusts ?: it.windSpeed })
     }
     val trend = forecast.pressureTrend()
+    val change = forecast.pressureChange()
     WeatherFormat.pressure(now.pressure ?: hour?.pressure)?.let {
-        tiles += Tile("Pressure", it, Icons.Filled.Speed, trend?.note ?: "", trend?.direction)
+        val note = change?.let { c -> PressureTrend.label(c) + ". " + PressureTrend.from(c).advice } ?: trend?.note ?: ""
+        tiles += Tile("Pressure", it, Icons.Filled.Speed, note, trend?.direction, forecast.series(back = 12, ahead = 12) { h -> h.pressure })
     }
     (now.humidity ?: hour?.humidity)?.let {
         tiles += Tile("Humidity", WeatherFormat.percent(it), Icons.Filled.WaterDrop, DetailNotes.humidity(hour?.dewPoint))
+    }
+    WeatherFormat.uvLevel(hour?.uvIndex)?.let {
+        tiles += Tile("UV index", it, Icons.Filled.WbSunny, DetailNotes.uv(restOfToday) { t -> TimeText.hour(t, zone) })
     }
     hour?.visibility?.let { m ->
         val km = m / 1000
@@ -612,11 +717,45 @@ fun TodayDetails(forecast: Forecast) {
                             }
                         }
                         if (t.note.isNotEmpty()) Text(t.note, style = style(12.sp, color = Color.White.copy(alpha = 0.8f)))
+                        t.spark?.let { (values, nowIndex) ->
+                            Spacer(Modifier.weight(1f))
+                            Sparkline(values, nowIndex, Modifier.fillMaxWidth().height(26.dp).padding(top = 2.dp))
+                        }
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** A small trend line for a detail tile: gold ahead of now, fainter before it, a dot at now. */
+@Composable
+fun Sparkline(values: List<Double>, nowIndex: Int, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        if (values.size < 2) return@Canvas
+        val lo = values.min()
+        val span = maxOf(values.max() - lo, 0.0001)
+        val inset = 3.dp.toPx()
+        fun point(i: Int) = Offset(
+            inset + (size.width - 2 * inset) * i / (values.size - 1),
+            (inset + (size.height - 2 * inset) * (1 - (values[i] - lo) / span)).toFloat(),
+        )
+        val fill = androidx.compose.ui.graphics.Path().apply {
+            moveTo(point(0).x, point(0).y)
+            for (i in 1 until values.size) lineTo(point(i).x, point(i).y)
+            lineTo(point(values.size - 1).x, size.height)
+            lineTo(point(0).x, size.height)
+            close()
+        }
+        drawPath(fill, Brush.verticalGradient(listOf(Gold.copy(alpha = 0.28f), Gold.copy(alpha = 0f))))
+        val split = nowIndex.coerceIn(0, values.size - 1)
+        for (i in 1 until values.size) {
+            val past = i <= split
+            drawLine(if (past) Color.White.copy(alpha = 0.45f) else Gold, point(i - 1), point(i),
+                strokeWidth = if (past) 1.5.dp.toPx() else 2.dp.toPx(), cap = StrokeCap.Round)
+        }
+        drawCircle(Color.White, 3.5.dp.toPx(), point(split))
     }
 }
 

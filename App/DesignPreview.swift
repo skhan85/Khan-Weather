@@ -64,12 +64,12 @@ struct DesignPreview: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Text("New details").font(.headline)
+                newSamples
                 Text("Storm heads-ups").font(.headline)
                 stormSamples
                 Text("Alerts").font(.headline)
                 alertSamples
-                Text("New details").font(.headline)
-                newSamples
                 Text("Today").font(.headline)
                 todaySamples
                 Text("Lock Screen").font(.headline)
@@ -124,17 +124,26 @@ struct DesignPreview: View {
             PrecipitationSlot(time: start.addingTimeInterval(Double(i) * 900), precipitation: mm, rain: mm)
         }
         let hourly: [HourlyForecast] = (0..<24).map { i in
-            var h = HourlyForecast(time: start.addingTimeInterval(Double(i) * 3600), temperature: 6, condition: .rain)
+            let x = Double(i)
+            var h = HourlyForecast(time: start.addingTimeInterval(x * 3600), temperature: 6 - x * 0.35, condition: .rain)
+            h.feelsLike = 3 - x * 0.45 + sin(x / 3)
             h.uvIndex = i < 3 ? 4 : 1
             h.visibility = 8000
             h.dewPoint = 2
             h.humidity = 78
-            h.windGusts = 48
-            h.pressure = 1004
+            h.windSpeed = 22 + 6 * sin(x / 4)
+            h.windGusts = 48 + 14 * sin(x / 4)
+            h.pressure = 1004 + x * 0.6
             return h
         }
-        var recent = hourly
-        recent.insert({ var h = hourly[0]; h.time = start.addingTimeInterval(-3 * 3600); h.pressure = 1008; return h }(), at: 0)
+        // Pressure fell through the night and has turned up since.
+        let past: [HourlyForecast] = (1...12).map { k in
+            var h = hourly[0]
+            h.time = start.addingTimeInterval(Double(-k) * 3600)
+            h.pressure = 1004 - 0.8 * Double(min(k, 4)) + 0.5 * Double(max(0, k - 4))
+            return h
+        }
+        let recent = Array(past.reversed()) + hourly
         let sunrise = c.date(bySettingHour: 7, minute: 19, second: 0, of: now)!
         let sunset = c.date(bySettingHour: 16, minute: 50, second: 0, of: now)!
         var day = DailyForecast(date: c.startOfDay(for: now), high: 8, low: 2, condition: .rain, rainSum: 6, snowfallSum: 0)
@@ -152,7 +161,19 @@ struct DesignPreview: View {
                                 hourly: hourly, daily: week, source: "Preview", fetchedAt: now)
         forecast.recentHours = recent
         return VStack(spacing: 12) {
-            NextTwoHoursView(nowcast: Nowcast(kind: .rain, change: .starting(minutes: 30)), slots: slots)
+            NextTwoHoursView(nowcast: Nowcast(kind: .rain, change: .starting(minutes: 40)), slots: slots,
+                             chips: [
+                                NowcastChip(source: .radar, value: "Rain in 40 min", detail: "ECCC radar", wet: true, agrees: true),
+                                NowcastChip(source: .models, value: "Rain in 45 min", detail: "5 of 7 agree", wet: true, agrees: true),
+                                NowcastChip(source: .stations, value: "Dry", detail: "3 rain gauges", wet: false, agrees: false),
+                             ])
+            NextTwoHoursView(nowcast: nil, slots: slots, dryText: "Dry for at least the next 2 hours",
+                             chips: [
+                                NowcastChip(source: .radar, value: "Dry", detail: "ECCC radar", wet: false, agrees: true),
+                                NowcastChip(source: .models, value: "Dry", detail: nil, wet: false, agrees: true),
+                                NowcastChip(source: .stations, value: "Dry", detail: "None reporting rain", wet: false, agrees: true),
+                                NowcastChip(source: .reports, value: "Cloudy", detail: "You, 12 min ago", wet: false, agrees: true),
+                             ])
             TodayDetailsView(forecast: forecast)
         }
         .padding(12)

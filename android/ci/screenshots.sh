@@ -56,6 +56,18 @@ sleep 30
 shot android-reported-drizzle
 $A shell am start -S -n $PKG/.MainActivity --es units canadian
 sleep 5
+# Customize weather screen, then a layout with Next 2 hours and Today's details moved up.
+$A shell am start -S -n $PKG/.MainActivity --ez customizeScreen true
+sleep 30
+shot android-customize
+$A shell am start -S -n $PKG/.MainActivity --es homeCardOrder nextTwoHours,details --es homeCardsHidden todayTonight,hourly
+sleep 30
+shot android-custom-layout
+$A shell input swipe 540 1800 540 700 600
+sleep 4
+shot android-custom-layout-2
+$A shell am start -S -n $PKG/.MainActivity --es homeCardOrder , --es homeCardsHidden ,
+sleep 5
 # The home-screen widgets, drawn in the app from the same saved forecast.
 $A shell am start -S -n $PKG/.MainActivity --ez widgetPreview true
 sleep 10

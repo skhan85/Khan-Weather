@@ -65,6 +65,35 @@ public enum PressureTrend: Equatable, Sendable {
         }
     }
 
+    /// What the trend usually means, without repeating the direction.
+    public var advice: String {
+        switch self {
+        case .rising(let fast): return fast ? "Clearing, often windy." : "Weather usually settles."
+        case .falling(let fast): return fast ? "A storm may be coming." : "Clouds or rain may be on the way."
+        case .steady: return "Little change on the way."
+        }
+    }
+
+    /// "Rising · +8 hPa in 3 hr", "Steady" for the pressure tile.
+    public static func label(change: Double, unit: PressureUnit = UnitSettings.current.pressure) -> String {
+        let trend = from(change: change)
+        let word: String
+        switch trend {
+        case .rising: word = "Rising"
+        case .falling: word = "Falling"
+        case .steady: return "Steady over 3 hr"
+        }
+        let v = unit.convert(1013.25 + change) - unit.convert(1013.25)
+        let sign = v >= 0 ? "+" : "-"
+        let amount: String
+        switch unit {
+        case .hPa, .mb: amount = "\(Int(abs(v).rounded())) \(unit.label)"
+        case .kPa: amount = String(format: "%.1f kPa", abs(v))
+        case .inHg: amount = String(format: "%.2f inHg", abs(v))
+        }
+        return "\(word) · \(sign)\(amount) in 3 hr"
+    }
+
     /// From the change over 3 hours, hPa: under 1 is steady, 3 or more is fast.
     public static func from(change: Double) -> PressureTrend {
         if abs(change) < 1 { return .steady }
@@ -76,12 +105,50 @@ public enum PressureTrend: Equatable, Sendable {
 public extension Forecast {
     /// The model's sea-level pressure now against 3 hours ago (both hourly values, not a station).
     func pressureTrend(at date: Date = Date()) -> PressureTrend? {
+        pressureChange(at: date).map { .from(change: $0) }
+    }
+
+    /// Change in sea-level pressure over the last 3 hours, hPa (+ rising).
+    func pressureChange(at date: Date = Date()) -> Double? {
         guard let now = hour(at: date), let p = now.pressure else { return nil }
         let pool = hourly + (recentHours ?? [])
         let target = now.time.addingTimeInterval(-3 * 3600)
         guard let past = pool.first(where: { abs($0.time.timeIntervalSince(target)) < 60 && $0.pressure != nil })?.pressure
         else { return nil }
-        return .from(change: p - past)
+        return p - past
+    }
+
+    /// Hourly values from `back` hours ago to `ahead` hours on, for a tile's small trend line,
+    /// with the index of the hour holding now. Past hours come from `recentHours`.
+    func series(_ value: (HourlyForecast) -> Double?, back: Int = 0, ahead: Int = 24,
+                at date: Date = Date()) -> (values: [Double], nowIndex: Int)? {
+        var byTime: [Date: HourlyForecast] = [:]
+        for h in (recentHours ?? []) { byTime[h.time] = h }
+        for h in hourly { byTime[h.time] = h }
+        guard let now = hour(at: date) else { return nil }
+        let start = now.time.addingTimeInterval(Double(-back) * 3600)
+        let end = now.time.addingTimeInterval(Double(ahead) * 3600)
+        let hours = byTime.values.filter { $0.time >= start && $0.time < end }.sorted { $0.time < $1.time }
+        var values: [Double] = []
+        var nowIndex = 0
+        for h in hours {
+            guard let v = value(h) else { continue }
+            if h.time <= now.time { nowIndex = values.count }
+            values.append(v)
+        }
+        return values.count >= 3 ? (values, nowIndex) : nil
+    }
+
+    /// "Down to -6° by 7 am", "Up to 4° by 2 pm" or "About the same all day" from the feels-like
+    /// temperatures of the next 12 hours as the hourly list shows them.
+    func feelsLikeNote(hours: [HourlyForecast], hourText: (Date) -> String) -> String {
+        let next = Array(hours.prefix(13))
+        guard let first = next.first, let now = first.feelsLike ?? Optional(first.temperature) else { return "" }
+        let pairs = next.map { ($0.time, $0.feelsLike ?? $0.temperature) }
+        guard let low = pairs.min(by: { $0.1 < $1.1 }), let high = pairs.max(by: { $0.1 < $1.1 }) else { return "" }
+        if low.1 <= now - 2 { return "Down to \(WeatherFormat.temperature(low.1)) by \(hourText(low.0))." }
+        if high.1 >= now + 2 { return "Up to \(WeatherFormat.temperature(high.1)) by \(hourText(high.0))." }
+        return "About the same for the next 12 hours."
     }
 
     /// Rain (mm) and snow (cm) over the next `days` displayed days, starting today.

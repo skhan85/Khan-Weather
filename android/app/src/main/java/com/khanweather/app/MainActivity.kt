@@ -64,6 +64,10 @@ class MainActivity : ComponentActivity() {
         // CI screenshots: open the report picker, or act as if this phone just reported drizzle.
         Prefs.prefs.edit().putBoolean("showReportSheet", intent?.getBooleanExtra("showReportSheet", false) == true).apply()
         Prefs.prefs.edit().putString("demoReport", intent?.getStringExtra("demoReport")).apply()
+        // CI screenshots: open Customize weather screen, or start with a saved card order.
+        Prefs.prefs.edit().putBoolean("customizeScreen", intent?.getBooleanExtra("customizeScreen", false) == true).apply()
+        intent?.getStringExtra("homeCardOrder")?.let { Prefs.homeCardOrder = it }
+        intent?.getStringExtra("homeCardsHidden")?.let { Prefs.homeCardsHidden = it }
         intent?.getStringExtra("units")?.let { name ->
             UnitPreset.entries.firstOrNull { it.name == name }?.let { Prefs.saveUnits(it.settings); Prefs.unitsChosen = true }
         }

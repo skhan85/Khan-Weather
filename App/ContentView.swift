@@ -58,7 +58,7 @@ struct ContentView: View {
                                      ? { model.report($0) } : nil,
                                  onUndoReport: { model.undoReport() })
                         .id([temperatureUnit, windUnit, precipitationUnit, pressureUnit, distanceUnit, clock,
-                             mainTemperature, String(hourlyCount), String(showDetails), String(showAirQuality)].joined(separator: "-"))
+                             mainTemperature, String(hourlyCount)].joined(separator: "-"))
                         .refreshable { await reload() }
                         .transition(.opacity)
                 }
@@ -216,7 +216,7 @@ private struct ForecastList: View {
         Group {
             if twoColumns {
                 HStack(alignment: .top, spacing: 0) {
-                    column { nowSections; radarSection }
+                    column { nowSections }
                     column { forecastSections }
                 }
             } else {
@@ -234,6 +234,14 @@ private struct ForecastList: View {
         .onAppear {
             // CI screenshots: "-showReportSheet YES" opens the sheet.
             if onReport != nil, UserDefaults.standard.bool(forKey: "showReportSheet") { showingReport = true }
+        }
+        .sheet(isPresented: $showingCustomize) {
+            CustomizeHomeView()
+                .tint(Brand.gold)
+        }
+        .onAppear {
+            // CI screenshots: "-customizeScreen YES" opens Customize weather screen.
+            if UserDefaults.standard.bool(forKey: "customizeScreen") { showingCustomize = true }
         }
         .sheet(isPresented: $showingReport) {
             ReportSheet(isDay: forecast.current.isDay, current: ownReport?.kind) { kind in
@@ -273,8 +281,73 @@ private struct ForecastList: View {
 
     @State private var hazards: RelayHazards?
 
+    @AppStorage(HomeLayout.orderKey) private var orderText = ""
+    @AppStorage(HomeLayout.hiddenKey) private var hiddenText = ""
+    @State private var showingCustomize = false
+
+    /// The cards under Now, in this person's order, without the ones they hid.
+    private var cards: [HomeCard] {
+        let hidden = HomeLayout.hidden(hiddenText)
+        return HomeLayout.order(orderText).filter { card in
+            switch card {
+            case .details: return showDetails
+            case .airQuality: return showAirQuality
+            default: return !hidden.contains(card)
+            }
+        }
+    }
+
     /// Alerts, now, the next hours: the left column on iPad.
     @ViewBuilder private var nowSections: some View {
+        topSections
+        ForEach(twoColumns ? cards.filter(\.leftColumn) : cards) { card in
+            cardSection(card)
+        }
+    }
+
+    /// Days, details, air and sources: the right column on iPad.
+    @ViewBuilder private var forecastSections: some View {
+        if twoColumns {
+            ForEach(cards.filter { !$0.leftColumn }) { card in
+                cardSection(card)
+            }
+        }
+        customizeButton
+            Section {
+                NavigationLink {
+                    SourcesView(forecast: forecast, alerts: alerts, isSavedPlace: isSavedPlace)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sourceNames)
+                            .font(.footnote)
+                        Text("Updated \(TimeText.time(forecast.fetchedAt, .current))")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
+                }
+            }
+            .glassRow()
+    }
+
+    private var customizeButton: some View {
+        Section {
+            Button {
+                showingCustomize = true
+            } label: {
+                Label {
+                    Text("Customize weather screen").font(.subheadline.weight(.semibold))
+                } icon: {
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(Brand.gold)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .foregroundStyle(.white)
+        }
+        .glassRow()
+    }
+
+    /// Banners, notes and the Now card: always first.
+    @ViewBuilder private var topSections: some View {
             if let banners = hazards?.banners, !banners.isEmpty {
                 Section {
                     ForEach(banners) { b in
@@ -325,34 +398,6 @@ private struct ForecastList: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-
-            if let nowcast = forecast.nowcast() {
-                Section {
-                    NextTwoHoursView(nowcast: nowcast, slots: forecast.nowcastSlots())
-                } header: {
-                    SkySectionHeader(title: "Next 2 hours", systemImage: "umbrella")
-                }
-                .glassRow()
-            }
-
-            let parts = forecast.dayParts()
-            if parts.count == 4 {
-                Section {
-                    DayPartsView(parts: parts)
-                } header: {
-                    SkySectionHeader(title: "Today and tonight", systemImage: "sun.and.horizon")
-                }
-                .glassRow()
-            }
-
-            Section {
-                HourlyCurve(hours: hoursStartingNow, timeZone: forecast.timeZone)
-                    // A new forecast starts the strip back at "now" instead of keeping an old scroll position.
-                    .id(forecast.fetchedAt)
-            } header: {
-                SkySectionHeader(title: "Next \(hourlyCount) hours", systemImage: "clock")
-            }
-            .glassRow()
     }
 
     private func hourText(_ d: Date) -> String { TimeText.hour(d, forecast.timeZone) }
@@ -364,8 +409,30 @@ private struct ForecastList: View {
         return t == headline ? nil : t
     }
 
-    /// Days, details, air and sources: the right column on iPad.
-    @ViewBuilder private var forecastSections: some View {
+    @ViewBuilder private func cardSection(_ card: HomeCard) -> some View {
+        switch card {
+        case .nextTwoHours:
+            nextTwoHoursSection
+        case .todayTonight:
+            let parts = forecast.dayParts()
+            if parts.count == 4 {
+                Section {
+                    DayPartsView(parts: parts)
+                } header: {
+                    SkySectionHeader(title: "Today and tonight", systemImage: "sun.and.horizon")
+                }
+                .glassRow()
+            }
+        case .hourly:
+            Section {
+                HourlyCurve(hours: hoursStartingNow, timeZone: forecast.timeZone)
+                    // A new forecast starts the strip back at "now" instead of keeping an old scroll position.
+                    .id(forecast.fetchedAt)
+            } header: {
+                SkySectionHeader(title: "Next \(hourlyCount) hours", systemImage: "clock")
+            }
+            .glassRow()
+        case .weekend:
             Section {
                 NavigationLink {
                     WeekendView(forecast: forecast)
@@ -387,7 +454,7 @@ private struct ForecastList: View {
                 }
             }
             .glassRow()
-
+        case .daily:
             Section {
                 if let week = WeekOutlook.text(days, timeZone: forecast.timeZone) {
                     Label {
@@ -413,18 +480,16 @@ private struct ForecastList: View {
                 SkySectionHeader(title: "\(forecast.daily.count)-day forecast", systemImage: "calendar")
             }
             .glassRow()
-
-            if !twoColumns { radarSection }
-
-            if showDetails {
+        case .radar:
+            radarSection
+        case .details:
                 Section {
                     TodayDetailsView(forecast: forecast)
                 } header: {
                     SkySectionHeader(title: "Today", systemImage: "sun.horizon")
                 }
                 .glassRow()
-            }
-
+        case .airQuality:
             if showAirQuality, let airQuality, (airQuality.usAQI != nil || airQuality.aqhi != nil) {
                 Section {
                     AirQualityView(air: airQuality)
@@ -433,21 +498,22 @@ private struct ForecastList: View {
                 }
                 .glassRow()
             }
+        }
+    }
 
+    /// Next 2 hours: the rain or snow line, or how long it stays dry, with what each source says.
+    @ViewBuilder private var nextTwoHoursSection: some View {
+        let nowcast = forecast.nowcast()
+        let dry = nowcast == nil ? forecast.dryHeadline() : nil
+        if nowcast != nil || dry != nil {
             Section {
-                NavigationLink {
-                    SourcesView(forecast: forecast, alerts: alerts, isSavedPlace: isSavedPlace)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sourceNames)
-                            .font(.footnote)
-                        Text("Updated \(TimeText.time(forecast.fetchedAt, .current))")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.82))
-                    }
-                }
+                NextTwoHoursView(nowcast: nowcast, slots: forecast.nowcastSlots(), dryText: dry,
+                                 chips: forecast.nowcastChips(), timeZone: forecast.timeZone)
+            } header: {
+                SkySectionHeader(title: "Next 2 hours", systemImage: "umbrella")
             }
             .glassRow()
+        }
     }
 }
 
@@ -862,6 +928,8 @@ struct TodayDetailsView: View {
         var note: String = ""
         /// Small arrow after the value (pressure trend).
         var trendImage: String? = nil
+        /// A small trend line under the note, with a dot at now.
+        var spark: (values: [Double], nowIndex: Int)? = nil
         var id: String { title }
     }
 
@@ -871,27 +939,48 @@ struct TodayDetailsView: View {
         let day = forecast.day()
         let tz = forecast.timeZone
         var list: [Tile] = []
-        func add(_ title: String, _ value: String?, _ image: String, note: String = "", trend: String? = nil) {
-            if let value { list.append(Tile(title: title, value: value, systemImage: image, note: note, trendImage: trend)) }
+        func add(_ title: String, _ value: String?, _ image: String, note: String = "", trend: String? = nil,
+                 spark: (values: [Double], nowIndex: Int)? = nil) {
+            if let value { list.append(Tile(title: title, value: value, systemImage: image, note: note, trendImage: trend, spark: spark)) }
         }
+        // The next 24 hours as the hourly list shows them, starting with the Now card's numbers.
+        let shown = forecast.hoursStartingNow(count: 24)
+        func line(_ v: (HourlyForecast) -> Double?) -> (values: [Double], nowIndex: Int)? {
+            let values = shown.compactMap(v)
+            return values.count >= 3 ? (values, 0) : nil
+        }
+        // Feels like, the same number as the Now card, and where it goes over the next 12 hours.
+        add("Feels like", WeatherFormat.temperature(now.feelsLike), "thermometer.medium",
+            note: forecast.feelsLikeNote(hours: shown, hourText: { TimeText.hour($0, tz) }),
+            spark: line { $0.feelsLike ?? $0.temperature })
         // The rest of today's hours, for when to wear sunscreen.
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = tz
         let restOfToday = forecast.upcomingHours(count: 24).filter { calendar.isDate($0.time, inSameDayAs: Date()) }
-        add("UV index", WeatherFormat.uvLevel(hour?.uvIndex), "sun.max.fill",
-            note: DetailNotes.uv(hours: restOfToday, hourText: { TimeText.hour($0, tz) }))
-        if let gusts = now.windGusts ?? hour?.windGusts {
-            var text = WeatherFormat.wind(gusts)
-            if let dir = WeatherFormat.compass(now.windDirection) { text = "\(dir), \(text)" }
-            add("Gusts", text, "wind", note: DetailNotes.gusts(gusts: gusts, wind: now.windSpeed))
+        // Wind with its gusts, and the gusts over the next 24 hours.
+        if let wind = now.windSpeed ?? hour?.windSpeed {
+            var text = WeatherFormat.wind(wind)
+            if let dir = WeatherFormat.compass(now.windDirection ?? hour?.windDirection) { text = "\(dir) \(text)" }
+            var note = ""
+            if let gusts = now.windGusts ?? hour?.windGusts {
+                note = "Gusts \(WeatherFormat.wind(gusts))."
+                if gusts >= 40 { note += " " + DetailNotes.gusts(gusts: gusts, wind: nil).trimmingCharacters(in: .whitespaces) }
+            }
+            add("Wind", text, "wind", note: note, spark: line { $0.windGusts ?? $0.windSpeed })
         }
+        // Pressure with how much it moved in 3 hours, over the last and next 12 hours.
         let trend = forecast.pressureTrend()
+        let change = forecast.pressureChange()
         add("Pressure", WeatherFormat.pressure(now.pressure ?? hour?.pressure), "gauge.with.dots.needle.33percent",
-            note: trend?.note ?? "", trend: trend?.symbolName)
+            note: change.map { PressureTrend.label(change: $0) + ". " + PressureTrend.from(change: $0).advice } ?? trend?.note ?? "",
+            trend: trend?.symbolName,
+            spark: forecast.series({ $0.pressure }, back: 12, ahead: 12))
         if let humidity = now.humidity ?? hour?.humidity {
             add("Humidity", WeatherFormat.percent(humidity), "humidity.fill",
                 note: DetailNotes.humidity(dewPoint: hour?.dewPoint))
         }
+        add("UV index", WeatherFormat.uvLevel(hour?.uvIndex), "sun.max.fill",
+            note: DetailNotes.uv(hours: restOfToday, hourText: { TimeText.hour($0, tz) }))
         if let km = hour?.visibility.map({ $0 / 1000 }) {
             add("Visibility", WeatherFormat.distance(km), "eye", note: DetailNotes.visibility(km: km))
         }
@@ -960,6 +1049,12 @@ struct TodayDetailsView: View {
                             .foregroundStyle(.white.opacity(0.8))
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let spark = tile.spark {
+                        Spacer(minLength: 2)
+                        Sparkline(values: spark.values, nowIndex: spark.nowIndex)
+                            .frame(height: 26)
+                            .padding(.top, 2)
+                    }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -969,6 +1064,49 @@ struct TodayDetailsView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// A small trend line for a detail tile: gold line over a soft fill, a dot at now, and the
+/// hours before now (pressure) drawn fainter.
+struct Sparkline: View {
+    let values: [Double]
+    var nowIndex: Int = 0
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard values.count >= 2, let lo = values.min(), let hi = values.max() else { return }
+            let span = max(hi - lo, 0.0001)
+            let inset: CGFloat = 3
+            func point(_ i: Int) -> CGPoint {
+                let x = inset + (size.width - 2 * inset) * CGFloat(i) / CGFloat(values.count - 1)
+                let y = inset + (size.height - 2 * inset) * CGFloat(1 - (values[i] - lo) / span)
+                return CGPoint(x: x, y: y)
+            }
+            var path = Path()
+            path.move(to: point(0))
+            for i in 1..<values.count { path.addLine(to: point(i)) }
+            var fill = path
+            fill.addLine(to: CGPoint(x: point(values.count - 1).x, y: size.height))
+            fill.addLine(to: CGPoint(x: point(0).x, y: size.height))
+            fill.closeSubpath()
+            ctx.fill(fill, with: .linearGradient(Gradient(colors: [Brand.gold.opacity(0.28), Brand.gold.opacity(0)]),
+                                                 startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            let split = min(max(nowIndex, 0), values.count - 1)
+            if split > 0 {
+                var past = Path()
+                past.move(to: point(0))
+                for i in 1...split { past.addLine(to: point(i)) }
+                ctx.stroke(past, with: .color(.white.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            }
+            var ahead = Path()
+            ahead.move(to: point(split))
+            if split < values.count - 1 { for i in (split + 1)..<values.count { ahead.addLine(to: point(i)) } }
+            ctx.stroke(ahead, with: .color(Brand.gold), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            let p = point(split)
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(.white))
+        }
+        .accessibilityHidden(true)
     }
 }
 

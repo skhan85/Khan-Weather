@@ -2,10 +2,10 @@ import Foundation
 
 /// "Rain starting in about 20 min" style summary of the next two hours.
 public struct Nowcast: Equatable, Sendable {
-    public enum Kind: String, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case rain, snow, mixed
 
-        var noun: String {
+        public var noun: String {
             switch self {
             case .rain: return "Rain"
             case .snow: return "Snow"
@@ -69,6 +69,14 @@ public struct Nowcast: Equatable, Sendable {
         case .rain: return .rain
         case .snow: return .snow
         case .mixed: return .mixed
+        }
+    }
+
+    /// Minutes until the change, nil while it rains or snows on through the window.
+    public var minutesUntilChange: Int? {
+        switch change {
+        case .starting(let m), .stopping(let m), .heavier(let m): return m
+        case .continuing: return nil
         }
     }
 
@@ -245,6 +253,16 @@ public extension Forecast {
     /// Below this many mm an hour, rain is drizzle (the Now card's own line).
     static let drizzleRate = 0.5
 
+    /// When rain or snow starts within a wet 15-minute slot: the radar's 6-minute frame when its
+    /// first echo falls inside the slot, otherwise the slot's start. "Rain starting in about 40 min"
+    /// rather than 45 when the echo reaches the spot at :40.
+    func startTime(of slot: PrecipitationSlot, after now: Date) -> Date {
+        if let echo = nowcastEvidence?.radarFirstEcho, echo >= slot.time, echo < slot.time.addingTimeInterval(900), echo > now {
+            return echo
+        }
+        return slot.time
+    }
+
     /// What precipitation is doing over the next two hours, or nil when it stays dry
     /// (or the 15-minute data is missing or stale).
     func nowcast(at now: Date = Date()) -> Nowcast? {
@@ -269,7 +287,7 @@ public extension Forecast {
         guard let start = slots.firstIndex(where: { $0.isWet }) else { return nil }
         let run = slots[start...].prefix { $0.isWet }
         return Nowcast(kind: Nowcast.kind(of: run),
-                       change: .starting(minutes: Nowcast.minutes(from: now, to: slots[start].time)))
+                       change: .starting(minutes: Nowcast.minutes(from: now, to: startTime(of: slots[start], after: now))))
     }
 }
 

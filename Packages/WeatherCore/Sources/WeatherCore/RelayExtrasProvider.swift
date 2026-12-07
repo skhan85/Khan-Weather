@@ -277,14 +277,28 @@ public extension Forecast {
     /// `radarNow` is the checked reading over the spot (`ECCCRadarProvider.now`). When it is dry but the
     /// relay's extrapolation says it's coming down right now, the relay is carrying an echo the check threw
     /// out (one bright pixel), and is ignored.
-    func applyingRadarNowcast(_ nc: RelayNowcast?, radarNow: RadarNow? = nil) -> Forecast {
-        guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return self }
+    func applyingRadarNowcast(_ nc: RelayNowcast?, radarNow: RadarNow? = nil, now: Date = Date()) -> Forecast {
+        // Note what the models and the radar each say before they're merged (chips under Next 2 hours).
+        var noted = self
+        var evidence = NowcastEvidence.models(minutely, from: now)
+        let windowEnd = now.addingTimeInterval(Self.nowcastWindow)
+        if let nc, !nc.slots.isEmpty {
+            evidence.radarSource = nc.source ?? "Radar"
+            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
+        }
+        noted.nowcastEvidence = evidence
+        guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return noted }
         if let radarNow, !radarNow.isPrecipitating {
             let t = radarNow.time.timeIntervalSince1970
             let atFrame = nc.slots.filter { abs($0.epoch - t) <= 600 }
-            if atFrame.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= 0.5 }) { return self }
+            if atFrame.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= 0.5 }) {
+                // The checked reading over the spot is dry: the extrapolation's echo now is one the
+                // check threw out, so the chip only counts its echoes from 10 minutes on.
+                noted.nowcastEvidence?.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now.addingTimeInterval(600), until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
+                return noted
+            }
         }
-        var copy = self
+        var copy = noted
         let temp = current.temperature
         let rh = current.humidity ?? 100
         let startEpoch = minutely[0].time.timeIntervalSince1970
