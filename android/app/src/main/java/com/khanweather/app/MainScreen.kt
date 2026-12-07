@@ -100,9 +100,11 @@ fun ForecastList(
             Section(null, null) { LabelLine(bIcon, b.text) }
         }
         NowCard(forecast, placeName, isSavedPlace, today,
-            listOfNotNull(Outlook.text(forecast, hourText = hourText), Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null },
+            Outlook.headline(forecast, hourText = hourText),
             WhatToWear.tip(forecast.current, forecast.hoursStartingNow(count = 13).drop(1), hourText = hourText),
-            vsNormal, vsYesterday, ownReport, onReport, onUndoReport, alerts)
+            vsNormal, vsYesterday, ownReport, onReport, onUndoReport, alerts,
+            trend = listOfNotNull(Outlook.text(forecast, hourText = hourText).takeIf { it != Outlook.headline(forecast, hourText = hourText) },
+                Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null })
         Spacer(Modifier.height(14.dp))
 
         forecast.nowcast()?.let { n ->
@@ -206,6 +208,8 @@ fun NowCard(
     outlook: String?, wear: String?, vsNormal: Pair<String, Int>?, vsYesterday: Pair<String, Int>?,
     ownReport: ConditionReport? = null, onReport: ((ReportKind) -> Unit)? = null, onUndoReport: () -> Unit = {},
     alerts: List<WeatherAlert> = emptyList(),
+    /** The temperature outlook (and driest window), under the pill when the pill says something else. */
+    trend: String? = null,
 ) {
     // CI screenshots: `--ez showReportSheet true` opens the picker.
     var picking by remember { mutableStateOf(onReport != null && Prefs.prefs.getBoolean("showReportSheet", false)) }
@@ -316,6 +320,7 @@ fun NowCard(
                     tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
             }
             if (expanded) {
+                if (trend != null) LabelLine(Icons.Filled.Thermostat, trend)
                 if (wear != null && outlook != null) LabelLine(Icons.Filled.Checkroom, wear)
                 val comparisons = listOfNotNull(vsNormal, vsYesterday)
                 comparisons.firstOrNull()?.let { first ->

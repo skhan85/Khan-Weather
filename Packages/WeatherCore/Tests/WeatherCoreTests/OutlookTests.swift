@@ -120,7 +120,9 @@ final class OutlookTests: XCTestCase {
         XCTAssertEqual(f.displayDay(at: now)?.low ?? 99, 0.1, accuracy: 0.01)
         let elevenPM = f.hoursStartingNow(from: now, count: 24).first { $0.time == local(23) }
         XCTAssertEqual(elevenPM.map { WeatherFormat.temperature($0.temperature) }, "1°")
-        XCTAssertEqual(Outlook.text(f, at: now, hourText: hourText), "Cooling to 1° by 11 pm.")
+        // Tonight's coldest hour (0.6° at 1 am) is lowered to the card's low (0.1°), so the sentence,
+        // the curve and "L: 0°" all say 0°, first reached at 12 am.
+        XCTAssertEqual(Outlook.text(f, at: now, hourText: hourText), "Cooling to a low of 0° by 12 am.")
     }
 
     func testWarmingNightWithAllowanceDoesNotSayCooling() {
@@ -131,6 +133,49 @@ final class OutlookTests: XCTestCase {
         let now = local(21).addingTimeInterval(15 * 60)
         f.current.time = now
         XCTAssertEqual(Outlook.text(f, at: now, hourText: hourText), "Warming to 16° by 9 am.")
+    }
+
+    // 7 Dec 2026: 13° at midnight (mild air ahead of a front), then about 5° all day. The calendar
+    // day's high was 14° (13° + allowance), and "H: 14°" next to 4° read as wrong; it's the
+    // daytime high now, and tonight's coldest hour meets the low so the sentence agrees with "L:".
+    private let frontDay: [Double] = [13, 12, 10, 8, 6.5, 5.5, 5, 5, 5, 5.2, 5.3, 5.4, 5.3, 5, 4.5, 4, 3, 2.5,
+                                      2, 1.5, 1.2, 1, 0.8, 0.6, 0, -0.3, -0.5, -0.2, 0.2, 1, 1.5, 2, 2.5]
+
+    func testWarmNightBeforeAFrontIsNotTodaysHigh() {
+        var f = forecast(startHour: 0, temps: frontDay, high: 14, low: -1)
+        f.extremesIncludePeak = true
+        let nine = local(9).addingTimeInterval(21 * 60)
+        f.current.time = nine
+        f.current.temperature = 5
+        XCTAssertEqual(f.displayDay(at: nine)?.high ?? 99, 6.3, accuracy: 0.01, "daytime high, not midnight's")
+        XCTAssertEqual(f.displayDay(at: nine)?.low ?? 99, -1, accuracy: 0.01)
+        let curve = f.hoursStartingNow(from: nine, count: 24)
+        XCTAssertEqual(curve.map { Int($0.temperature.rounded()) }.max(), 6, "curve reaches the high")
+        XCTAssertEqual(curve.map(\.temperature).min() ?? 99, -1, accuracy: 0.01, "curve reaches the low")
+        // The cool-down is followed to tonight's low, not cut off at 3 am.
+        XCTAssertEqual(Outlook.text(f, at: nine, hourText: hourText), "Cooling to a low of -1° by 1 am.")
+    }
+
+    func testHeadlineRainSpellWithTimes() {
+        let probs: [Double] = [0, 60, 70, 45, 10, 0, 0, 0, 0, 0, 0, 0]
+        let next = probs.enumerated().map { i, p in
+            HourlyForecast(time: local(11 + i), temperature: 5, precipitationProbability: p, condition: .overcast)
+        }
+        XCTAssertEqual(Outlook.wetSpell(next, hourText: hourText), "Rain likely from 12 pm to 3 pm.")
+    }
+
+    func testHeadlineGusts() {
+        var next = (0..<12).map { HourlyForecast(time: local(11 + $0), temperature: 5, condition: .overcast) }
+        for i in next.indices { next[i].windGusts = i == 4 ? 65 : 30 }
+        let calm = CurrentConditions(time: local(10), temperature: 5, feelsLike: 2, feelsLikeKind: .apparent,
+                                     condition: .overcast, isDay: true)
+        XCTAssertEqual(Outlook.gusts(now: calm, next: next, hourText: hourText), "Gusts up to 65 km/h around 3 pm.")
+        var windy = calm
+        windy.windGusts = 55
+        for i in next.indices { next[i].windGusts = 40 }
+        XCTAssertEqual(Outlook.gusts(now: windy, next: next, hourText: hourText), "Windy now, gusts up to 55 km/h.")
+        windy.windGusts = 30
+        XCTAssertNil(Outlook.gusts(now: windy, next: next, hourText: hourText))
     }
 }
 

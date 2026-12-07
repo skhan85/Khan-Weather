@@ -373,7 +373,7 @@ public struct Forecast: Equatable, Codable, Sendable {
         for day in displayDaily(at: date) {
             let dayHours = self.hours(on: day)
             let dayTimes = Set(dayHours.map(\.time))
-            if let peak = dayHours.max(by: { $0.temperature < $1.temperature }),
+            if let peak = highHours(on: day).max(by: { $0.temperature < $1.temperature }),
                let idx = out.firstIndex(where: { $0.time == peak.time }), !isLockedNow(idx) {
                 let delta = day.high - out[idx].temperature
                 if delta > 0 && delta <= 2.5 {
@@ -391,6 +391,26 @@ public struct Forecast: Equatable, Codable, Sendable {
                 }
             }
         }
+        // The same for tonight's low: the coldest hour tonight meets the low on the Now card, so
+        // "Cooling to a low of -1° by 6 am" and the curve agree with "L: -1°" (Saad, 2026-12-07).
+        let tonight = tonightHours(from: date)
+        let tonightTimes = Set(tonight.map(\.time))
+        if let low = displayDay(at: date)?.low,
+           let trough = tonight.min(by: { $0.temperature < $1.temperature }),
+           let idx = out.firstIndex(where: { $0.time == trough.time }), !isLockedNow(idx) {
+            // Only the between-hours allowance; a low pulled down by a cold reading now stays off the curve.
+            let delta = out[idx].temperature - low
+            if delta > 0 && delta <= ModelBlend.lowAllowance + 0.5 {
+                for (offset, share) in Self.peakLiftShares {
+                    let j = idx + offset
+                    guard out.indices.contains(j), tonightTimes.contains(out[j].time), !isLockedNow(j),
+                          offset == 0 || !extremes.contains(out[j].time) else { continue }
+                    out[j].temperature -= delta * share
+                    out[j].feelsLike = out[j].feelsLike.map { $0 - delta * share }
+                }
+                out[idx].temperature = low
+            }
+        }
         return out
     }
 
@@ -406,6 +426,9 @@ public struct Forecast: Equatable, Codable, Sendable {
         var out = Set<Date>()
         for hours in byDay.values {
             if let hi = hours.max(by: { $0.temperature < $1.temperature }) { out.insert(hi.time) }
+            if let hi = Self.highSubset(hours, calendar: calendar).max(by: { $0.temperature < $1.temperature }) {
+                out.insert(hi.time)
+            }
             if let lo = hours.min(by: { $0.temperature < $1.temperature }) { out.insert(lo.time) }
         }
         if let coldestTonight = tonightHours(from: date).min(by: { $0.temperature < $1.temperature }) {
@@ -505,6 +528,14 @@ public struct Forecast: Equatable, Codable, Sendable {
     public func displayDaily(at date: Date = Date()) -> [DailyForecast] {
         guard let todayIndex = todayIndex(at: date) else { return daily }
         var rows = daily
+        // A mild night left over from yesterday isn't the day's high (see `highHours`).
+        for i in rows.indices {
+            let all = hours(on: rows[i])
+            let daytime = highHours(on: rows[i])
+            guard daytime.count < all.count, let warmest = daytime.map(\.temperature).max() else { continue }
+            let allowance = extremesIncludePeak == true ? ModelBlend.highAllowance : 0
+            rows[i].high = min(rows[i].high, warmest + allowance)
+        }
         if let tonight = tonightLow(from: date) {
             let allowance = extremesIncludePeak == true ? ModelBlend.lowAllowance : 0
             var low = tonight - allowance
@@ -615,6 +646,27 @@ public extension Forecast {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return hourly.filter { calendar.isDate($0.time, inSameDayAs: day.date) }
+    }
+
+    /// Daytime starts here for `highHours`.
+    static let daytimeStartHour = 6
+
+    /// The hours a day's high is read from: all of them, except when the hours before 6 am were
+    /// warmer than all of the daytime (mild air left over from yesterday ahead of a cold front).
+    /// Then the high is the daytime high, as other apps show it: on 7 Dec 2026 it was 13° at
+    /// midnight and 5° all day, and "H: 14°" read as wrong (Saad).
+    func highHours(on day: DailyForecast) -> [HourlyForecast] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return Self.highSubset(hours(on: day), calendar: calendar)
+    }
+
+    static func highSubset(_ hours: [HourlyForecast], calendar: Calendar) -> [HourlyForecast] {
+        let daytime = hours.filter { calendar.component(.hour, from: $0.time) >= daytimeStartHour }
+        let night = hours.filter { calendar.component(.hour, from: $0.time) < daytimeStartHour }
+        guard let dayMax = daytime.map(\.temperature).max(),
+              let nightMax = night.map(\.temperature).max(), nightMax > dayMax + 0.5 else { return hours }
+        return daytime
     }
 }
 
