@@ -51,7 +51,33 @@ sealed class PressureTrend {
             Steady -> "Steady over the last 3 hours."
         }
 
+    /** What the trend usually means, without repeating the direction. */
+    val advice: String
+        get() = when (this) {
+            is Rising -> if (fast) "Clearing, often windy." else "Weather usually settles."
+            is Falling -> if (fast) "A storm may be coming." else "Clouds or rain may be on the way."
+            Steady -> "Little change on the way."
+        }
+
     companion object {
+        /** "Rising · +8 hPa in 3 hr", "Steady over 3 hr" for the pressure tile. */
+        fun label(change: Double, unit: PressureUnit = UnitSettings.current.pressure): String {
+            val word = when (from(change)) {
+                is Rising -> "Rising"
+                is Falling -> "Falling"
+                Steady -> return "Steady over 3 hr"
+            }
+            val v = unit.convert(1013.25 + change) - unit.convert(1013.25)
+            val sign = if (v >= 0) "+" else "-"
+            val a = abs(v)
+            val amount = when (unit) {
+                PressureUnit.hPa, PressureUnit.mb -> "${Math.round(a)} ${unit.label}"
+                PressureUnit.kPa -> String.format(java.util.Locale.US, "%.1f kPa", a)
+                PressureUnit.inHg -> String.format(java.util.Locale.US, "%.2f inHg", a)
+            }
+            return "$word · $sign$amount in 3 hr"
+        }
+
         fun from(change: Double): PressureTrend {
             if (abs(change) < 1) return Steady
             val fast = abs(change) >= 3
@@ -61,13 +87,47 @@ sealed class PressureTrend {
 }
 
 /** The model's sea-level pressure now against 3 hours ago. */
-fun Forecast.pressureTrend(date: Epoch = nowEpoch()): PressureTrend? {
+fun Forecast.pressureTrend(date: Epoch = nowEpoch()): PressureTrend? = pressureChange(date)?.let { PressureTrend.from(it) }
+
+/** Change in sea-level pressure over the last 3 hours, hPa (+ rising). */
+fun Forecast.pressureChange(date: Epoch = nowEpoch()): Double? {
     val now = hour(date) ?: return null
     val p = now.pressure ?: return null
     val pool = hourly + (recentHours ?: emptyList())
     val target = now.time - 3 * 3600
     val past = pool.firstOrNull { abs(it.time - target) < 60 && it.pressure != null }?.pressure ?: return null
-    return PressureTrend.from(p - past)
+    return p - past
+}
+
+/** Hourly values from [back] hours ago to [ahead] hours on, for a tile's trend line, with the index of now. */
+fun Forecast.series(back: Int = 0, ahead: Int = 24, date: Epoch = nowEpoch(), value: (HourlyForecast) -> Double?): Pair<List<Double>, Int>? {
+    val byTime = LinkedHashMap<Double, HourlyForecast>()
+    for (h in recentHours ?: emptyList()) byTime[h.time] = h
+    for (h in hourly) byTime[h.time] = h
+    val now = hour(date) ?: return null
+    val start = now.time - back * 3600.0
+    val end = now.time + ahead * 3600.0
+    val values = mutableListOf<Double>()
+    var nowIndex = 0
+    for (h in byTime.values.filter { it.time >= start && it.time < end }.sortedBy { it.time }) {
+        val v = value(h) ?: continue
+        if (h.time <= now.time) nowIndex = values.size
+        values += v
+    }
+    return if (values.size >= 3) values to nowIndex else null
+}
+
+/** "Down to -6° by 7 am", "Up to 4° by 2 pm" or "About the same" over the next 12 shown hours. */
+fun feelsLikeNote(hours: List<HourlyForecast>, hourText: (Epoch) -> String): String {
+    val next = hours.take(13)
+    val first = next.firstOrNull() ?: return ""
+    val now = first.feelsLike ?: first.temperature
+    val pairs = next.map { it.time to (it.feelsLike ?: it.temperature) }
+    val low = pairs.minByOrNull { it.second }!!
+    val high = pairs.maxByOrNull { it.second }!!
+    if (low.second <= now - 2) return "Down to ${WeatherFormat.temperature(low.second)} by ${hourText(low.first)}."
+    if (high.second >= now + 2) return "Up to ${WeatherFormat.temperature(high.second)} by ${hourText(high.first)}."
+    return "About the same for the next 12 hours."
 }
 
 /** Rain (mm) and snow (cm) over the next `days` displayed days, starting today. */

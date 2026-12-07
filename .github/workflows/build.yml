@@ -209,6 +209,19 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-design-preview.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 2
+            # Customize weather screen: the sheet, then a layout with Next 2 hours and Today's details
+            # moved up under Now (launch arguments stand in for the saved order).
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -customizeScreen YES
+            sleep 30
+            xcrun simctl io "$udid" screenshot "shots/${label}-customize.png"
+            xcrun simctl terminate "$udid" "$BUNDLE" || true
+            sleep 2
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES \
+              -homeCardOrder nextTwoHours,details -homeCardsHidden todayTonight,hourly
+            sleep 40
+            xcrun simctl io "$udid" screenshot "shots/${label}-custom-layout.png"
+            xcrun simctl terminate "$udid" "$BUNDLE" || true
+            sleep 2
             xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES -radarScreen
             sleep 25
             xcrun simctl io "$udid" screenshot "shots/${label}-radar-card.png"

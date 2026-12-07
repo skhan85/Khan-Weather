@@ -219,11 +219,22 @@ object WeatherLoader {
      * down right now, the relay is carrying an echo the check threw out (one bright pixel), so the
      * relay is ignored.
      */
-    fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null): Forecast {
-        if (nc == null || nc.slots.isEmpty() || minutely.isEmpty()) return this
+    fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null, now: Epoch = nowEpoch()): Forecast {
+        // Note what the models and the radar each say before they're merged (chips under Next 2 hours).
+        fun firstEcho(nc: RelayNowcast, from: Epoch): Epoch? = nc.slots
+            .filter { it.epoch >= from - 300 && it.epoch < now + nowcastWindow }
+            .sortedBy { it.epoch }
+            .firstOrNull { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= NowcastEvidence.echoFloor }?.epoch
+        var evidence = NowcastEvidence.models(minutely, now)
+        if (nc != null && nc.slots.isNotEmpty()) evidence = evidence.copy(radarSource = nc.source ?: "Radar", radarFirstEcho = firstEcho(nc, now))
+        val noted = copy(nowcastEvidence = evidence)
+        if (nc == null || nc.slots.isEmpty() || minutely.isEmpty()) return noted
         if (radarNow != null && !radarNow.isPrecipitating) {
             val atFrame = nc.slots.filter { kotlin.math.abs(it.epoch - radarNow.time) <= 600.0 }
-            if (atFrame.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= 0.5 }) return this
+            if (atFrame.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= 0.5 }) {
+                // The checked reading over the spot is dry, so the chip counts echoes from 10 minutes on.
+                return noted.copy(nowcastEvidence = evidence.copy(radarFirstEcho = firstEcho(nc, now + 600)))
+            }
         }
         val temp = current.temperature
         val rh = current.humidity ?: 100.0
@@ -257,7 +268,7 @@ object WeatherLoader {
             val total = maxOf(slot.precipitation, rain + snow)
             slot.copy(precipitation = total, rain = rain, snowfall = snow)
         }
-        return copy(minutely = merged)
+        return noted.copy(minutely = merged)
     }
 
 

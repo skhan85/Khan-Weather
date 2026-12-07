@@ -17,6 +17,15 @@ data class Nowcast(val kind: Kind, val change: Change) {
         data class Heavier(val minutes: Int) : Change()
     }
 
+    /** Minutes until the change, null while it rains or snows on through the window. */
+    val minutesUntilChange: Int?
+        get() = when (val c = change) {
+            is Change.Starting -> c.minutes
+            is Change.Stopping -> c.minutes
+            is Change.Heavier -> c.minutes
+            Change.Continuing -> null
+        }
+
     val text: String
         get() = when (val c = change) {
             is Change.Starting -> "${kind.noun} starting in about ${duration(c.minutes)}"
@@ -220,7 +229,16 @@ fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
     val start = slots.indexOfFirst { it.isWet }
     if (start < 0) return null
     val run = slots.drop(start).takeWhile { it.isWet }
-    return Nowcast(Nowcast.kind(run), Nowcast.Change.Starting(Nowcast.minutes(now, slots[start].time)))
+    return Nowcast(Nowcast.kind(run), Nowcast.Change.Starting(Nowcast.minutes(now, startTime(slots[start], now))))
+}
+
+/**
+ * When rain or snow starts within a wet 15-minute slot: the radar's 6-minute frame when its first
+ * echo falls inside the slot, otherwise the slot's start (same as iOS `startTime(of:after:)`).
+ */
+fun Forecast.startTime(slot: PrecipitationSlot, now: Epoch): Epoch {
+    val echo = nowcastEvidence?.radarFirstEcho
+    return if (echo != null && echo >= slot.time && echo < slot.time + 900 && echo > now) echo else slot.time
 }
 
 /** When a "rain starting soon" notification is worth sending. */

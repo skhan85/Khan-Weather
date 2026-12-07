@@ -111,6 +111,9 @@ fun Forecast.applyingReports(reports: List<ConditionReport>, now: Epoch = nowEpo
     copy.current.condition = report.kind.condition
     copy.observation?.conditionText = report.kind.conditionText
     if (!report.kind.isWet || report.kind == ReportKind.thunderstorm) copy.radar = null
+    copy.nowcastEvidence = (copy.nowcastEvidence ?: NowcastEvidence()).copy(
+        reportText = report.kind.conditionText, reportTime = report.time,
+        reportMine = report.mine, reportWet = report.kind.isWet)
     val minutes = kotlin.math.max(0, kotlin.math.round((now - report.time) / 60).toInt())
     val ago = if (minutes < 1) "just now" else "$minutes min ago"
     copy.skySource = if (report.mine) "your report, $ago" else {

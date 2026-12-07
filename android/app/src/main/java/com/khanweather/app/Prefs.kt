@@ -82,6 +82,13 @@ object Prefs {
     var showAirQuality: Boolean
         get() = sp.getBoolean("showAirQuality", true)
         set(v) = sp.edit().putBoolean("showAirQuality", v).apply()
+    /** Customize weather screen: card order and hidden cards (comma lists of `HomeCard` names). */
+    var homeCardOrder: String
+        get() = sp.getString("homeCardOrder", "") ?: ""
+        set(v) = sp.edit().putString("homeCardOrder", v).apply()
+    var homeCardsHidden: String
+        get() = sp.getString("homeCardsHidden", "") ?: ""
+        set(v) = sp.edit().putString("homeCardsHidden", v).apply()
     var hyperlocal: Boolean
         get() = sp.getBoolean("useHyperlocalPWS", ObservationSource.hyperlocalDefault)
         set(v) = sp.edit().putBoolean("useHyperlocalPWS", v).apply()

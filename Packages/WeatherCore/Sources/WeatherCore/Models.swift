@@ -296,6 +296,9 @@ public struct Forecast: Equatable, Codable, Sendable {
     /// True when the daily highs and lows include `ModelBlend.highAllowance` / `lowAllowance` for
     /// the peak that falls between hours, so tonight's low gets the same allowance.
     public var extremesIncludePeak: Bool?
+    /// What radar, the models and reports each said about the next two hours, before merging
+    /// (the chips under Next 2 hours). nil on copies saved before it existed.
+    public var nowcastEvidence: NowcastEvidence?
 
     public init(location: Coordinate, timeZoneIdentifier: String, current: CurrentConditions,
                 hourly: [HourlyForecast], daily: [DailyForecast], source: String, fetchedAt: Date,

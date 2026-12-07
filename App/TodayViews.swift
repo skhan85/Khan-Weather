@@ -143,8 +143,29 @@ struct SunArcView: View {
 /// Next two hours in 15-minute bars, under the same "Rain starting in about 20 min" line the
 /// Now card and the notification use (both read `Forecast.nowcastSlots`).
 struct NextTwoHoursView: View {
-    let nowcast: Nowcast
+    /// nil when it stays dry; `dryText` then has the line.
+    let nowcast: Nowcast?
     let slots: [PrecipitationSlot]
+    var dryText: String? = nil
+    /// What radar, the models, stations and reports each say.
+    var chips: [NowcastChip] = []
+    var timeZone: TimeZone = .current
+    /// Fixed time for previews.
+    var now: Date = Date()
+
+    private var headline: String { nowcast?.text ?? dryText ?? "Dry for at least the next 2 hours" }
+
+    /// The clock time of the change: "Dry until about 10:45 am", "Ends around 11:10 am".
+    private var clockLine: String? {
+        guard let nowcast, let m = nowcast.minutesUntilChange else { return nil }
+        let t = TimeText.time(now.addingTimeInterval(Double(m) * 60), timeZone)
+        switch nowcast.change {
+        case .starting: return "Dry until about \(t)"
+        case .stopping: return "\(nowcast.kind.noun) ends around \(t), then dry"
+        case .heavier: return "Heavier rain from about \(t)"
+        case .continuing: return nil
+        }
+    }
 
     /// mm per 15 minutes at which a bar is full height (about 4 mm/h, heavy rain).
     private static let full = 1.0
@@ -168,13 +189,30 @@ struct NextTwoHoursView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
-                Text(nowcast.text).font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline).font(.headline)
+                    if let clockLine {
+                        Text(clockLine)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
             } icon: {
-                let symbol = nowcast.kind == .snow ? "cloud.snow.fill"
-                    : nowcast.kind == .mixed ? "cloud.sleet.fill" : "cloud.rain.fill"
+                let symbol = nowcast == nil ? "checkmark.circle.fill" : nowcast?.kind == .snow ? "cloud.snow.fill"
+                    : nowcast?.kind == .mixed ? "cloud.sleet.fill" : "cloud.rain.fill"
                 Image(systemName: symbol)
                     .foregroundStyle(Brand.gold)
             }
+            if !chips.isEmpty { SourceChips(chips: chips) }
+            if nowcast != nil { bars }
+        }
+        .foregroundStyle(.white)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([headline, clockLine].compactMap { $0 } + chips.map { "\($0.source.rawValue): \($0.value)" }).joined(separator: ". "))
+    }
+
+    @ViewBuilder private var bars: some View {
             let midTime = slots.count > 4 ? slots[slots.count / 2].time : Date().addingTimeInterval(3600)
             let endTime = slots.last?.time.addingTimeInterval(900) ?? Date().addingTimeInterval(7200)
             let tickLabel: (Date) -> String = { d in
@@ -253,11 +291,49 @@ struct NextTwoHoursView: View {
             .padding(.top, 2)
             .font(.caption2)
             .foregroundStyle(.white.opacity(0.75))
+    }
+}
+
+/// Small boxes under Next 2 hours: what radar, the models, stations and family reports each say.
+/// A gold dot marks the ones that agree with the line above; the others are dimmed.
+struct SourceChips: View {
+    let chips: [NowcastChip]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
+            ForEach(chips) { chip in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(chip.agrees ? Brand.gold : Color.white.opacity(0.35))
+                            .frame(width: 6, height: 6)
+                        Text(chip.source.rawValue)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    Text(chip.value)
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if let detail = chip.detail {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(chip.agrees ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(chip.agrees ? Brand.gold.opacity(0.45) : Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .opacity(chip.agrees ? 1 : 0.8)
+            }
         }
-        .foregroundStyle(.white)
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(nowcast.text)
     }
 }
 
