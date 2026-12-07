@@ -1,5 +1,6 @@
 package com.khanweather.app
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -89,10 +91,6 @@ fun ForecastList(
             val cold = forecast.current.temperature <= 3.0
             hazards = WeatherLoader.relayHazards(forecast.location, storms = storms, cold = cold)
         }
-        for (a in alerts) {
-            AlertCard(a, zone)
-            Spacer(Modifier.height(8.dp))
-        }
         for (b in hazards?.banners().orEmpty()) {
             val bIcon = when (b.kind) {
                 "lightning" -> Icons.Filled.Bolt
@@ -104,7 +102,7 @@ fun ForecastList(
         NowCard(forecast, placeName, isSavedPlace, today,
             listOfNotNull(Outlook.text(forecast, hourText = hourText), Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null },
             WhatToWear.tip(forecast.current, forecast.hoursStartingNow(count = 13).drop(1), hourText = hourText),
-            vsNormal, vsYesterday, ownReport, onReport, onUndoReport)
+            vsNormal, vsYesterday, ownReport, onReport, onUndoReport, alerts)
         Spacer(Modifier.height(14.dp))
 
         forecast.nowcast()?.let { n ->
@@ -196,11 +194,18 @@ fun NoteRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String)
     }
 }
 
+/**
+ * The Now card, compact: an alert strip on top (when there is one), then one row with the icon,
+ * the big temperature and condition / feels / today's high and low, then one sentence in a pill.
+ * Tapping the pill opens the rest (what to wear, against normal and yesterday, humidity and wind,
+ * where the reading came from). Saad liked The Weather Network's layout, 2026-12-07.
+ */
 @Composable
 fun NowCard(
     forecast: Forecast, placeName: String?, isSavedPlace: Boolean, today: DailyForecast?,
     outlook: String?, wear: String?, vsNormal: Pair<String, Int>?, vsYesterday: Pair<String, Int>?,
     ownReport: ConditionReport? = null, onReport: ((ReportKind) -> Unit)? = null, onUndoReport: () -> Unit = {},
+    alerts: List<WeatherAlert> = emptyList(),
 ) {
     // CI screenshots: `--ez showReportSheet true` opens the picker.
     var picking by remember { mutableStateOf(onReport != null && Prefs.prefs.getBoolean("showReportSheet", false)) }
@@ -209,76 +214,157 @@ fun NowCard(
             onReport(it); picking = false
         }
     }
+    var showingAlerts by remember { mutableStateOf(false) }
+    if (showingAlerts && alerts.isNotEmpty()) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showingAlerts = false }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (a in alerts) AlertCard(a, forecast.timeZoneIdentifier, startExpanded = true)
+            }
+        }
+    }
+    // Remembered, so someone who likes the details open keeps them open.
+    var expanded by remember { mutableStateOf(Prefs.prefs.getBoolean("nowCardExpanded", false)) }
     val current = forecast.current
     val observation = forecast.observation
     val feelsFirst = Prefs.feelsLikeFirst
-    val feelsText = if (feelsFirst) "${WeatherFormat.feelsLikeLabel(current.feelsLikeKind)}. Actual ${WeatherFormat.temperature(current.temperature)}"
-    else "${WeatherFormat.feelsLikeLabel(current.feelsLikeKind)} ${WeatherFormat.temperature(current.feelsLike)}"
-    Column(Modifier.heroCard(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (placeName != null) {
-                Icon(if (isSavedPlace) Icons.Filled.Place else Icons.Filled.NearMe, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(placeName, style = style(20.sp, FontWeight.Bold, shadow = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    val feelsLabel = WeatherFormat.feelsLikeLabel(current.feelsLikeKind)
+    val feelsText = when {
+        feelsFirst -> "Actual ${WeatherFormat.temperature(current.temperature)}"
+        feelsLabel == "Feels like" -> "Feels ${WeatherFormat.temperature(current.feelsLike)}"
+        else -> "$feelsLabel ${WeatherFormat.temperature(current.feelsLike)}"
+    }
+    val pillText = outlook ?: wear
+    val shape = RoundedCornerShape(28.dp)
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape)
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))))
+            .border(1.dp, Color.White.copy(alpha = 0.3f), shape)
+            .animateContentSize(),
+    ) {
+        alerts.firstOrNull()?.let { first ->
+            val fill = if (first.risk == WeatherAlert.Risk.unknown && first.kind != WeatherAlert.Kind.warning) Color(0.74f, 0.74f, 0.74f) else alertColour(first)
+            val ink = Color.Black.copy(alpha = 0.85f)
+            Row(
+                Modifier.fillMaxWidth().background(fill).clickable { showingAlerts = true }.padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(when (first.kind) {
+                    WeatherAlert.Kind.warning -> Icons.Filled.Warning
+                    WeatherAlert.Kind.watch -> Icons.Filled.Visibility
+                    WeatherAlert.Kind.advisory -> Icons.Filled.Error
+                    else -> Icons.Filled.Info
+                }, null, tint = ink, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(first.headline, style = style(15.sp, FontWeight.Bold, ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
-            } else Spacer(Modifier.weight(1f))
-            GoldPill("NOW")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(current.condition, current.isDay, 96.dp)
-            Spacer(Modifier.width(16.dp))
-            Column {
-                Text(WeatherFormat.temperature(if (feelsFirst) current.feelsLike else current.temperature),
-                    style = style(76.sp, FontWeight.Bold, shadow = true).copy(lineHeight = 80.sp), maxLines = 1)
-                Text(observation?.conditionText ?: current.condition.description, style = style(20.sp, FontWeight.SemiBold, shadow = true))
-                Text(feelsText, style = style(17.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.9f), shadow = true))
+                if (alerts.size > 1) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("+${alerts.size - 1} more", style = style(12.sp, FontWeight.Bold, ink),
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 2.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.ChevronRight, null, tint = ink, modifier = Modifier.size(20.dp))
             }
         }
-        if (outlook != null) {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.18f))
-                .drawBehind {
-                    drawRoundRect(Gold, Offset(0f, 6.dp.toPx()), Size(4.dp.toPx(), size.height - 12.dp.toPx()), CornerRadius(2.dp.toPx()))
-                }.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(outlook, style = style(17.sp, FontWeight.SemiBold, shadow = true))
-            }
-        }
-        if (wear != null) LabelLine(Icons.Filled.Checkroom, wear)
-        val comparisons = listOfNotNull(vsNormal, vsYesterday)
-        comparisons.firstOrNull()?.let { first ->
-            LabelLine(if (first.second > 0) Icons.Filled.WbSunny else if (first.second < 0) Icons.Filled.AcUnit else Icons.Filled.Thermostat,
-                comparisons.joinToString(" · ") { it.first })
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (today != null) FactChip("${WeatherFormat.temperature(today.high)} / ${WeatherFormat.temperature(today.low)}", Icons.Filled.Thermostat)
-            current.humidity?.let { FactChip(WeatherFormat.percent(it), Icons.Filled.WaterDrop) }
-            current.windSpeed?.let { FactChip(WeatherFormat.wind(it), Icons.Filled.Air) }
-        }
-        val zone = forecast.timeZoneIdentifier
-        val caption = when {
-            observation != null && observation.isLocal ->
-                "Temperature from ${WeatherFormat.readingSource(observation)}, ${TimeText.time(observation.observedAt, zone)}. Sky from ${forecast.skySource ?: "the forecast"}."
-            observation != null || forecast.skySource != null -> "Sky from ${forecast.skySource ?: "the forecast"}. Temperature is the forecast for your spot."
-            else -> "Model estimate (no nearby station)"
-        }
-        Text(caption, style = style(13.sp, color = Color.White.copy(alpha = 0.88f), shadow = true))
-        if (onReport != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.22f))
-                        .border(1.dp, Gold.copy(alpha = 0.7f), RoundedCornerShape(50))
-                        .clickable { picking = true }.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.PanTool, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (placeName != null) {
+                    Icon(if (isSavedPlace) Icons.Filled.Place else Icons.Filled.NearMe, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (ownReport == null) "Wrong Weather Condition?" else "Changed? Report again",
-                        style = style(14.sp, FontWeight.SemiBold, shadow = true))
+                    Text(placeName, style = style(17.sp, FontWeight.Bold, shadow = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f))
+                } else Spacer(Modifier.weight(1f))
+                if (onReport != null) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.22f))
+                            .border(1.dp, Gold.copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .clickable { picking = true }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Icon(Icons.Filled.PanTool, "Wrong weather condition? Report what it's doing", tint = Color.White, modifier = Modifier.size(15.dp)) }
+                    Spacer(Modifier.width(10.dp))
                 }
-                if (ownReport != null) {
-                    Text("Undo", style = style(14.sp, FontWeight.SemiBold, Gold), modifier = Modifier.clickable { onUndoReport() })
+                GoldPill("NOW")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(current.condition, current.isDay, 68.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(WeatherFormat.temperature(if (feelsFirst) current.feelsLike else current.temperature),
+                    style = style(62.sp, FontWeight.Bold, shadow = true).copy(lineHeight = 66.sp), maxLines = 1, softWrap = false)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(observation?.conditionText ?: current.condition.description, style = style(19.sp, FontWeight.SemiBold, shadow = true), maxLines = 2)
+                    Text(feelsText, style = style(15.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.85f), shadow = true), maxLines = 1)
+                    if (today != null) {
+                        Text("H: ${WeatherFormat.temperature(today.high)}  L: ${WeatherFormat.temperature(today.low)}",
+                            style = style(15.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.85f), shadow = true), maxLines = 1)
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.2f))
+                    .clickable {
+                        expanded = !expanded
+                        Prefs.prefs.edit().putBoolean("nowCardExpanded", expanded).apply()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(pillIcon(pillText), null, tint = Gold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(pillText ?: "More about now", style = style(15.sp, FontWeight.SemiBold, shadow = true), modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (expanded) "Show less" else "Show more",
+                    tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+            }
+            if (expanded) {
+                if (wear != null && outlook != null) LabelLine(Icons.Filled.Checkroom, wear)
+                val comparisons = listOfNotNull(vsNormal, vsYesterday)
+                comparisons.firstOrNull()?.let { first ->
+                    LabelLine(if (first.second > 0) Icons.Filled.WbSunny else if (first.second < 0) Icons.Filled.AcUnit else Icons.Filled.Thermostat,
+                        comparisons.joinToString(" · ") { it.first })
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    current.humidity?.let { FactChip(WeatherFormat.percent(it), Icons.Filled.WaterDrop) }
+                    current.windSpeed?.let { FactChip(WeatherFormat.wind(it), Icons.Filled.Air) }
+                }
+                val zone = forecast.timeZoneIdentifier
+                val caption = when {
+                    observation != null && observation.isLocal ->
+                        "Temperature from ${WeatherFormat.readingSource(observation)}, ${TimeText.time(observation.observedAt, zone)}. Sky from ${forecast.skySource ?: "the forecast"}."
+                    observation != null || forecast.skySource != null -> "Sky from ${forecast.skySource ?: "the forecast"}. Temperature is the forecast for your spot."
+                    else -> "Model estimate (no nearby station)"
+                }
+                Text(caption, style = style(13.sp, color = Color.White.copy(alpha = 0.88f), shadow = true))
+                if (onReport != null && ownReport != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.22f))
+                                .border(1.dp, Gold.copy(alpha = 0.7f), RoundedCornerShape(50))
+                                .clickable { picking = true }.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.PanTool, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Changed? Report again", style = style(14.sp, FontWeight.SemiBold, shadow = true))
+                        }
+                        Text("Undo", style = style(14.sp, FontWeight.SemiBold, Gold), modifier = Modifier.clickable { onUndoReport() })
+                    }
                 }
             }
         }
+    }
+}
+
+/** An icon that matches the pill's sentence. */
+private fun pillIcon(text: String?): androidx.compose.ui.graphics.vector.ImageVector {
+    val t = text.orEmpty().lowercase()
+    return when {
+        "thunder" in t -> Icons.Filled.Thunderstorm
+        "snow" in t || "flurr" in t -> Icons.Filled.AcUnit
+        listOf("rain", "drizzle", "shower", "umbrella").any { it in t } -> Icons.Filled.Umbrella
+        "wind" in t || "gust" in t -> Icons.Filled.Air
+        listOf("cool", "low of", "drop", "colder").any { it in t } -> Icons.AutoMirrored.Filled.TrendingDown
+        listOf("warm", "high of", "rising").any { it in t } -> Icons.AutoMirrored.Filled.TrendingUp
+        else -> Icons.Filled.ChatBubble
     }
 }
 

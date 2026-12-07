@@ -127,7 +127,7 @@ struct AlertBanner: View {
         return "\(ago) · \(alert.source)"
     }
 
-    private var icon: String {
+    var icon: String {
         switch alert.kind {
         case .warning: return "exclamationmark.triangle.fill"
         case .watch: return "eye.fill"
@@ -143,6 +143,12 @@ struct AlertBanner: View {
         case .yellow: return Color(red: 1.0, green: 0.82, blue: 0.1)
         case .unknown: return alert.kind == .warning ? Color(red: 1.0, green: 0.55, blue: 0.1) : .gray
         }
+    }
+
+    /// Fill for the strip across the top of the Now card, under dark text: the risk colour, and a
+    /// light grey for statements with no colour.
+    var stripColour: Color {
+        alert.risk == .unknown && alert.kind != .warning ? Color(white: 0.74) : colour
     }
 
     /// Headline colour: the risk colour, lightened where needed so it reads on the dark card.
