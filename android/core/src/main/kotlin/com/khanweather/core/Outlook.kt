@@ -31,10 +31,10 @@ object Outlook {
     private fun isCloudOnly(c: WeatherCondition) =
         c == WeatherCondition.mainlyClear || c == WeatherCondition.partlyCloudy || c == WeatherCondition.mostlyCloudy || c == WeatherCondition.overcast
 
-    fun turningPoint(now: Int, later: List<HourlyForecast>, rising: Boolean): HourlyForecast? {
+    fun turningPoint(now: Int, later: List<HourlyForecast>, rising: Boolean, limit: Int = trendHours): HourlyForecast? {
         var best: HourlyForecast? = null
         var bestShown = now
-        for (hour in later.take(trendHours)) {
+        for (hour in later.take(limit)) {
             val t = shown(hour.temperature)
             if (if (rising) t > bestShown else t < bestShown) {
                 best = hour
@@ -60,7 +60,9 @@ object Outlook {
         // Evening and night: tonight's low matters more than tomorrow afternoon's high.
         overnightLow(forecast, date, nowShown, hourText)?.let { return it }
         val peak = turningPoint(nowShown, later, true)
-        val trough = turningPoint(nowShown, later, false)
+        // A cool-down is followed to the end of tonight, so it reaches the Now card's low.
+        val tonightCount = later.count { it.time <= tonightEnd(date, forecast.cal) }
+        val trough = turningPoint(nowShown, later, false, maxOf(trendHours, tonightCount))
         val warmDelta = peak?.let { shown(it.temperature) - nowShown } ?: 0
         val coolDelta = trough?.let { nowShown - shown(it.temperature) } ?: 0
         val target = if (warmDelta >= coolDelta) peak else trough
@@ -82,6 +84,49 @@ object Outlook {
             .firstOrNull()?.key ?: nowShown
         val typicalHour = near.firstOrNull { shown(it.temperature) == typical } ?: last
         return "Steady around ${WeatherFormat.temperature(typicalHour.temperature)} for the next few hours."
+    }
+
+    const val headlineHours = 12
+    const val windyGustKmh = 50.0
+    const val bigChangeC = 5.0
+
+    /**
+     * The one sentence on the Now card: the most notable thing happening or coming: rain or snow
+     * starting or stopping (radar), rain or snow likely in the next 12 hours (from when to when),
+     * strong gusts, a big change from yesterday, otherwise the temperature outlook (`text`).
+     */
+    fun headline(forecast: Forecast, date: Epoch = nowEpoch(), hourText: (Epoch) -> String): String? {
+        forecast.nowcast(date)?.let { return it.text }
+        val next = forecast.hoursStartingNow(date, headlineHours + 1).drop(1)
+        wetSpell(next, hourText)?.let { return it }
+        gusts(forecast.current, next, hourText)?.let { return it }
+        forecast.changeSinceYesterday(date)?.let { if (kotlin.math.abs(it) >= bigChangeC) return YesterdayComparison.text(it) + "." }
+        return text(forecast, date, hourText)
+    }
+
+    /** "Rain likely from 2 pm to 6 pm." / "Snow likely from 9 pm." */
+    fun wetSpell(next: List<HourlyForecast>, hourText: (Epoch) -> String): String? {
+        val first = next.indexOfFirst { (it.precipitationProbability ?: 0.0) >= 50 }
+        if (first < 0) return null
+        var end = first
+        while (end + 1 < next.size && (next[end + 1].precipitationProbability ?: 0.0) >= 40) end += 1
+        val kind = next[first].precipitationKind.noun.replaceFirstChar { it.uppercase() }
+        val start = hourText(next[first].time)
+        if (end == next.lastIndex) return "$kind likely from $start."
+        return "$kind likely from $start to ${hourText(next[end].time + 3600.0)}."
+    }
+
+    /** "Windy now, gusts up to 60 km/h." / "Gusts up to 65 km/h around 3 pm." */
+    fun gusts(now: CurrentConditions, next: List<HourlyForecast>, hourText: (Epoch) -> String): String? {
+        val strongest = next.filter { it.windGusts != null }.maxByOrNull { it.windGusts!! }
+        val nowGust = now.windGusts ?: 0.0
+        val peak = maxOf(nowGust, strongest?.windGusts ?: 0.0)
+        if (peak < windyGustKmh) return null
+        if (nowGust >= windyGustKmh || (strongest != null && strongest.time == next.firstOrNull()?.time)) {
+            return "Windy now, gusts up to ${WeatherFormat.wind(peak)}."
+        }
+        strongest ?: return null
+        return "Gusts up to ${WeatherFormat.wind(strongest.windGusts)} around ${hourText(strongest.time)}."
     }
 
     /**

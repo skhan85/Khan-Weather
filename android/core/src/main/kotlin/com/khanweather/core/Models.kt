@@ -304,7 +304,7 @@ data class Forecast(
         for (day in displayDaily(date)) {
             val dayHours = hoursOn(day)
             val dayTimes = dayHours.map { it.time }.toSet()
-            val peak = dayHours.maxByOrNull { it.temperature }
+            val peak = highHours(day).maxByOrNull { it.temperature }
             if (peak != null) {
                 val idx = out.indexOfFirst { it.time == peak.time }
                 if (idx >= 0 && !isLockedNow(idx)) {
@@ -324,6 +324,28 @@ data class Forecast(
                 }
             }
         }
+        // The same for tonight's low: the coldest hour tonight meets the Now card's low, so the
+        // sentence and the curve agree with "L: -1°". Only the between-hours allowance.
+        val tonight = tonightHours(date)
+        val tonightTimes = tonight.map { it.time }.toSet()
+        val low = displayDay(date)?.low
+        val trough = tonight.minByOrNull { it.temperature }
+        if (low != null && trough != null) {
+            val idx = out.indexOfFirst { it.time == trough.time }
+            if (idx >= 0 && !isLockedNow(idx)) {
+                val delta = out[idx].temperature - low
+                if (delta > 0 && delta <= ModelBlend.lowAllowance + 0.5) {
+                    for ((offset, share) in PEAK_LIFT_SHARES) {
+                        val j = idx + offset
+                        if (j !in out.indices || out[j].time !in tonightTimes || isLockedNow(j)) continue
+                        if (offset != 0 && out[j].time in extremes) continue
+                        out[j].temperature -= delta * share
+                        out[j].feelsLike = out[j].feelsLike?.let { it - delta * share }
+                    }
+                    out[idx].temperature = low
+                }
+            }
+        }
         return out
     }
 
@@ -337,6 +359,7 @@ data class Forecast(
         val out = mutableSetOf<Epoch>()
         for (hours in byDay.values) {
             hours.maxByOrNull { it.temperature }?.let { out.add(it.time) }
+            highSubset(hours, calendar).maxByOrNull { it.temperature }?.let { out.add(it.time) }
             hours.minByOrNull { it.temperature }?.let { out.add(it.time) }
         }
         tonightHours(date).minByOrNull { it.temperature }?.let { out.add(it.time) }
@@ -402,6 +425,14 @@ data class Forecast(
     fun displayDaily(date: Epoch = nowEpoch()): List<DailyForecast> {
         val todayIndex = todayIndex(date) ?: return daily
         val rows = daily.map { it.copy() }
+        // A mild night left over from yesterday isn't the day's high (see `highHours`).
+        for (i in rows.indices) {
+            val daytime = highHours(rows[i])
+            if (daytime.size >= hoursOn(rows[i]).size) continue
+            val warmest = daytime.maxOfOrNull { it.temperature } ?: continue
+            val allowance = if (extremesIncludePeak == true) ModelBlend.highAllowance else 0.0
+            rows[i].high = min(rows[i].high, warmest + allowance)
+        }
         val tonight = tonightLow(date)
         if (tonight != null) {
             val allowance = if (extremesIncludePeak == true) ModelBlend.lowAllowance else 0.0
@@ -436,6 +467,22 @@ data class Forecast(
         val calendar = cal
         return hourly.filter { calendar.isSameDay(it.time, day.date) }
     }
+
+    /**
+     * The hours a day's high is read from: all of them, except when the hours before 6 am were
+     * warmer than all of the daytime (mild air left over from yesterday ahead of a cold front).
+     * Then the high is the daytime high (7 Dec 2026: 13° at midnight, 5° all day, "H: 14°").
+     */
+    fun highHours(day: DailyForecast): List<HourlyForecast> = highSubset(hoursOn(day), cal)
+
+    private fun highSubset(hours: List<HourlyForecast>, calendar: Cal): List<HourlyForecast> {
+        val daytime = hours.filter { calendar.hour(it.time) >= DAYTIME_START_HOUR }
+        val dayMax = daytime.maxOfOrNull { it.temperature } ?: return hours
+        val nightMax = hours.filter { calendar.hour(it.time) < DAYTIME_START_HOUR }.maxOfOrNull { it.temperature } ?: return hours
+        return if (nightMax > dayMax + 0.5) daytime else hours
+    }
+
+    private val DAYTIME_START_HOUR: Int get() = 6
 
     /** Open-Meteo's daily weather code is the worst hour of the day; re-pick each day's headline. */
     fun withDailyHeadlines(): Forecast {
