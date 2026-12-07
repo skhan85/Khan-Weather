@@ -42,14 +42,12 @@ enum HomeLayout {
     static let orderKey = "homeCardOrder"
     static let hiddenKey = "homeCardsHidden"
 
-    /// The saved order, with any card added since it was saved put back where it is by default.
+    /// The saved order, then any card not in it (new since it was saved) in its usual order.
     static func order(_ stored: String) -> [HomeCard] {
         var cards = stored.split(separator: ",").compactMap { HomeCard(rawValue: String($0)) }
         var seen = Set<HomeCard>()
         cards = cards.filter { seen.insert($0).inserted }
-        for (i, card) in HomeCard.allCases.enumerated() where !cards.contains(card) {
-            cards.insert(card, at: min(i, cards.count))
-        }
+        cards += HomeCard.allCases.filter { !cards.contains($0) }
         return cards
     }
 

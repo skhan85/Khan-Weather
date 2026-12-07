@@ -40,10 +40,10 @@ enum class HomeCard(val title: String, val icon: ImageVector) {
     airQuality("Air quality", Icons.Filled.Air);
 
     companion object {
-        /** The saved order, with any card added since put back where it is by default. */
+        /** The saved order, then any card not in it (new since it was saved) in its usual order. */
         fun order(stored: String): List<HomeCard> {
             val cards = stored.split(",").mapNotNull { n -> entries.firstOrNull { it.name == n } }.distinct().toMutableList()
-            entries.forEachIndexed { i, c -> if (c !in cards) cards.add(minOf(i, cards.size), c) }
+            cards += entries.filter { it !in cards }
             return cards
         }
 
