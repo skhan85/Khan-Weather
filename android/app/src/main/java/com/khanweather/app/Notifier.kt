@@ -82,6 +82,10 @@ object Notifier {
     }
 
     /** Opening the app shows the same "rain starting" line, so don't repeat it as a notification. */
+    fun markShownNow(forecast: Forecast) {
+        if (forecast.current.condition.isWetOrStorm) Prefs.prefs.edit().putString("lastShownWet", nowEpoch().toString()).apply()
+    }
+
     fun markRainSeen(nowcast: Nowcast?) {
         if (nowcast?.change is Nowcast.Change.Starting) Prefs.prefs.edit().putString("lastRainNotification", nowEpoch().toString()).apply()
     }
@@ -153,7 +157,11 @@ object Notifier {
         val last = Prefs.prefs.getString("lastRainNotification", null)?.toDoubleOrNull()
         if (last != null && now - last < RainHeadsUp.quietPeriod) return
         val nowcast = forecast.nowcast(now)
-        val soon = RainHeadsUp.shouldNotify(nowcast, last, now)
+        // The app showed rain or drizzle here lately, or this forecast does: no "starting" heads-up under it.
+        val shownAt = Prefs.prefs.getString("lastShownWet", null)?.toDoubleOrNull()
+        val shownWet = forecast.current.condition.isWetOrStorm ||
+            (shownAt != null && now - shownAt in -60.0..RainHeadsUp.shownWetHolds)
+        val soon = RainHeadsUp.shouldNotify(nowcast, last, now, shownWet)
         if (soon != null && ModelAgreement.wetAgrees(forecast.hourly, now)) {
             Prefs.prefs.edit().putString("lastRainNotification", now.toString()).apply()
             post(context, RAIN, 2, if (soon.kind == Nowcast.Kind.snow) "Snow on the way" else "Rain on the way", rainBody(soon, now, forecast.timeZoneIdentifier))

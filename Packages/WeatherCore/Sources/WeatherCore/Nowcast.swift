@@ -19,6 +19,10 @@ public struct Nowcast: Equatable, Sendable {
         case stopping(minutes: Int)
         /// Wet now and for the whole window.
         case continuing
+        /// Drizzle now (the Now card says "Drizzle"), with real rain arriving in `minutes`.
+        /// 6 Dec, 9:55 pm in Milton: the card said "Drizzle", Next 2 hours "Rain stopping in about
+        /// 1 hr 5 min" and a notification "Rain starting in about 50 min" for the same rain.
+        case heavier(minutes: Int)
     }
 
     public var kind: Kind
@@ -34,6 +38,7 @@ public struct Nowcast: Equatable, Sendable {
         case .starting(let m): return "\(kind.noun) starting in about \(Self.duration(m))"
         case .stopping(let m): return "\(kind.noun) stopping in about \(Self.duration(m))"
         case .continuing: return "\(kind.noun) for at least the next 2 hours"
+        case .heavier(let m): return "Drizzle now, rain in about \(Self.duration(m))"
         }
     }
 
@@ -43,6 +48,7 @@ public struct Nowcast: Equatable, Sendable {
         case .starting(let m): return "\(kind.noun) in \(Self.duration(m))"
         case .stopping(let m): return "\(kind.noun) ends in \(Self.duration(m))"
         case .continuing: return "\(kind.noun) next 2 hr"
+        case .heavier(let m): return "Rain in \(Self.duration(m))"
         }
     }
 
@@ -185,14 +191,19 @@ public extension Forecast {
               current.temperature > -3, current.temperature < 15,
               let rh = current.humidity, radar?.isPrecipitating != true else { return self }
         let nearby = observation?.nearbyDrizzleStation
-        let rainSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
+        // The national radar is clean here and plainly sees rain on its way: stations' rain 20-40 km
+        // away is that rain, and "rain due" is that rain, not drizzle under the beam. 6 Dec, 9:55 pm
+        // in Milton the card said "Drizzle" from Burlington's and Pearson's light rain while the
+        // radar showed a band arriving at 10:40; AccuWeather said Cloudy, rain in 26 min.
+        let bandComing = radarRainDue == true
+        let rainSoon = !bandComing && slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
         let source: String
         // Hamilton and Pearson are 25-35 km from Milton, so their drizzle alone isn't proof: it also
         // needs damp air and cloud cover here.
         if let nearby, rh >= Self.drizzleHumidity, current.condition != .partlyCloudy {
             let km = observation?.nearbyDrizzleKm.map { ", \(WeatherFormat.roughDistance($0)) away" } ?? ""
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
-        } else if let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
+        } else if !bandComing, let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
                   current.temperature > 1,
                   rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
                   current.condition != .partlyCloudy {
@@ -236,6 +247,9 @@ public extension Forecast {
     /// When two or more nearby stations report rain, slightly lower surface RH (e.g. home sensors reading 86-89%) still counts.
     static let regionalWetHumidity: Double = 86
 
+    /// Below this many mm an hour, rain is drizzle (the Now card's own line).
+    static let drizzleRate = 0.5
+
     /// What precipitation is doing over the next two hours, or nil when it stays dry
     /// (or the 15-minute data is missing or stale).
     func nowcast(at now: Date = Date()) -> Nowcast? {
@@ -246,6 +260,12 @@ public extension Forecast {
         if first.isWet {
             let run = slots.prefix { $0.isWet }
             let kind = Nowcast.kind(of: run)
+            // Drizzle on the card with rain on its way: say so, rather than "Rain stopping in..."
+            // (the end of the rain that hasn't come yet) under a card that says "Drizzle".
+            if kind == .rain, current.condition == .drizzle, first.hourlyRate < Self.drizzleRate,
+               let heavier = run.dropFirst().first(where: { $0.hourlyRate >= Self.drizzleRate }) {
+                return Nowcast(kind: .rain, change: .heavier(minutes: Nowcast.minutes(from: now, to: heavier.time)))
+            }
             if let dry = slots.first(where: { !$0.isWet }) {
                 return Nowcast(kind: kind, change: .stopping(minutes: Nowcast.minutes(from: now, to: dry.time)))
             }
@@ -288,10 +308,18 @@ public enum RainHeadsUp {
     /// One heads-up per wet spell: stay quiet this long after the last one.
     public static let quietPeriod: TimeInterval = 3 * 3600
 
+    /// How long a Now card that said rain, drizzle or snow keeps "starting soon" heads-ups away.
+    public static let shownWetHolds: TimeInterval = 45 * 60
+
     /// The nowcast to announce, or nil when it's dry, already wet, too far off, or we just told them.
+    /// `shownWet`: the app or widget showed rain, drizzle or snow falling here within
+    /// `shownWetHolds`. A background check can miss what the screen saw (6 Dec, 9:55 pm in Milton:
+    /// the screen's drizzle came from stations the background check didn't read, so it sent "Rain
+    /// starting in about 50 min" under a card that said "Drizzle").
     public static func shouldNotify(_ nowcast: Nowcast?, lastNotified: Date?,
-                                    quietPeriod: TimeInterval = quietPeriod, now: Date = Date()) -> Nowcast? {
-        guard let nowcast, case .starting(let minutes) = nowcast.change, minutes <= lookAhead else { return nil }
+                                    quietPeriod: TimeInterval = quietPeriod, now: Date = Date(),
+                                    shownWet: Bool = false) -> Nowcast? {
+        guard !shownWet, let nowcast, case .starting(let minutes) = nowcast.change, minutes <= lookAhead else { return nil }
         if let lastNotified, now.timeIntervalSince(lastNotified) < quietPeriod { return nil }
         return nowcast
     }
@@ -393,4 +421,9 @@ public enum MorningBriefing {
         return Message(title: title, body: notes.joined(separator: " · ").prefix(1).uppercased() + notes.joined(separator: " · ").dropFirst() + ".",
                        dayKey: dayKey, fireAt: fireAt)
     }
+}
+
+extension PrecipitationSlot {
+    /// Rain in mm an hour at this slot's pace (the Now card's drizzle/light/moderate/heavy scale).
+    var hourlyRate: Double { max(rain, precipitation) * 4 }
 }

@@ -74,7 +74,9 @@ class FalseRadarEchoTest {
         val f = forecast(3.0, 92.0).apply { minutely = slots(3) }
         val shown = f.agreeingNowWithNowcast(now)
         assertEquals(WeatherCondition.drizzle, shown.current.condition)
-        assertEquals(Nowcast.Change.Continuing, shown.nowcast(now)?.change)
+        // Drizzle now and the rain to come, not "Rain stopping in..." under a card that says "Drizzle".
+        assertTrue(shown.nowcast(now)?.change is Nowcast.Change.Heavier)
+        assertTrue(shown.nowcast(now)!!.text.startsWith("Drizzle now, rain in about "))
         val dry = forecast(3.0, 84.0).apply { minutely = slots(3) }
         assertEquals(WeatherCondition.overcast, dry.agreeingNowWithNowcast(now).current.condition)
         val later = forecast(3.0, 92.0).apply { minutely = slots(6) }

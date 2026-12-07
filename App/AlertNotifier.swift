@@ -229,9 +229,15 @@ enum AlertNotifier {
         }
         async let radarNow = Deadline.run(5) { try? await ECCCRadarProvider().now(at: here) }
         async let noaaMos = Deadline.run(3) { await NoaaMosProvider().forecast(near: here) }
+        // The same station reading as the screen: its nearby rain and drizzle reports decide whether
+        // it's already drizzling. Without it, 6 Dec at 9:55 pm in Milton, this check sent "Rain
+        // starting in about 50 min" while the card said "Drizzle".
+        let observations = ObservationSource.provider(hyperlocal: ObservationSource.usesHyperlocal())
+        async let observed = Deadline.run(8) { try? await observations.observation(near: here) }
+        let obs = await observed ?? nil
         guard let base = try? await provider.forecast(
             for: here,
-            anchor: { nil },
+            anchor: { obs?.blendAnchor },
             regionalWeights: { await bundleTask.value?.weights }
         ) else {
             if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
@@ -245,10 +251,12 @@ enum AlertNotifier {
             .applyingMosmixHourly(bundle?.mosmixHourly)
             .applyingNoaaMos(await noaaMos)
             .applyingGoogleHourly(bundle?.googleHourly)
+            .applying(obs)
             .applyingRadar(radar)
             .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
+            .applyingReports(bundle?.reports ?? [])
         await planHeadsUps(using: forecast, foreground: foreground)
     }
 
@@ -294,9 +302,15 @@ enum AlertNotifier {
                     await NotificationShare.lastPosted(threads: ["rain", "storm"])].compactMap { $0 }.max()
         let nowcast = forecast.nowcast(at: now)
         var skipFirstHour = false
+        // What's on screen now is wet: the screen (or the widget) says so, so a "starting" heads-up
+        // would contradict it.
+        if foreground { NotificationShare.publishShownWet(forecast, now: now) }
+        let shownWet = forecast.current.condition.isWetOrStorm
+            || (await NotificationShare.shownWet(near: forecast.location, now: now))
 
         // Starting within the hour: fire right away in background (respecting cooldown).
-        if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, quietPeriod: rainQuietPeriod, now: now),
+        if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, quietPeriod: rainQuietPeriod, now: now,
+                                               shownWet: shownWet),
            ModelAgreement.wetAgrees(forecast.hourly, now: now) {
             skipFirstHour = true
             if !foreground {
@@ -316,7 +330,7 @@ enum AlertNotifier {
         let windows = RainHeadsUp.upcomingWetWindows(
             forecast.hourly,
             now: now,
-            from: skipFirstHour ? 3600 : 0,
+            from: skipFirstHour || shownWet ? 3600 : 0,
             within: 24,
             gap: max(rainQuietPeriod, 2 * 3600),
             maxCount: 3
