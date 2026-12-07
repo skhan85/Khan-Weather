@@ -296,10 +296,6 @@ public struct Forecast: Equatable, Codable, Sendable {
     /// True when the daily highs and lows include `ModelBlend.highAllowance` / `lowAllowance` for
     /// the peak that falls between hours, so tonight's low gets the same allowance.
     public var extremesIncludePeak: Bool?
-    /// True when the national radar is clean over this spot now but shows rain (at least 1 mm/h)
-    /// reaching it within the hour (`applyingRadarNowcast`). The radar sees this rain, so rain at
-    /// stations 20-40 km away is that band, not drizzle under the beam here.
-    public var radarRainDue: Bool? = nil
 
     public init(location: Coordinate, timeZoneIdentifier: String, current: CurrentConditions,
                 hourly: [HourlyForecast], daily: [DailyForecast], source: String, fetchedAt: Date,

@@ -4,7 +4,7 @@ import XCTest
 /// 6 Dec, 9:55 pm in Milton: the Now card said "Drizzle" (light rain at Burlington Pier and Pearson,
 /// radar dry here), Next 2 hours "Rain stopping in about 1 hr 5 min", and a notification "Rain
 /// starting in about 50 min, around 10:45 PM". ECCC's radar was clean over Milton with a band of
-/// up to 13 mm/h arriving at 10:36-10:42; AccuWeather said Cloudy, rain in 26 min.
+/// up to 13 mm/h arriving at 10:36-10:42, while it drizzled under the beam (Saad, 10:09 pm).
 final class RainStartStopTests: XCTestCase {
     static let milton = Coordinate(latitude: 43.5183, longitude: -79.8774)
 
@@ -33,28 +33,19 @@ final class RainStartStopTests: XCTestCase {
             #"{"source":"\#(source)","slots":[\#(slots.joined(separator: ","))]}"#.utf8))
     }
 
-    func testRadarBandComingIsNotDrizzleNow() {
+    /// Saad: "isn't it raining outside right now?" at 10:09 pm, with the radar still clean over Milton
+    /// (cloud at 400 ft: drizzle under the beam). So the card keeps Drizzle, Next 2 hours says the
+    /// heavier rain is coming, and no "starting" heads-up goes out.
+    func testDrizzleUnderTheBeamWithRadarBandComing() {
         let now = Date()
-        let f = forecast(now: now)
-        // Without the radar: the stations' rain in saturated air reads as drizzle here (27 Nov rule).
-        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
-
-        let withRadar = f.applyingRadarNowcast(Self.band(now: now), now: now)
-        XCTAssertEqual(withRadar.radarRainDue, true)
-        let shown = withRadar.agreeingNowWithNowcast(at: now)
-        XCTAssertEqual(shown.current.condition, .overcast)
-        // One story everywhere: the card is dry, the line and the heads-up both say it starts.
-        guard case .starting(let m) = shown.nowcast(at: now)?.change else { return XCTFail("expected rain starting") }
+        let shown = forecast(now: now)
+            .applyingRadarNowcast(Self.band(now: now))
+            .agreeingNowWithNowcast(at: now)
+        XCTAssertEqual(shown.current.condition, .drizzle)
+        let n = shown.nowcast(at: now)
+        guard case .heavier(let m) = n?.change else { return XCTFail("expected drizzle now, rain later: \(String(describing: n))") }
         XCTAssertTrue((25...50).contains(m), "\(m)")
-        XCTAssertNotNil(RainHeadsUp.shouldNotify(shown.nowcast(at: now), lastNotified: nil, now: now))
-    }
-
-    func testOnlyANationalRadarCounts() {
-        let now = Date()
-        XCTAssertFalse(Self.band(now: now, source: "RainViewer motion").radarRainDue(at: now))
-        XCTAssertTrue(Self.band(now: now).radarRainDue(at: now))
-        // Rain overhead now: not "due".
-        XCTAssertFalse(Self.band(now: now).radarRainDue(at: now.addingTimeInterval(48 * 60)))
+        XCTAssertNil(RainHeadsUp.shouldNotify(n, lastNotified: nil, now: now))
     }
 
     func testDrizzleCardWithRainComingSaysSo() {

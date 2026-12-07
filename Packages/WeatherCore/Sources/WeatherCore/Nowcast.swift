@@ -191,19 +191,14 @@ public extension Forecast {
               current.temperature > -3, current.temperature < 15,
               let rh = current.humidity, radar?.isPrecipitating != true else { return self }
         let nearby = observation?.nearbyDrizzleStation
-        // The national radar is clean here and plainly sees rain on its way: stations' rain 20-40 km
-        // away is that rain, and "rain due" is that rain, not drizzle under the beam. 6 Dec, 9:55 pm
-        // in Milton the card said "Drizzle" from Burlington's and Pearson's light rain while the
-        // radar showed a band arriving at 10:40; AccuWeather said Cloudy, rain in 26 min.
-        let bandComing = radarRainDue == true
-        let rainSoon = !bandComing && slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
+        let rainSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
         let source: String
         // Hamilton and Pearson are 25-35 km from Milton, so their drizzle alone isn't proof: it also
         // needs damp air and cloud cover here.
         if let nearby, rh >= Self.drizzleHumidity, current.condition != .partlyCloudy {
             let km = observation?.nearbyDrizzleKm.map { ", \(WeatherFormat.roughDistance($0)) away" } ?? ""
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
-        } else if !bandComing, let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
+        } else if let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
                   current.temperature > 1,
                   rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
                   current.condition != .partlyCloudy {

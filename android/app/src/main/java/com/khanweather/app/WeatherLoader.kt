@@ -115,14 +115,6 @@ object WeatherLoader {
     data class RelayNowcast(val source: String? = null, val slots: List<RelayNowcastSlot> = emptyList()) {
         val hasEcho: Boolean get() = slots.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }
         val isNationalRadar: Boolean get() = source in NATIONAL_RADAR_SOURCES
-
-        /** Clean here now (last 6, next 12 min) with rain >= 1 mm/h due within the hour. Same as iOS. */
-        fun radarRainDue(now: kotlin.Double): Boolean {
-            if (!isNationalRadar) return false
-            val overhead = slots.filter { it.epoch >= now - 360 && it.epoch <= now + 720 }
-            if (overhead.isEmpty() || overhead.any { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) > 0 }) return false
-            return slots.any { it.epoch > now && it.epoch <= now + 3600 && it.precip_mmh >= 1.0 }
-        }
     }
 
     /**
@@ -227,7 +219,7 @@ object WeatherLoader {
      * down right now, the relay is carrying an echo the check threw out (one bright pixel), so the
      * relay is ignored.
      */
-    fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null, now: Epoch = nowEpoch()): Forecast {
+    fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null): Forecast {
         if (nc == null || nc.slots.isEmpty() || minutely.isEmpty()) return this
         if (radarNow != null && !radarNow.isPrecipitating) {
             val atFrame = nc.slots.filter { kotlin.math.abs(it.epoch - radarNow.time) <= 600.0 }
@@ -265,7 +257,7 @@ object WeatherLoader {
             val total = maxOf(slot.precipitation, rain + snow)
             slot.copy(precipitation = total, rain = rain, snowfall = snow)
         }
-        return copy(minutely = merged, radarRainDue = if (nc.radarRainDue(now)) true else null)
+        return copy(minutely = merged)
     }
 
 

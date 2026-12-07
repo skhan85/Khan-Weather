@@ -25,14 +25,13 @@ class RainStartStopTest {
         return f
     }
 
-    @Test fun radarBandComingIsNotDrizzleNow() {
-        val f = forecast()
-        assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
-        val withRadar = forecast().apply { radarRainDue = true }
-        val shown = withRadar.agreeingNowWithNowcast(now)
-        assertEquals(WeatherCondition.overcast, shown.current.condition)
-        assertTrue(shown.nowcast(now)?.change is Nowcast.Change.Starting)
-        assertNotNull(RainHeadsUp.shouldNotify(shown.nowcast(now), null, now))
+    /** 10:09 pm: still raining lightly under a clean radar (cloud at 400 ft). Card Drizzle, line "Drizzle now, rain in". */
+    @Test fun drizzleUnderTheBeamWithRadarBandComing() {
+        val shown = forecast().agreeingNowWithNowcast(now)
+        assertEquals(WeatherCondition.drizzle, shown.current.condition)
+        val n = shown.nowcast(now)
+        assertTrue(n?.change is Nowcast.Change.Heavier, "$n")
+        assertNull(RainHeadsUp.shouldNotify(n, null, now))
     }
 
     @Test fun drizzleCardWithRainComingSaysSo() {

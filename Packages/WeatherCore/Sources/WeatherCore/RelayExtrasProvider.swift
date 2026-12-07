@@ -102,20 +102,6 @@ public struct RelayNowcast: Codable, Equatable, Sendable {
     /// Any rain or snow in the slots.
     public var hasEcho: Bool { slots.contains { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 } }
 
-    /// The national radar is clean here now (the last 6 and next 12 minutes) and shows rain of at
-    /// least 1 mm/h arriving within the hour. 6 Dec, 9:55 pm in Milton: clean overhead, a band of
-    /// up to 13 mm/h due at 10:36-10:42; Burlington and Pearson already reported its light rain.
-    public func radarRainDue(at now: Date) -> Bool {
-        guard source.map(Self.nationalRadarSources.contains) == true else { return false }
-        let t = now.timeIntervalSince1970
-        let overhead = slots.filter { $0.epoch >= t - 360 && $0.epoch <= t + 720 }
-        guard !overhead.isEmpty, overhead.allSatisfy({ max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) <= 0 }) else { return false }
-        return slots.contains { $0.epoch > t && $0.epoch <= t + 3600 && $0.precip_mmh >= Self.radarBandRate }
-    }
-
-    /// Radar rain at least this heavy (mm/h) is a band the radar plainly sees.
-    public static let radarBandRate = 1.0
-
     /// When the app's own RainViewer radar-motion nowcast may stand in for this one: only where there
     /// is no national radar answer. A clean national radar is an answer ("dry"), not a gap: 3 Dec,
     /// 9:21 pm in Milton, ECCC's radar, every gauge and all models were dry, but RainViewer's
@@ -291,7 +277,7 @@ public extension Forecast {
     /// `radarNow` is the checked reading over the spot (`ECCCRadarProvider.now`). When it is dry but the
     /// relay's extrapolation says it's coming down right now, the relay is carrying an echo the check threw
     /// out (one bright pixel), and is ignored.
-    func applyingRadarNowcast(_ nc: RelayNowcast?, radarNow: RadarNow? = nil, now: Date = Date()) -> Forecast {
+    func applyingRadarNowcast(_ nc: RelayNowcast?, radarNow: RadarNow? = nil) -> Forecast {
         guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return self }
         if let radarNow, !radarNow.isPrecipitating {
             let t = radarNow.time.timeIntervalSince1970
@@ -299,7 +285,6 @@ public extension Forecast {
             if atFrame.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= 0.5 }) { return self }
         }
         var copy = self
-        copy.radarRainDue = nc.radarRainDue(at: now) ? true : nil
         let temp = current.temperature
         let rh = current.humidity ?? 100
         let startEpoch = minutely[0].time.timeIntervalSince1970

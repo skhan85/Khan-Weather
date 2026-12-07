@@ -226,8 +226,6 @@ data class Forecast(
     var recentHours: List<HourlyForecast>? = null,
     /** True when the daily highs and lows include the between-hours allowance. */
     var extremesIncludePeak: Boolean? = null,
-    /** National radar clean here now but rain (>= 1 mm/h) due within the hour: stations' rain nearby is that band. */
-    var radarRainDue: Boolean? = null,
 ) {
     /** A copy whose lists and nested values can be changed without touching this one. */
     fun deepCopy(): Forecast = copy(

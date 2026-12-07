@@ -173,14 +173,11 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     if (current.temperature <= -3 || current.temperature >= 15 || radar?.isPrecipitating == true) return this
     val rh = current.humidity?.toDouble() ?: return this
     val nearby = observation?.nearbyDrizzleStation
-    // The national radar is clean here and plainly sees rain on its way: stations' rain 20-40 km away
-    // and "rain due" are that rain, not drizzle under the beam (6 Dec, 9:55 pm in Milton).
-    val bandComing = radarRainDue == true
-    val rainSoon = !bandComing && slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain }
+    val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain }
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
-    } else if (!bandComing && (observation?.nearbyWetStations?.size ?: 0) >= widespreadWetReports && current.temperature > 1 &&
+    } else if ((observation?.nearbyWetStations?.size ?: 0) >= widespreadWetReports && current.temperature > 1 &&
         rh >= (if ((observation?.nearbyWetStations?.size ?: 0) >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
         c != WeatherCondition.partlyCloudy) {
         "light rain reported at ${observation!!.nearbyWetStations!!.take(2).joinToString(" and ")} (radar can't see it here)"
