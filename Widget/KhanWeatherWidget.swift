@@ -149,8 +149,8 @@ enum WidgetAlertNotifier {
                 // The app's screen or this widget showed it raining or drizzling here lately: no
                 // "starting" heads-up under it (6 Dec, 9:55 pm in Milton: "Rain starting in about
                 // 50 min" while the app said "Drizzle").
-                let shownWet = forecast.current.condition.isWetOrStorm
-                    || (await NotificationShare.shownWet(near: forecast.location, now: now))
+                let screenWet = await NotificationShare.shownWet(near: forecast.location, now: now)
+                let shownWet = forecast.current.condition.isWetOrStorm || screenWet
                 if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now,
                                                        shownWet: shownWet),
                    ModelAgreement.wetAgrees(forecast.hourly, now: now) {

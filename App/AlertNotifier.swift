@@ -305,8 +305,8 @@ enum AlertNotifier {
         // What's on screen now is wet: the screen (or the widget) says so, so a "starting" heads-up
         // would contradict it.
         if foreground { NotificationShare.publishShownWet(forecast, now: now) }
-        let shownWet = forecast.current.condition.isWetOrStorm
-            || (await NotificationShare.shownWet(near: forecast.location, now: now))
+        let screenWet = await NotificationShare.shownWet(near: forecast.location, now: now)
+        let shownWet = forecast.current.condition.isWetOrStorm || screenWet
 
         // Starting within the hour: fire right away in background (respecting cooldown).
         if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, quietPeriod: rainQuietPeriod, now: now,
