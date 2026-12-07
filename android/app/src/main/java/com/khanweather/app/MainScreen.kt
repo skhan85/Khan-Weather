@@ -256,13 +256,13 @@ fun NowCard(
                 }, null, tint = ink, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(first.headline, style = style(15.sp, FontWeight.Bold, ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false))
+                    modifier = Modifier.weight(1f))
                 if (alerts.size > 1) {
                     Spacer(Modifier.width(8.dp))
                     Text("+${alerts.size - 1} more", style = style(12.sp, FontWeight.Bold, ink),
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 2.dp))
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 Icon(Icons.Filled.ChevronRight, null, tint = ink, modifier = Modifier.size(20.dp))
             }
         }

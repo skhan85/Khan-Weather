@@ -173,7 +173,7 @@ jobs:
             xcrun simctl privacy "$udid" grant location "$BUNDLE" || true
             xcrun simctl location "$udid" set 43.5183,-79.8774 || true
             # First launch asks which units to use.
-            xcrun simctl launch "$udid" "$BUNDLE"
+            xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES
             sleep 20
             xcrun simctl io "$udid" screenshot "shots/${label}-units-question.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
@@ -209,7 +209,7 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-design-preview.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 2
-            xcrun simctl launch "$udid" "$BUNDLE" -radarScreen
+            xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES -radarScreen
             sleep 25
             xcrun simctl io "$udid" screenshot "shots/${label}-radar-card.png"
             sleep 25

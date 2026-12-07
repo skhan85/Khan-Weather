@@ -543,6 +543,8 @@ struct CurrentConditionsView: View {
             : "\(label) \(WeatherFormat.temperature(current.feelsLike))"
     }
 
+    private var conditionText: String { observation?.conditionText ?? current.condition.description }
+
     /// The one sentence in the pill; the outlook, else the clothing tip.
     private var pillText: String? { outlook ?? wear }
 
@@ -634,20 +636,22 @@ struct CurrentConditionsView: View {
 
     /// Icon, big temperature, and condition / feels / high and low beside it.
     private var mainRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            IconBadge(condition: current.condition, isDay: current.isDay, size: 68)
+        HStack(alignment: .center, spacing: 10) {
+            IconBadge(condition: current.condition, isDay: current.isDay, size: 58)
                 .symbolEffect(.bounce, value: current.time)
             Text(WeatherFormat.temperature(feelsFirst ? current.feelsLike : current.temperature))
-                .font(.system(size: 64, weight: .bold, design: .rounded))
+                .font(.system(size: 60, weight: .bold, design: .rounded))
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 2) {
-                Text(observation?.conditionText ?? current.condition.description)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
+                // One line when it fits at a slightly smaller size ("Mostly Cloudy"); two for long ones.
+                ViewThatFits(in: .horizontal) {
+                    Text(conditionText).lineLimit(1).minimumScaleFactor(0.85)
+                    Text(conditionText).lineLimit(2).minimumScaleFactor(0.75)
+                }
+                .font(.title3.weight(.semibold))
                 Text(feelsText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
