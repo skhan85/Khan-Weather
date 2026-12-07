@@ -187,10 +187,21 @@ struct DesignPreview: View {
         let set = c.date(bySettingHour: 16, minute: 50, second: 0, of: now)!
         let afternoon = c.date(bySettingHour: 13, minute: 30, second: 0, of: now)!
         return VStack(spacing: 14) {
+            // Closed, with an alert strip on top, and opened.
             CurrentConditionsView(current: current, placeName: "Milton", today: today,
                                   outlook: "Warming to 16° by 2 PM.",
                                   vsNormal: (NormalComparison.shortText(high: 16, normalHigh: 7), 1),
-                                  vsYesterday: (YesterdayComparison.shortText(-5), -1))
+                                  vsYesterday: (YesterdayComparison.shortText(-5), -1),
+                                  alerts: [WeatherAlert(id: "sample-sws", title: "Special weather statement", kind: .statement,
+                                                        risk: .unknown, text: "Strong winds this afternoon.",
+                                                        area: "Halton Hills - Milton", issuedAt: now)],
+                                  onReportTap: {}, forceExpanded: false)
+            CurrentConditionsView(current: current, placeName: "Milton", today: today,
+                                  outlook: "Warming to 16° by 2 PM.",
+                                  wear: "Light jacket this morning.",
+                                  vsNormal: (NormalComparison.shortText(high: 16, normalHigh: 7), 1),
+                                  vsYesterday: (YesterdayComparison.shortText(-5), -1),
+                                  forceExpanded: true)
             VStack(spacing: 10) {
                 DayPartsView(parts: parts)
                 ForEach(rows.indices, id: \.self) { i in

@@ -81,6 +81,8 @@ enum AlertNotifier {
     /// but the switches are still on: ask again so they mean something.
     static func ensurePermission() async {
         guard anyEnabled else { return }
+        // CI screenshots: the permission prompt would cover the Now card.
+        if UserDefaults.standard.bool(forKey: "skipNotificationPrompt") { schedule(); return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         if settings.authorizationStatus == .notDetermined { _ = await requestPermission() }
         schedule()

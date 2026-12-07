@@ -304,17 +304,6 @@ private struct ForecastList: View {
                 .glassRow()
             }
 
-            if !alerts.isEmpty {
-                Section {
-                    ForEach(alerts) {
-                        AlertBanner(alert: $0, timeZone: forecast.timeZone)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    }
-                }
-            }
-
             Section {
                 CurrentConditionsView(current: forecast.current, placeName: placeName, isSavedPlace: isSavedPlace,
                                       observation: forecast.observation, timeZone: forecast.timeZone,
@@ -327,6 +316,7 @@ private struct ForecastList: View {
                                       vsYesterday: forecast.changeSinceYesterday().map {
                                           (YesterdayComparison.shortText($0), YesterdayComparison.trend($0))
                                       },
+                                      alerts: alerts,
                                       ownReport: ownReport,
                                       onReportTap: onReport == nil ? nil : { showingReport = true },
                                       onUndoReport: onUndoReport)
@@ -507,6 +497,10 @@ struct DailyRow: View {
     }
 }
 
+/// The Now card, compact: an alert strip on top (when there is one), then one row with the icon,
+/// the big temperature and condition / feels like / today's high and low, then one sentence in a
+/// pill. Tapping the pill opens the rest: what to wear, against normal and yesterday, humidity and
+/// wind, and where the reading came from (Saad liked The Weather Network's layout, 2026-12-07).
 struct CurrentConditionsView: View {
     let current: CurrentConditions
     var placeName: String?
@@ -524,28 +518,47 @@ struct CurrentConditionsView: View {
     var vsNormal: (text: String, trend: Int)? = nil
     /// "5° colder than yesterday at this time", and +1/-1/0 for the icon.
     var vsYesterday: (text: String, trend: Int)? = nil
+    /// Alerts for this place: a strip across the top of the card, tap for the full text.
+    var alerts: [WeatherAlert] = []
     /// This phone's report the card is showing, for "You said Raining · Undo".
     var ownReport: ConditionReport? = nil
     /// nil hides the "What's it doing?" button.
     var onReportTap: (() -> Void)? = nil
     var onUndoReport: () -> Void = {}
+    /// Design preview: show the card opened or closed regardless of the saved choice.
+    var forceExpanded: Bool? = nil
     @AppStorage(DisplaySettings.mainTemperatureKey) private var mainTemperature = MainTemperature.actual.rawValue
+    /// Remembered, so someone who likes the details open keeps them open.
+    @AppStorage("nowCardExpanded") private var savedExpanded = false
+    @State private var showingAlerts = false
 
+    private var expanded: Bool { forceExpanded ?? savedExpanded }
     private var feelsFirst: Bool { mainTemperature == MainTemperature.feelsLike.rawValue }
 
     private var feelsText: String {
-        if feelsFirst {
-            return "\(WeatherFormat.feelsLikeLabel(current.feelsLikeKind)). Actual \(WeatherFormat.temperature(current.temperature))"
-        }
-        return "\(WeatherFormat.feelsLikeLabel(current.feelsLikeKind)) \(WeatherFormat.temperature(current.feelsLike))"
+        let label = WeatherFormat.feelsLikeLabel(current.feelsLikeKind)
+        if feelsFirst { return "Actual \(WeatherFormat.temperature(current.temperature))" }
+        return label == "Feels like"
+            ? "Feels \(WeatherFormat.temperature(current.feelsLike))"
+            : "\(label) \(WeatherFormat.temperature(current.feelsLike))"
+    }
+
+    /// The one sentence in the pill; the outlook, else the clothing tip.
+    private var pillText: String? { outlook ?? wear }
+
+    private var pillIcon: String {
+        let t = (pillText ?? "").lowercased()
+        if t.contains("thunder") { return "cloud.bolt.fill" }
+        if t.contains("snow") || t.contains("flurr") { return "snowflake" }
+        if t.contains("rain") || t.contains("drizzle") || t.contains("shower") || t.contains("umbrella") { return "umbrella.fill" }
+        if t.contains("wind") || t.contains("gust") { return "wind" }
+        if t.contains("cool") || t.contains("low of") || t.contains("drop") || t.contains("colder") { return "thermometer.low" }
+        if t.contains("warm") || t.contains("high of") || t.contains("rising") { return "thermometer.high" }
+        return "text.bubble.fill"
     }
 
     private var factChips: some View {
         HStack(alignment: .center, spacing: 8) {
-            if let today {
-                FactChip(text: "\(WeatherFormat.temperature(today.high)) / \(WeatherFormat.temperature(today.low))",
-                         systemImage: "thermometer.medium")
-            }
             if let humidity = current.humidity {
                 FactChip(text: WeatherFormat.percent(humidity), systemImage: "humidity.fill")
             }
@@ -556,112 +569,216 @@ struct CurrentConditionsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if let placeName {
-                    Label(placeName, systemImage: isSavedPlace ? "mappin" : "location.fill")
-                        .font(.title3.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-                Spacer()
-                Text("NOW")
-                    .font(.caption.weight(.heavy))
-                    .tracking(1.5)
-                    .foregroundStyle(.black.opacity(0.8))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Brand.gold))
+        VStack(spacing: 0) {
+            if let first = alerts.first {
+                alertStrip(first)
             }
-            HStack(alignment: .center, spacing: 16) {
-                IconBadge(condition: current.condition, isDay: current.isDay, size: 96)
-                    .symbolEffect(.bounce, value: current.time)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(WeatherFormat.temperature(feelsFirst ? current.feelsLike : current.temperature))
-                        .font(.system(size: 76, weight: .bold, design: .rounded))
-                        .contentTransition(.numericText())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    Text(observation?.conditionText ?? current.condition.description)
-                        .font(.title3.weight(.semibold))
-                    Text(feelsText)
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(0.9))
-                }
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                mainRow
+                if pillText != nil || hasMore { pill }
+                if expanded { details }
             }
-            if let outlook {
-                Text(outlook)
-                    .font(.headline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.18)))
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2).fill(Brand.gold).frame(width: 4).padding(.vertical, 6)
-                    }
-            }
-            if let wear {
-                Label {
-                    Text(wear).font(.subheadline.weight(.semibold))
-                } icon: {
-                    Image(systemName: "tshirt.fill").foregroundStyle(Brand.gold)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            // Against normal and against yesterday share one line, to keep the card short.
-            let comparisons = [vsNormal, vsYesterday].compactMap { $0 }
-            if let first = comparisons.first {
-                Label {
-                    Text(comparisons.map(\.text).joined(separator: " · ")).font(.subheadline.weight(.semibold))
-                } icon: {
-                    Image(systemName: first.trend > 0 ? "thermometer.sun.fill"
-                          : first.trend < 0 ? "thermometer.snowflake" : "thermometer.medium")
-                        .foregroundStyle(Brand.gold)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            // In one row when they fit; on a narrow phone or with large text, a row that scrolls.
-            ViewThatFits(in: .horizontal) {
-                factChips
-                ScrollView(.horizontal, showsIndicators: false) { factChips }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if let observation, observation.isLocal {
-                    Text(Self.localCaption(observation, timeZone: timeZone)
-                         + " Sky from \(skySource ?? "the forecast").")
-                } else if observation != nil || skySource != nil {
-                    Text("Sky from \(skySource ?? "the forecast"). Temperature is the forecast for your spot.")
-                } else {
-                    Text("Model estimate (no nearby station)")
-                }
-            }
-            .font(.footnote)
-            .foregroundStyle(.white.opacity(0.88))
-            if let onReportTap {
-                reportRow(onReportTap)
-            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
         }
         .foregroundStyle(.white)
         .fontDesign(.rounded)
         .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-        .padding(18)
         .background {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(.white.opacity(0.3), lineWidth: 1))
         }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+            .stroke(.white.opacity(0.3), lineWidth: 1))
         .padding(.horizontal, 16)
+        .sheet(isPresented: $showingAlerts) {
+            AlertsSheet(alerts: alerts, timeZone: timeZone)
+        }
     }
 
-    /// "Wrong? Tell us what it's doing", or, after a report, what you said and an undo.
+    private var hasMore: Bool { wear != nil || vsNormal != nil || vsYesterday != nil || current.humidity != nil }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if let placeName {
+                Label(placeName, systemImage: isSavedPlace ? "mappin" : "location.fill")
+                    .font(.headline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            Spacer()
+            if let onReportTap {
+                Button(action: onReportTap) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 30, height: 26)
+                        .background(Capsule().fill(.black.opacity(0.22)))
+                        .overlay(Capsule().stroke(Brand.gold.opacity(0.7), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Wrong weather condition? Report what it's doing")
+            }
+            Text("NOW")
+                .font(.caption.weight(.heavy))
+                .tracking(1.5)
+                .foregroundStyle(.black.opacity(0.8))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Brand.gold))
+        }
+    }
+
+    /// Icon, big temperature, and condition / feels / high and low beside it.
+    private var mainRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            IconBadge(condition: current.condition, isDay: current.isDay, size: 68)
+                .symbolEffect(.bounce, value: current.time)
+            Text(WeatherFormat.temperature(feelsFirst ? current.feelsLike : current.temperature))
+                .font(.system(size: 64, weight: .bold, design: .rounded))
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(observation?.conditionText ?? current.condition.description)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                Text(feelsText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let today {
+                    Text("H: \(WeatherFormat.temperature(today.high))  L: \(WeatherFormat.temperature(today.low))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The one-line insight; tap for the rest of the card.
+    private var pill: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { savedExpanded = !expanded }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: pillIcon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Brand.gold)
+                    .frame(width: 22)
+                Text(pillText ?? "More about now")
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black.opacity(0.2)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(expanded ? "Shows less" : "Shows more about now")
+    }
+
+    /// What the pill opens.
+    @ViewBuilder private var details: some View {
+        if let wear, outlook != nil {
+            Label {
+                Text(wear).font(.subheadline.weight(.semibold))
+            } icon: {
+                Image(systemName: "tshirt.fill").foregroundStyle(Brand.gold)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        // Against normal and against yesterday share one line, to keep the card short.
+        let comparisons = [vsNormal, vsYesterday].compactMap { $0 }
+        if let first = comparisons.first {
+            Label {
+                Text(comparisons.map(\.text).joined(separator: " · ")).font(.subheadline.weight(.semibold))
+            } icon: {
+                Image(systemName: first.trend > 0 ? "thermometer.sun.fill"
+                      : first.trend < 0 ? "thermometer.snowflake" : "thermometer.medium")
+                    .foregroundStyle(Brand.gold)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        // In one row when they fit; on a narrow phone or with large text, a row that scrolls.
+        ViewThatFits(in: .horizontal) {
+            factChips
+            ScrollView(.horizontal, showsIndicators: false) { factChips }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if let observation, observation.isLocal {
+                Text(Self.localCaption(observation, timeZone: timeZone)
+                     + " Sky from \(skySource ?? "the forecast").")
+            } else if observation != nil || skySource != nil {
+                Text("Sky from \(skySource ?? "the forecast"). Temperature is the forecast for your spot.")
+            } else {
+                Text("Model estimate (no nearby station)")
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.white.opacity(0.88))
+        .fixedSize(horizontal: false, vertical: true)
+        if let onReportTap, ownReport != nil {
+            reportRow(onReportTap)
+        }
+    }
+
+    /// "Special weather statement" across the top in the alert's colour; "+1 more" when there are more.
+    private func alertStrip(_ alert: WeatherAlert) -> some View {
+        let style = AlertBanner(alert: alert)
+        return Button { showingAlerts = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: style.icon)
+                    .font(.headline)
+                Text(alert.headline)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if alerts.count > 1 {
+                    Text("+\(alerts.count - 1) more")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(.black.opacity(0.15)))
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+            }
+            .foregroundStyle(.black.opacity(0.85))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(style.stripColour)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the full alert")
+    }
+
+    /// "Changed? Report again" and an undo, after a report.
     @ViewBuilder private func reportRow(_ tap: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button(action: tap) {
-                Label(ownReport == nil ? "Wrong Weather Condition?" : "Changed? Report again",
-                      systemImage: "hand.raised.fill")
+                Label("Changed? Report again", systemImage: "hand.raised.fill")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
@@ -669,12 +786,10 @@ struct CurrentConditionsView: View {
                     .overlay(Capsule().stroke(Brand.gold.opacity(0.7), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            if ownReport != nil {
-                Button("Undo", action: onUndoReport)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Brand.gold)
-            }
+            Button("Undo", action: onUndoReport)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundStyle(Brand.gold)
             Spacer(minLength: 0)
         }
     }
@@ -682,6 +797,32 @@ struct CurrentConditionsView: View {
     /// "Temperature from 3 home weather stations about 3 km away, 4:55 am."
     static func localCaption(_ o: Observation, timeZone: TimeZone) -> String {
         "Temperature from \(WeatherFormat.readingSource(o)), \(TimeText.time(o.observedAt, timeZone))."
+    }
+}
+
+/// Every alert in full, opened from the strip on the Now card.
+struct AlertsSheet: View {
+    let alerts: [WeatherAlert]
+    var timeZone: TimeZone = .current
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(alerts) { AlertBanner(alert: $0, timeZone: timeZone, expanded: true) }
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.06, green: 0.08, blue: 0.13).ignoresSafeArea())
+            .navigationTitle(alerts.count == 1 ? "Alert" : "\(alerts.count) alerts")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .presentationDetents([.medium, .large])
     }
 }
 

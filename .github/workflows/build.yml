@@ -178,7 +178,7 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-units-question.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             # Launch arguments answer it for the rest (UserDefaults argument domain).
-            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES
             sleep 45
             xcrun simctl io "$udid" screenshot "shots/${label}-main.png"
             xcrun simctl ui "$udid" appearance dark
@@ -187,24 +187,24 @@ jobs:
             xcrun simctl ui "$udid" appearance light
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 3
-            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -unitTemperature fahrenheit -unitWind mph \
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -unitTemperature fahrenheit -unitWind mph \
               -unitPrecipitation inches -unitPressure inHg -unitDistance mi
             sleep 30
             xcrun simctl io "$udid" screenshot "shots/${label}-main-us-units.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 3
             # "What's it doing now?": the report sheet, then the Now card after a "Drizzle" report.
-            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -showReportSheet YES
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -showReportSheet YES
             sleep 30
             xcrun simctl io "$udid" screenshot "shots/${label}-report-sheet.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 3
-            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -demoReport drizzle
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -demoReport drizzle
             sleep 30
             xcrun simctl io "$udid" screenshot "shots/${label}-reported-drizzle.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 3
-            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -designPreview
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -designPreview
             sleep 25
             xcrun simctl io "$udid" screenshot "shots/${label}-design-preview.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
