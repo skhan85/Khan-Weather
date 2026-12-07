@@ -224,7 +224,13 @@ object WeatherLoader {
         fun firstEcho(nc: RelayNowcast, from: Epoch): Epoch? = nc.slots
             .filter { it.epoch >= from - 300 && it.epoch < now + nowcastWindow }
             .sortedBy { it.epoch }
-            .firstOrNull { maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= NowcastEvidence.echoFloor }?.epoch
+            .firstOrNull {
+                // Same reach-the-ground rule as the merge below: dry air needs 1 mm/h of rain.
+                val rh = current.humidity ?: 100.0
+                val snow = current.temperature <= 1.0 && it.snow_cmh > 0
+                val floor = if (!snow && rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) NowcastEvidence.echoFloor else 0.5
+                maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= floor
+            }?.epoch
         var evidence = NowcastEvidence.models(minutely, now)
         if (nc != null && nc.slots.isNotEmpty()) evidence = evidence.copy(radarSource = nc.source ?: "Radar", radarFirstEcho = firstEcho(nc, now))
         val noted = copy(nowcastEvidence = evidence)

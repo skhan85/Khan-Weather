@@ -284,7 +284,7 @@ public extension Forecast {
         let windowEnd = now.addingTimeInterval(Self.nowcastWindow)
         if let nc, !nc.slots.isEmpty {
             evidence.radarSource = nc.source ?? "Radar"
-            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd)
+            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
         }
         noted.nowcastEvidence = evidence
         guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return noted }
@@ -294,7 +294,7 @@ public extension Forecast {
             if atFrame.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= 0.5 }) {
                 // The checked reading over the spot is dry: the extrapolation's echo now is one the
                 // check threw out, so the chip only counts its echoes from 10 minutes on.
-                noted.nowcastEvidence?.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now.addingTimeInterval(600), until: windowEnd)
+                noted.nowcastEvidence?.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now.addingTimeInterval(600), until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
                 return noted
             }
         }

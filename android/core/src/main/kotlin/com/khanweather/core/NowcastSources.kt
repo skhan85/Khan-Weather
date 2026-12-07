@@ -58,6 +58,7 @@ fun radarName(source: String): String = when {
     source.startsWith("ECCC") -> "ECCC radar"
     source.startsWith("MET Norway") -> "MET Norway radar"
     source.contains("rainviewer", ignoreCase = true) || source.contains("motion", ignoreCase = true) -> "Radar motion"
+    source.contains("xweather", ignoreCase = true) -> "Xweather nowcast"
     else -> source
 }
 

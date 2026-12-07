@@ -38,11 +38,19 @@ public struct NowcastEvidence: Codable, Equatable, Sendable {
         return NowcastEvidence(modelFirstWet: window[i].time, modelKind: Nowcast.kind(of: run))
     }
 
-    /// First relay frame at or after `from` with an echo over the spot.
-    static func firstEcho(_ nc: RelayNowcast, from: Date, until: Date) -> Date? {
-        nc.slots.filter { $0.epoch >= from.timeIntervalSince1970 - 300 && $0.epoch < until.timeIntervalSince1970 }
+    /// First relay frame at or after `from` with an echo over the spot that reaches the ground by
+    /// the same rule `applyingRadarNowcast` uses: in dry air (under 80%) light rain echoes
+    /// evaporate on the way down, so rain needs 1 mm/h; in saturated air 0.2 counts; else 0.5.
+    static func firstEcho(_ nc: RelayNowcast, from: Date, until: Date, humidity: Double = 100,
+                          temperature: Double = 5) -> Date? {
+        let damp = humidity >= Forecast.dampEchoHumidity
+        return nc.slots.filter { $0.epoch >= from.timeIntervalSince1970 - 300 && $0.epoch < until.timeIntervalSince1970 }
             .sorted { $0.epoch < $1.epoch }
-            .first { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= echoFloor }
+            .first { f in
+                let snow = temperature <= 1 && f.snow_cmh > 0
+                let floor = (!snow && humidity < 80) ? 1.0 : damp ? echoFloor : 0.5
+                return max(f.rain_mmh, f.snow_cmh, f.precip_mmh) >= floor
+            }
             .map { Date(timeIntervalSince1970: $0.epoch) }
     }
 }
@@ -159,6 +167,7 @@ public extension Forecast {
         if source.hasPrefix("ECCC") { return "ECCC radar" }
         if source.hasPrefix("MET Norway") { return "MET Norway radar" }
         if source.localizedCaseInsensitiveContains("rainviewer") || source.localizedCaseInsensitiveContains("motion") { return "Radar motion" }
+        if source.localizedCaseInsensitiveContains("xweather") { return "Xweather nowcast" }
         return source
     }
 }
