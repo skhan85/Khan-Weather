@@ -182,7 +182,9 @@ class OutlookTest {
         close(0.1, f.displayDay(now)?.low, 0.01)
         val elevenPM = f.hoursStartingNow(now, 24).firstOrNull { it.time == local(23) }
         assertEquals("1°", elevenPM?.let { WeatherFormat.temperature(it.temperature) })
-        assertEquals("Cooling to 1° by 11 pm.", Outlook.text(f, now, ::hourText))
+        // Tonight's coldest hour (0.6° at 1 am) is lowered to the card's low (0.1°), so the sentence,
+        // the curve and "L: 0°" all say 0°, first reached at 12 am.
+        assertEquals("Cooling to a low of 0° by 12 am.", Outlook.text(f, now, ::hourText))
     }
 
     @Test fun warmingNightWithAllowanceDoesNotSayCooling() {
@@ -191,5 +193,38 @@ class OutlookTest {
         val now = local(21) + 15 * 60.0
         f.current.time = now
         assertEquals("Warming to 16° by 9 am.", Outlook.text(f, now, ::hourText))
+    }
+
+    // 7 Dec 2026: 13° at midnight ahead of a front, then about 5° all day: the high is the
+    // daytime high, and the cool-down sentence reaches tonight's low ("L:").
+    private val frontDay = listOf(13.0, 12.0, 10.0, 8.0, 6.5, 5.5, 5.0, 5.0, 5.0, 5.2, 5.3, 5.4, 5.3, 5.0, 4.5, 4.0, 3.0, 2.5,
+        2.0, 1.5, 1.2, 1.0, 0.8, 0.6, 0.0, -0.3, -0.5, -0.2, 0.2, 1.0, 1.5, 2.0, 2.5)
+
+    @Test fun warmNightBeforeAFrontIsNotTodaysHigh() {
+        val f = forecast(0, frontDay, 14.0, -1.0).copy(extremesIncludePeak = true)
+        val nine = local(9) + 21 * 60.0
+        f.current.time = nine
+        f.current.temperature = 5.0
+        close(6.3, f.displayDay(nine)?.high, 0.01)
+        close(-1.0, f.displayDay(nine)?.low, 0.01)
+        val curve = f.hoursStartingNow(nine, 24)
+        assertEquals(6, curve.maxOf { it.temperature.rndInt() })
+        close(-1.0, curve.minOf { it.temperature }, 0.01)
+        assertEquals("Cooling to a low of -1° by 1 am.", Outlook.text(f, nine, ::hourText))
+    }
+
+    @Test fun headlineRainSpellWithTimes() {
+        val probs = listOf(0.0, 60.0, 70.0, 45.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        val next = probs.mapIndexed { i, p -> HourlyForecast(local(11 + i), 5.0, precipitationProbability = p, condition = WeatherCondition.overcast) }
+        assertEquals("Rain likely from 12 pm to 3 pm.", Outlook.wetSpell(next, ::hourText))
+    }
+
+    @Test fun headlineGusts() {
+        val next = (0 until 12).map { HourlyForecast(local(11 + it), 5.0, condition = WeatherCondition.overcast, windGusts = if (it == 4) 65.0 else 30.0) }
+        val calm = CurrentConditions(local(10), 5.0, 2.0, FeelsLikeKind.apparent, condition = WeatherCondition.overcast, isDay = true)
+        assertEquals("Gusts up to 65 km/h around 3 pm.", Outlook.gusts(calm, next, ::hourText))
+        val steady = next.map { it.copy(windGusts = 40.0) }
+        assertEquals("Windy now, gusts up to 55 km/h.", Outlook.gusts(calm.copy(windGusts = 55.0), steady, ::hourText))
+        assertEquals(null, Outlook.gusts(calm.copy(windGusts = 30.0), steady, ::hourText))
     }
 }

@@ -308,10 +308,11 @@ private struct ForecastList: View {
                 CurrentConditionsView(current: forecast.current, placeName: placeName, isSavedPlace: isSavedPlace,
                                       observation: forecast.observation, timeZone: forecast.timeZone,
                                       skySource: forecast.skySource,
-                                      today: todayDisplay, outlook: Outlook.text(forecast, hourText: { TimeText.hour($0, forecast.timeZone) }),
+                                      today: todayDisplay, outlook: headline,
                                       wear: WhatToWear.tip(current: forecast.current,
                                                            upcoming: Array(forecast.hoursStartingNow(count: 13).dropFirst()),
                                                            hourText: { TimeText.hour($0, forecast.timeZone) }),
+                                      trend: trend,
                                       vsNormal: vsNormal,
                                       vsYesterday: forecast.changeSinceYesterday().map {
                                           (YesterdayComparison.shortText($0), YesterdayComparison.trend($0))
@@ -352,6 +353,15 @@ private struct ForecastList: View {
                 SkySectionHeader(title: "Next \(hourlyCount) hours", systemImage: "clock")
             }
             .glassRow()
+    }
+
+    private func hourText(_ d: Date) -> String { TimeText.hour(d, forecast.timeZone) }
+    /// The pill: the most notable thing now or coming.
+    private var headline: String? { Outlook.headline(forecast, hourText: hourText) }
+    /// The temperature outlook, under the pill when the headline is about something else.
+    private var trend: String? {
+        let t = Outlook.text(forecast, hourText: hourText)
+        return t == headline ? nil : t
     }
 
     /// Days, details, air and sources: the right column on iPad.
@@ -514,6 +524,8 @@ struct CurrentConditionsView: View {
     var outlook: String? = nil
     /// "Warm jacket, and an umbrella from 1 PM."
     var wear: String? = nil
+    /// "Cooling to a low of -1° by 6 am.", when the pill says something else.
+    var trend: String? = nil
     /// "6° warmer than usual · normal high 7°", and +1/-1/0 for the icon.
     var vsNormal: (text: String, trend: Int)? = nil
     /// "5° colder than yesterday at this time", and +1/-1/0 for the icon.
@@ -602,7 +614,7 @@ struct CurrentConditionsView: View {
         }
     }
 
-    private var hasMore: Bool { wear != nil || vsNormal != nil || vsYesterday != nil || current.humidity != nil }
+    private var hasMore: Bool { trend != nil || wear != nil || vsNormal != nil || vsYesterday != nil || current.humidity != nil }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -701,6 +713,14 @@ struct CurrentConditionsView: View {
 
     /// What the pill opens.
     @ViewBuilder private var details: some View {
+        if let trend {
+            Label {
+                Text(trend).font(.subheadline.weight(.semibold))
+            } icon: {
+                Image(systemName: "thermometer.medium").foregroundStyle(Brand.gold)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
         if let wear, outlook != nil {
             Label {
                 Text(wear).font(.subheadline.weight(.semibold))
