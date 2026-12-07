@@ -309,10 +309,10 @@ private struct ForecastList: View {
                                       observation: forecast.observation, timeZone: forecast.timeZone,
                                       skySource: forecast.skySource,
                                       today: todayDisplay, outlook: headline,
-                                      trend: trend,
                                       wear: WhatToWear.tip(current: forecast.current,
                                                            upcoming: Array(forecast.hoursStartingNow(count: 13).dropFirst()),
                                                            hourText: { TimeText.hour($0, forecast.timeZone) }),
+                                      trend: trend,
                                       vsNormal: vsNormal,
                                       vsYesterday: forecast.changeSinceYesterday().map {
                                           (YesterdayComparison.shortText($0), YesterdayComparison.trend($0))
