@@ -13,6 +13,8 @@ data class Nowcast(val kind: Kind, val change: Change) {
         data class Stopping(val minutes: Int) : Change()
         /** Wet now and for the whole window. */
         data object Continuing : Change()
+        /** Drizzle now (the Now card says "Drizzle") with real rain arriving in [minutes] (6 Dec, Milton). */
+        data class Heavier(val minutes: Int) : Change()
     }
 
     val text: String
@@ -20,6 +22,7 @@ data class Nowcast(val kind: Kind, val change: Change) {
             is Change.Starting -> "${kind.noun} starting in about ${duration(c.minutes)}"
             is Change.Stopping -> "${kind.noun} stopping in about ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} for at least the next 2 hours"
+            is Change.Heavier -> "Drizzle now, rain in about ${duration(c.minutes)}"
         }
 
     /** Fits a small widget: "Rain in 25 min", "Snow ends in 1 hr". */
@@ -28,6 +31,7 @@ data class Nowcast(val kind: Kind, val change: Change) {
             is Change.Starting -> "${kind.noun} in ${duration(c.minutes)}"
             is Change.Stopping -> "${kind.noun} ends in ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} next 2 hr"
+            is Change.Heavier -> "Rain in ${duration(c.minutes)}"
         }
 
     companion object {
@@ -191,6 +195,12 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     return copy
 }
 
+/** Below this many mm an hour, rain is drizzle (the Now card's own line). */
+const val drizzleRate = 0.5
+
+/** Rain in mm an hour at this slot's pace. */
+val PrecipitationSlot.hourlyRate: Double get() = max(rain, precipitation) * 4
+
 /** What precipitation is doing over the next two hours, or null when it stays dry. */
 fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
     val slots = nowcastSlots(now)
@@ -198,6 +208,11 @@ fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
     if (slots[0].isWet) {
         val run = slots.takeWhile { it.isWet }
         val kind = Nowcast.kind(run)
+        // Drizzle on the card with rain on its way: say so, not "Rain stopping in..." under "Drizzle".
+        if (kind == Nowcast.Kind.rain && current.condition == WeatherCondition.drizzle && slots[0].hourlyRate < drizzleRate) {
+            val heavier = run.drop(1).firstOrNull { it.hourlyRate >= drizzleRate }
+            if (heavier != null) return Nowcast(kind, Nowcast.Change.Heavier(Nowcast.minutes(now, heavier.time)))
+        }
         val dry = slots.firstOrNull { !it.isWet }
         return if (dry != null) Nowcast(kind, Nowcast.Change.Stopping(Nowcast.minutes(now, dry.time)))
         else Nowcast(kind, Nowcast.Change.Continuing)
@@ -213,7 +228,12 @@ object RainHeadsUp {
     const val lookAhead = 60
     const val quietPeriod = 3.0 * 3600
 
-    fun shouldNotify(nowcast: Nowcast?, lastNotified: Epoch?, now: Epoch = nowEpoch()): Nowcast? {
+    /** How long a Now card that said rain, drizzle or snow keeps "starting soon" heads-ups away. */
+    const val shownWetHolds = 45.0 * 60
+
+    /** [shownWet]: the app showed rain, drizzle or snow falling here within [shownWetHolds]. */
+    fun shouldNotify(nowcast: Nowcast?, lastNotified: Epoch?, now: Epoch = nowEpoch(), shownWet: Boolean = false): Nowcast? {
+        if (shownWet) return null
         val c = nowcast?.change as? Nowcast.Change.Starting ?: return null
         if (c.minutes > lookAhead) return null
         if (lastNotified != null && now - lastNotified < quietPeriod) return null

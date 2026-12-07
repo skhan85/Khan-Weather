@@ -266,8 +266,10 @@ final class FalseRadarEchoTests: XCTestCase {
         let shown = f.agreeingNowWithNowcast(at: now)
         XCTAssertEqual(shown.current.condition, .drizzle)
         XCTAssertEqual(shown.observation?.conditionText ?? shown.current.condition.description, "Drizzle")
-        // Next 2 hours agrees: wet from now on, not "stopping in 15 min" then "starting in 45".
-        XCTAssertEqual(shown.nowcast(at: now)?.change, .continuing)
+        // Next 2 hours agrees: drizzle now and the rain to come, not "stopping in 15 min" then
+        // "starting in 45" (or "Rain stopping in..." under a card that says "Drizzle").
+        guard case .heavier = shown.nowcast(at: now)?.change else { return XCTFail("expected drizzle now, rain later") }
+        XCTAssertTrue(shown.nowcast(at: now)!.text.hasPrefix("Drizzle now, rain in about "))
 
         // Drier air, or rain more than an hour off: left alone.
         var dry = forecast(temperature: 3, humidity: 84)

@@ -146,7 +146,13 @@ enum WidgetAlertNotifier {
                 let lastRain = [defaults.object(forKey: lastRainKey) as? Date,
                                 recentNotification(threads: ["rain", "storm"])].compactMap { $0 }.max()
                 var skipFirstHour = false
-                if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now),
+                // The app's screen or this widget showed it raining or drizzling here lately: no
+                // "starting" heads-up under it (6 Dec, 9:55 pm in Milton: "Rain starting in about
+                // 50 min" while the app said "Drizzle").
+                let screenWet = await NotificationShare.shownWet(near: forecast.location, now: now)
+                let shownWet = forecast.current.condition.isWetOrStorm || screenWet
+                if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now,
+                                                       shownWet: shownWet),
                    ModelAgreement.wetAgrees(forecast.hourly, now: now) {
                     skipFirstHour = true
                     defaults.set(now, forKey: lastRainKey)
@@ -160,7 +166,7 @@ enum WidgetAlertNotifier {
                 }
                 center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"])
                 let windows = RainHeadsUp.upcomingWetWindows(
-                    forecast.hourly, now: now, from: skipFirstHour ? 3600 : 0, within: 24, gap: max(quietPeriod, 2 * 3600), maxCount: 3
+                    forecast.hourly, now: now, from: skipFirstHour || shownWet ? 3600 : 0, within: 24, gap: max(quietPeriod, 2 * 3600), maxCount: 3
                 )
                 let f = DateFormatter()
                 f.timeZone = forecast.timeZone
@@ -327,6 +333,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
                 .applyingReports(bundle?.reports ?? [])
                 .applyingObservedHigh(await observedHigh)
             WidgetForecastMemory.remember(forecast)
+            if known != nil { NotificationShare.publishShownWet(forecast) }
             if known != nil {
                 await WidgetAlertNotifier.notifyHeadsUps(
                     forecast: forecast, placeName: await place,

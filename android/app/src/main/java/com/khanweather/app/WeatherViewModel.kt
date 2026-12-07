@@ -107,6 +107,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 Notifier.markSeen(alerts)
                 if (place == null) {
                     Notifier.markRainSeen(s.forecast.nowcast())
+                    Notifier.markShownNow(s.forecast)
                     Widgets.updateAll(context)
                 }
                 prefetch(Prefs.places)
