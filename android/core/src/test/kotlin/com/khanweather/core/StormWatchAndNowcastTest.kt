@@ -26,7 +26,13 @@ class StormWatchAndNowcastTest {
     @Test fun upcomingWetWindowsSplitsSeparatedStorms() {
         val hours = (1..18).map { h ->
             val wet = h in listOf(3, 4, 10, 11)
-            HourlyForecast(now + h * 3600, 10.0, precipitation = if (wet) 1.5 else 0.0, precipitationProbability = if (wet) 80.0 else 10.0)
+            HourlyForecast(
+                now + h * 3600,
+                10.0,
+                precipitation = if (wet) 1.5 else 0.0,
+                precipitationProbability = if (wet) 80.0 else 10.0,
+                condition = if (wet) WeatherCondition.rain else WeatherCondition.clear,
+            )
         }
         val windows = RainHeadsUp.upcomingWetWindows(hours, now = now, within = 24, gap = 2 * 3600.0, maxCount = 3)
         assertEquals(2, windows.size)
@@ -40,8 +46,8 @@ class StormWatchAndNowcastTest {
             CurrentConditions(now, 4.0, 1.0, FeelsLikeKind.apparent, condition = WeatherCondition.partlyCloudy, isDay = true),
             emptyList(),
             listOf(
-                DailyForecast(now, 12.0, -1.0, WeatherCondition.rain, precipitationProbability = 63.0, windGustsMax = 55.0),
-                DailyForecast(now + 86400, 9.0, 2.0, WeatherCondition.clear, precipitationProbability = 10.0),
+                DailyForecast(now, 12.0, -1.0, condition = WeatherCondition.rain, precipitationProbability = 63.0, windGustsMax = 55.0),
+                DailyForecast(now + 86400, 9.0, 2.0, condition = WeatherCondition.clear, precipitationProbability = 10.0),
             ),
             "t", now,
         )
