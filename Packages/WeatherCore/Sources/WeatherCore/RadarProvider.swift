@@ -91,6 +91,15 @@ public struct RadarNow: Equatable, Codable, Sendable {
     }
 }
 
+/// "Flurries" below 0.2 cm/h, then "Light snow", "Moderate snow", "Heavy snow" (Environment
+/// Canada's bands).
+public extension RadarNow {
+    static let flurriesRate: Double = 0.2
+    static func snowDescription(cmPerHour s: Double) -> String {
+        s < flurriesRate ? "Flurries" : (s < 0.5 ? "Light" : s < 1 ? "Moderate" : "Heavy") + " snow"
+    }
+}
+
 /// Environment Canada's North American 1 km radar mosaic (MSC GeoMet WMS, Open Government Licence).
 /// Covers Canada and the US; elsewhere it returns nothing useful and is ignored.
 public struct ECCCRadarProvider: Sendable {
