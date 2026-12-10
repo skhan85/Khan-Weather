@@ -1,0 +1,12 @@
+name: Learned corrections report
+on:
+  push:
+    paths: [tools/learned_report.py, .github/workflows/learned-report.yml]
+  workflow_dispatch:
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/learned_report.py
