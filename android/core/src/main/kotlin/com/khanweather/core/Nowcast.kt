@@ -105,8 +105,12 @@ fun Forecast.nowcastSlots(now: Epoch = nowEpoch()): List<PrecipitationSlot> {
     return slots.map { s ->
         if (!s.isWet || (s.rain <= 0.0 && s.snowfall <= 0.0)) return@map s
         val models = modelPrecipitationKind(s.time) ?: return@map s
-        val temp = hourly.lastOrNull { it.time <= s.time }?.temperature ?: current.temperature
-        val typed = RadarNow(s.rain, s.snowfall, s.time).typed(temp, models)
+        val hour = hourly.lastOrNull { it.time <= s.time }
+        // The first hour uses the air measured now; later ones the forecast's.
+        val firstHour = s.time < now + 3600
+        val temp = if (firstHour) current.temperature else hour?.temperature ?: current.temperature
+        val rh = if (firstHour) current.humidity?.toDouble() else hour?.humidity?.toDouble() ?: current.humidity?.toDouble()
+        val typed = RadarNow(s.rain, s.snowfall, s.time).typed(temp, models, rh, snowReportedNearby)
         when {
             typed.snowCmPerHour == 0.0 -> PrecipitationSlot(s.time, s.precipitation, max(s.rain, s.precipitation), 0.0)
             typed.rainMmPerHour == 0.0 -> PrecipitationSlot(s.time, s.precipitation, 0.0, max(s.snowfall, s.precipitation / 0.7))
@@ -126,14 +130,13 @@ private fun Forecast.nowFollowingNowcast(now: Epoch): Forecast {
     if (c.isPrecipitation || c == WeatherCondition.thunderstorm || c == WeatherCondition.thunderstormHail) return this
     val slots = nowcastSlots(now)
     val first = slots.firstOrNull() ?: return this
-    if (!first.isWet) return drizzlingRadarCantSee(slots)
+    if (!first.isWet) return flurriesRadarCantSee(slots) ?: drizzlingRadarCantSee(slots)
     val copy = deepCopy()
     val text: String
     when (first.kind) {
         PrecipitationKind.snow -> {
             copy.current.condition = WeatherCondition.snow
-            val r = first.snowfall * 4
-            text = if (r < 0.5) "Light snow" else if (r < 1) "Moderate snow" else "Heavy snow"
+            text = RadarNow.snowDescription(first.snowfall * 4)
         }
         PrecipitationKind.mixed -> {
             copy.current.condition = if (current.temperature <= 0) WeatherCondition.freezingRain else WeatherCondition.rain
@@ -169,6 +172,26 @@ const val drizzleLeadSlots = 4
 const val damperDrizzleHumidity = 90.0
 /** When two or more nearby stations report rain, slightly lower surface RH still counts. */
 const val regionalWetHumidity = 86.0
+
+/**
+ * Flurries that the radar over the spot doesn't show (7 Dec, 4:05 pm in Milton: flurrying at 3.8° in
+ * dry air, Pearson reporting snow showers, light echoes coming and going, card "Cloudy"). All together:
+ * snow reported within 40 km in the last 90 minutes, air that keeps snow frozen here, some cloud, and
+ * snow due within the hour or most models with snow falling now.
+ */
+fun Forecast.flurriesRadarCantSee(slots: List<PrecipitationSlot>): Forecast? {
+    val c = current.condition
+    if (c != WeatherCondition.overcast && c != WeatherCondition.mostlyCloudy && c != WeatherCondition.partlyCloudy) return null
+    val station = observation?.nearbySnowStations?.firstOrNull() ?: return null
+    if (!snowAirNow || radar?.isPrecipitating == true) return null
+    val snowSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind != PrecipitationKind.rain }
+    if (!snowSoon && (modelWetShareNow ?: 0.0) < modelsWetDrizzleShare) return null
+    val copy = deepCopy()
+    copy.current.condition = WeatherCondition.snow
+    copy.observation?.conditionText = "Flurries"
+    copy.skySource = "snow reported at ${WeatherFormat.plainStationName(station)}, with snow showers about (radar can't see light flurries)"
+    return copy
+}
 
 /**
  * Drizzle that neither the radar nor the 15-minute data shows (27 Nov, 10:36 am in Milton: drizzling,

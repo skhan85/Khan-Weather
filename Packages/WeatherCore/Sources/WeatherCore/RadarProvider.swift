@@ -41,17 +41,19 @@ public struct RadarNow: Equatable, Codable, Sendable {
     /// 26 Nov, 9:40 pm in Milton: 0° from a station 8 km away turned a 3.2 mm/h rain echo into
     /// "Heavy snow" while it was raining (Pearson and Hamilton reported rain at 1-2°).
     ///
+    /// The thresholds are on the wet-bulb temperature when the humidity is known: falling snow cools
+    /// to it, so in dry air snow reaches the ground well above 0°. 7 Dec, 4 pm in Milton: flurries at
+    /// 3.8° with 64-79% humidity (wet-bulb about 1-1.5°), Pearson reporting snow showers at 3°, and the
+    /// card said "Cloudy". Snow reported by a station or airport within 40 km (`snowNearby`) decides
+    /// it when the wet-bulb is at or below `snowWetBulb`, ahead of the models, which type by their own
+    /// (often warmer) temperatures.
+    ///
     /// The rate comes from the matching layer: snow uses the snow layer's cm/h, not the rain
     /// layer's mm/h (3.2 mm/h of rain is about 1.7 cm/h of snow, not 3.2).
-    public func typed(byTemperature celsius: Double?, humidity: Double? = nil, models: PrecipitationKind? = nil) -> RadarNow {
-        guard let celsius, isPrecipitating else { return self }
-        let t = ModelBlend.wetBulbCelsius(temperature: celsius, humidity: humidity)
-        let snow: Bool
-        if t >= 3 { snow = false }
-        else if t <= -2 { snow = true }
-        else if models == .rain { snow = false }
-        else if models == .snow { snow = true }
-        else { snow = t <= (humidity != nil ? 1.3 : 1.0) }
+    public func typed(byTemperature celsius: Double?, humidity: Double? = nil, models: PrecipitationKind? = nil,
+                      snowNearby: Bool = false) -> RadarNow {
+        guard let t = celsius, isPrecipitating else { return self }
+        let snow = Self.isSnow(temperature: t, humidity: humidity, models: models, snowNearby: snowNearby)
         var r = self
         if snow {
             r.snowCmPerHour = snowCmPerHour > 0 ? snowCmPerHour : rainMmPerHour
@@ -63,12 +65,24 @@ public struct RadarNow: Equatable, Codable, Sendable {
         return r
     }
 
+    /// Snow reported nearby makes it snow here when the wet-bulb is at or below this (°C).
+    public static let snowWetBulb: Double = 2.0
+
+    /// Whether precipitation falling now is snow (see `typed`).
+    public static func isSnow(temperature celsius: Double, humidity: Double?, models: PrecipitationKind?,
+                              snowNearby: Bool = false) -> Bool {
+        let t = ModelBlend.wetBulbCelsius(temperature: celsius, humidity: humidity)
+        if t >= 3 { return false }
+        if t <= -2 { return true }
+        if snowNearby, t <= snowWetBulb { return true }
+        if models == .rain { return false }
+        if models == .snow { return true }
+        return t <= (humidity != nil ? 1.3 : 1.0)
+    }
+
     /// "Light snow", "Moderate rain", using Environment Canada's rate bands.
     public var description: String? {
-        if isSnowing {
-            let s = snowCmPerHour
-            return (s < 0.5 ? "Light" : s < 1 ? "Moderate" : "Heavy") + " snow"
-        }
+        if isSnowing { return Self.snowDescription(cmPerHour: snowCmPerHour) }
         if isRaining {
             let r = rainMmPerHour
             return (r < 2.5 ? "Light" : r < 7.6 ? "Moderate" : "Heavy") + " rain"
@@ -238,6 +252,9 @@ public extension Forecast {
     /// In air this damp (%), a light radar echo (0.1-0.5 mm/h) is reaching the ground.
     static let dampEchoHumidity: Double = 90
 
+    /// A station or airport within 40 km reported snow in the last 90 minutes.
+    var snowReportedNearby: Bool { !(observation?.nearbySnowStations ?? []).isEmpty }
+
     /// Air this damp (%) under low cloud can drizzle.
     static let drizzleHumidity: Double = 88
 
@@ -247,13 +264,15 @@ public extension Forecast {
         let rawRadarRain = radar?.rainMmPerHour ?? 0
         guard let radar = radar?.typed(byTemperature: current.temperature,
                                        humidity: current.humidity,
-                                       models: modelPrecipitationKind(at: current.time)) else { return self }
+                                       models: modelPrecipitationKind(at: current.time),
+                                       snowNearby: snowReportedNearby) else { return self }
         let wetBulb = ModelBlend.wetBulbCelsius(temperature: current.temperature, humidity: current.humidity)
         // Virga guard: in dry surface air, weak overhead radar (< 1.0 mm/h) evaporates before
         // reaching the ground, and below 0.5 mm/h it can be clutter. In saturated air (RH >= 90%)
         // or when nearby surface stations already report rain, light echoes reach the ground.
         // Flurries in sub-saturated air (e.g. 3-5°C, RH 60-75%, wet-bulb ~1°C) stay snow and
-        // are only suppressed in very dry air (< 55% RH) or weak clear-sky clutter.
+        // are only suppressed in very dry air (< 55% RH) or weak clear-sky clutter, and never when
+        // snow is reported nearby (7 Dec, 4 pm in Milton: flurries dropped as evaporating rain).
         let damp = (current.humidity ?? 0) >= Self.dampEchoHumidity
         let groundConfirmed = !(observation?.nearbyWetStations?.isEmpty ?? true)
             || observation?.nearbyDrizzleStation != nil
@@ -261,7 +280,7 @@ public extension Forecast {
             if !radar.isSnowing, current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
                 if radar.isPrecipitating { return self }
             }
-            if radar.isSnowing, !groundConfirmed {
+            if radar.isSnowing, !groundConfirmed, !snowReportedNearby {
                 let rh = current.humidity ?? 100
                 if (rh < 55 && radar.snowCmPerHour < 0.5)
                     || (current.condition == .clear && rh < 75 && radar.snowCmPerHour < 0.3) {

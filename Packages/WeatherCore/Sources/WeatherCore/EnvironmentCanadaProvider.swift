@@ -87,6 +87,11 @@ public struct Observation: Equatable, Codable, Sendable {
     /// from low cloud the radar beam passes over.
     public var nearbyWetStations: [String]?
 
+    /// Stations and airports within `drizzleReachKm` reporting snow (or snow mixed with rain) now,
+    /// nearest first. Snow showers in dry air at 3-5°C fall from echoes too light or patchy for the
+    /// radar over one spot to be sure of; a nearby report says the showers are snow.
+    public var nearbySnowStations: [String]?
+
     public static let drizzleReachKm: Double = 40
 
     /// Notes another report's drizzle or rain when it is close enough to count.
@@ -97,6 +102,9 @@ public struct Observation: Equatable, Codable, Sendable {
         let name = WeatherFormat.plainStationName(station)
         if condition.isRainLike, !(nearbyWetStations ?? []).contains(name) {
             nearbyWetStations = (nearbyWetStations ?? []) + [name]
+        }
+        if [.snow, .snowShowers, .snowGrains].contains(condition), !(nearbySnowStations ?? []).contains(name) {
+            nearbySnowStations = (nearbySnowStations ?? []) + [name]
         }
         guard nearbyDrizzleStation == nil, condition == .drizzle || condition == .freezingDrizzle else { return }
         nearbyDrizzleStation = name
@@ -112,6 +120,9 @@ public struct Observation: Equatable, Codable, Sendable {
         }
         for name in other.nearbyWetStations ?? [] where !(nearbyWetStations ?? []).contains(name) {
             nearbyWetStations = (nearbyWetStations ?? []) + [name]
+        }
+        for name in other.nearbySnowStations ?? [] where !(nearbySnowStations ?? []).contains(name) {
+            nearbySnowStations = (nearbySnowStations ?? []) + [name]
         }
     }
 
