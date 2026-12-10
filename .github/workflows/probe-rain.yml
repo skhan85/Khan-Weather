@@ -5,7 +5,7 @@ on:
   push:
     branches-ignore: [main]
     paths:
-      - tools/probe_snow.py
+      - tools/probe_rain.py
       - .github/workflows/probe-rain.yml
 
 permissions:
@@ -17,4 +17,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -u tools/probe_snow.py
+      - run: python3 -u tools/probe_rain.py

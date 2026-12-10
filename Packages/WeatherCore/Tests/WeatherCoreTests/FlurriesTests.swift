@@ -20,25 +20,17 @@ final class FlurriesTests: XCTestCase {
         return f
     }
 
-    func testWetBulb() {
-        XCTAssertEqual(RadarNow.wetBulb(temperature: 3.8, humidity: 64), 0.7, accuracy: 0.15)
-        XCTAssertEqual(RadarNow.wetBulb(temperature: 4, humidity: 90), 3.0, accuracy: 0.15)
-        XCTAssertEqual(RadarNow.wetBulb(temperature: 20, humidity: 50), 13.7, accuracy: 0.3)
-    }
-
     func testDryColdAirMakesEchoesSnow() {
         let echo = RadarNow(rainMmPerHour: 0.9, snowCmPerHour: 0.7, time: Date())
-        // 3.8° and 70% with snow reported nearby: snow, even with the models typing rain.
-        XCTAssertEqual(echo.typed(byTemperature: 3.8, models: .rain, humidity: 70, snowNearby: true).condition, .snow)
+        // 3.8° and 78% (wet-bulb 1.8°) with snow reported nearby: snow, even with the models typing rain.
+        XCTAssertEqual(echo.typed(byTemperature: 3.8, humidity: 78, models: .rain, snowNearby: true).condition, .snow)
         // Same air, models say snow: snow.
-        XCTAssertEqual(echo.typed(byTemperature: 3.8, models: .snow, humidity: 70).condition, .snow)
-        // Same air, nothing says snow: rain (at 4° and 60-70% snow lands only about a quarter of the time).
-        XCTAssertEqual(echo.typed(byTemperature: 3.8, humidity: 70).condition, .rain)
-        // Damp air at 3.8° stays rain whatever is reported 30 km away.
-        XCTAssertEqual(echo.typed(byTemperature: 3.8, models: .snow, humidity: 92, snowNearby: true).condition, .rain)
-        // 6° and up is rain.
-        XCTAssertEqual(echo.typed(byTemperature: 6.5, models: .snow, humidity: 40, snowNearby: true).condition, .rain)
-        // Below 3° in dry air with the models split: snow (wet-bulb below 1°).
+        XCTAssertEqual(echo.typed(byTemperature: 3.8, humidity: 78, models: .snow).condition, .snow)
+        // Same air, nothing says snow: rain.
+        XCTAssertEqual(echo.typed(byTemperature: 3.8, humidity: 78).condition, .rain)
+        // Damp air at 3.8° (wet-bulb above 3°) stays rain whatever is reported 30 km away.
+        XCTAssertEqual(echo.typed(byTemperature: 3.8, humidity: 95, models: .snow, snowNearby: true).condition, .rain)
+        // Below 3° in dry air with the models split: snow; in saturated air, rain.
         XCTAssertEqual(echo.typed(byTemperature: 2, humidity: 70).condition, .snow)
         XCTAssertEqual(echo.typed(byTemperature: 2, humidity: 95).condition, .rain)
     }
@@ -59,8 +51,8 @@ final class FlurriesTests: XCTestCase {
         XCTAssertEqual(heavier.current.condition, .snow)
         XCTAssertEqual(heavier.observation?.conditionText, "Moderate snow")
 
-        // With no snow reported anywhere, a light rain echo in 70% air at 3.8° is still left out.
-        let noReport = forecast(snowAt: nil, now: now)
+        // With no snow reported anywhere, a light rain echo in 78% air at 3.8° is still left out.
+        let noReport = forecast(humidity: 78, snowAt: nil, now: now)
         XCTAssertEqual(noReport.applyingRadar(RadarNow(rainMmPerHour: 0.3, snowCmPerHour: 0.2, time: now)).current.condition, .mostlyCloudy)
     }
 

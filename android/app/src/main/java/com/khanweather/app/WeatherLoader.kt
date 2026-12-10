@@ -269,7 +269,10 @@ object WeatherLoader {
             val peakRate = maxOf(rainRate, snowRate)
             // Light echoes count in saturated air, where they're drizzle reaching the ground. Snow counts
             // from flurries up: it is snow because the air keeps it frozen.
-            val minRate = if (snowRate > 0.0) snowEchoFloor else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
+            val minRate = if (snowRate > 0.0) {
+                val clearDry = current.condition == WeatherCondition.clear && rh < 75.0 && radarNow?.isSnowing != true
+                if ((rh < 55.0 || clearDry) && !snowReportedNearby) 0.50 else snowEchoFloor
+            } else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
             if (peakRate < minRate) return@map slot
             val rain = if (rainRate >= minRate) maxOf(slot.rain, maxOf(PrecipitationSlot.wetThreshold, rainRate / 4.0)) else slot.rain
             val snow = if (snowRate >= minRate) maxOf(slot.snowfall, maxOf(PrecipitationSlot.wetThreshold, snowRate / 4.0)) else slot.snowfall

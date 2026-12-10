@@ -104,13 +104,16 @@ fun Forecast.nowcastSlots(now: Epoch = nowEpoch()): List<PrecipitationSlot> {
     // Same rain-or-snow call as the hour's (models' vote): no "Mixed" for a trace of model snow in rain.
     return slots.map { s ->
         if (!s.isWet || (s.rain <= 0.0 && s.snowfall <= 0.0)) return@map s
-        val models = modelPrecipitationKind(s.time) ?: return@map s
+        val models = modelPrecipitationKind(s.time)
         val hour = hourly.lastOrNull { it.time <= s.time }
-        // The first hour uses the air measured now; later ones the forecast's.
+        // The first hour uses the air measured now (as the Now card does); later ones the forecast's.
         val firstHour = s.time < now + 3600
         val temp = if (firstHour) current.temperature else hour?.temperature ?: current.temperature
-        val rh = if (firstHour) current.humidity?.toDouble() else hour?.humidity?.toDouble() ?: current.humidity?.toDouble()
-        val typed = RadarNow(s.rain, s.snowfall, s.time).typed(temp, models, rh, snowReportedNearby)
+        val rh = if (firstHour) current.humidity else hour?.humidity ?: current.humidity
+        val wetBulb = rh?.let { RadarNow.wetBulb(temp, it) } ?: temp
+        val snowNearby = firstHour && snowReportedNearby
+        if (models == null && wetBulb < 3 && !(snowNearby && wetBulb <= RadarNow.snowWetBulb)) return@map s
+        val typed = RadarNow(s.rain, s.snowfall, s.time).typed(temp, models, rh, snowNearby)
         when {
             typed.snowCmPerHour == 0.0 -> PrecipitationSlot(s.time, s.precipitation, max(s.rain, s.precipitation), 0.0)
             typed.rainMmPerHour == 0.0 -> PrecipitationSlot(s.time, s.precipitation, 0.0, max(s.snowfall, s.precipitation / 0.7))
