@@ -65,6 +65,8 @@ data class Observation(
      * radar sees), nearest first. Two or more under a dry radar is widespread light rain from low cloud.
      */
     var nearbyWetStations: List<String>? = null,
+    /** Stations and airports within `drizzleReachKm` reporting snow now, nearest first (snow showers the radar may not be sure of). */
+    var nearbySnowStations: List<String>? = null,
 ) {
     /** Notes another report's drizzle or rain when it is close enough to count. */
     fun noteDrizzle(station: String, km: Double?, condition: WeatherCondition?, observedAt: Epoch? = null, now: Epoch = nowEpoch()) {
@@ -73,6 +75,10 @@ data class Observation(
         val name = WeatherFormat.plainStationName(station)
         if (condition.isRainLike && (nearbyWetStations ?: emptyList()).none { it == name }) {
             nearbyWetStations = (nearbyWetStations ?: emptyList()) + name
+        }
+        if ((condition == WeatherCondition.snow || condition == WeatherCondition.snowShowers || condition == WeatherCondition.snowGrains) &&
+            (nearbySnowStations ?: emptyList()).none { it == name }) {
+            nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
         }
         if (nearbyDrizzleStation != null || (condition != WeatherCondition.drizzle && condition != WeatherCondition.freezingDrizzle)) return
         nearbyDrizzleStation = name
@@ -88,6 +94,9 @@ data class Observation(
         }
         for (name in other.nearbyWetStations ?: emptyList()) {
             if ((nearbyWetStations ?: emptyList()).none { it == name }) nearbyWetStations = (nearbyWetStations ?: emptyList()) + name
+        }
+        for (name in other.nearbySnowStations ?: emptyList()) {
+            if ((nearbySnowStations ?: emptyList()).none { it == name }) nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
         }
     }
 

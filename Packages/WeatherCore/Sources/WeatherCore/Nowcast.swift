@@ -147,12 +147,15 @@ public extension Forecast {
             guard s.isWet, s.rain > 0 || s.snowfall > 0 else { return s }
             let models = modelPrecipitationKind(at: s.time)
             let hour = hourly.last(where: { $0.time <= s.time })
-            let temp = hour?.temperature ?? current.temperature
-            let rh = hour?.humidity ?? current.humidity
+            // The first hour uses the air measured now (as the Now card does); later ones the forecast's.
+            let firstHour = s.time < now.addingTimeInterval(3600)
+            let temp = firstHour ? current.temperature : (hour?.temperature ?? current.temperature)
+            let rh = firstHour ? current.humidity : (hour?.humidity ?? current.humidity)
             let wetBulb = ModelBlend.wetBulbCelsius(temperature: temp, humidity: rh)
-            guard models != nil || wetBulb >= 3 else { return s }
+            let snowNearby = firstHour && snowReportedNearby
+            guard models != nil || wetBulb >= 3 || (snowNearby && wetBulb <= RadarNow.snowWetBulb) else { return s }
             let typed = RadarNow(rainMmPerHour: s.rain, snowCmPerHour: s.snowfall, time: s.time)
-                .typed(byTemperature: temp, humidity: rh, models: models)
+                .typed(byTemperature: temp, humidity: rh, models: models, snowNearby: snowNearby)
             guard typed.snowCmPerHour == 0 || typed.rainMmPerHour == 0 else { return s }
             if typed.snowCmPerHour == 0 {
                 return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: max(s.rain, s.precipitation), snowfall: 0)
@@ -174,13 +177,15 @@ public extension Forecast {
         guard !current.condition.isPrecipitation, current.condition != .thunderstorm,
               current.condition != .thunderstormHail else { return self }
         let slots = nowcastSlots(at: now)
-        guard let first = slots.first, first.isWet else { return drizzlingRadarCantSee(slots: slots) }
+        guard let first = slots.first, first.isWet else {
+            return flurriesRadarCantSee(slots: slots) ?? drizzlingRadarCantSee(slots: slots)
+        }
         var copy = self
         let text: String
         switch first.kind {
         case .snow:
             copy.current.condition = .snow
-            text = first.snowfall * 4 < 0.5 ? "Light snow" : first.snowfall * 4 < 1 ? "Moderate snow" : "Heavy snow"
+            text = RadarNow.snowDescription(cmPerHour: first.snowfall * 4)
         case .mixed:
             copy.current.condition = current.temperature <= 0 ? .freezingRain : .rain
             text = "Rain and snow"
@@ -190,6 +195,26 @@ public extension Forecast {
             text = rate < 0.5 ? "Drizzle" : rate < 2.5 ? "Light rain" : rate < 7.6 ? "Moderate rain" : "Heavy rain"
         }
         copy.observation?.conditionText = text
+        return copy
+    }
+
+    /// Flurries that the radar over the spot doesn't show. 7 Dec, 4:05 pm in Milton: flurrying at 3.8°
+    /// in dry air (64-79%), Pearson reporting snow showers, light snow echoes coming and going around
+    /// the spot, and the card said "Cloudy". Snow showers are patchy and flurries fall from echoes too
+    /// light for the radar to be sure of, so all of these together say it's flurrying:
+    /// - snow reported at a station or airport within 40 km in the last 90 minutes;
+    /// - air that keeps snow frozen here (`RadarNow.isSnow`);
+    /// - some cloud, and snow due within the hour or most models with snow falling now.
+    func flurriesRadarCantSee(slots: [PrecipitationSlot]) -> Forecast? {
+        guard [.overcast, .mostlyCloudy, .partlyCloudy].contains(current.condition),
+              let station = observation?.nearbySnowStations?.first, snowAirNow,
+              radar?.isPrecipitating != true else { return nil }
+        let snowSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind != .rain }
+        guard snowSoon || (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare else { return nil }
+        var copy = self
+        copy.current.condition = .snow
+        copy.observation?.conditionText = "Flurries"
+        copy.skySource = "snow reported at \(WeatherFormat.plainStationName(station)), with snow showers about (radar can't see light flurries)"
         return copy
     }
 

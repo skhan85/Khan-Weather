@@ -42,13 +42,13 @@ public struct NowcastEvidence: Codable, Equatable, Sendable {
     /// the same rule `applyingRadarNowcast` uses: in dry air (under 80%) light rain echoes
     /// evaporate on the way down, so rain needs 1 mm/h; in saturated air 0.2 counts; else 0.5.
     static func firstEcho(_ nc: RelayNowcast, from: Date, until: Date, humidity: Double = 100,
-                          temperature: Double = 5) -> Date? {
+                          temperature: Double = 5, snowy: Bool? = nil) -> Date? {
         let damp = humidity >= Forecast.dampEchoHumidity
         return nc.slots.filter { $0.epoch >= from.timeIntervalSince1970 - 300 && $0.epoch < until.timeIntervalSince1970 }
             .sorted { $0.epoch < $1.epoch }
             .first { f in
-                let snow = temperature <= 1 && f.snow_cmh > 0
-                let floor = (!snow && humidity < 80) ? 1.0 : damp ? echoFloor : 0.5
+                let snow = (snowy ?? (temperature <= 1)) && f.snow_cmh > 0
+                let floor = snow ? Forecast.snowEchoFloor : humidity < 80 ? 1.0 : damp ? echoFloor : 0.5
                 return max(f.rain_mmh, f.snow_cmh, f.precip_mmh) >= floor
             }
             .map { Date(timeIntervalSince1970: $0.epoch) }
@@ -139,6 +139,8 @@ public extension Forecast {
         if let o = observation {
             if let name = o.nearbyDrizzleStation {
                 add(.stations, "Drizzle", [name, o.nearbyDrizzleKm.map { WeatherFormat.roughDistance($0) }].compactMap { $0 }.joined(separator: ", "), wet: true)
+            } else if let snow = o.nearbySnowStations, let name = snow.first, snowAirNow {
+                add(.stations, "Snow", snow.count > 1 ? "\(name) +\(snow.count - 1)" : name, wet: true)
             } else if let wet = o.nearbyWetStations, let name = wet.first {
                 add(.stations, "Rain", wet.count > 1 ? "\(name) +\(wet.count - 1)" : name, wet: true)
             } else if let mm = o.rainLastHourMm, mm >= 0.1, (o.rainGauges ?? 0) > 0 {

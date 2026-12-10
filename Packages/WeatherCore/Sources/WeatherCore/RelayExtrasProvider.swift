@@ -273,6 +273,15 @@ public extension Forecast {
         return (t, w)
     }
 
+    /// The weakest extrapolated snow echo (cm/h) that counts as snow on its way.
+    static let snowEchoFloor: Double = 0.2
+
+    /// Rain or snow falling now would be snow (`RadarNow.isSnow`, without the models' vote).
+    var snowAirNow: Bool {
+        RadarNow.isSnow(temperature: current.temperature, humidity: current.humidity,
+                        models: modelPrecipitationKind(at: current.time), snowNearby: snowReportedNearby)
+    }
+
     /// Merges 6-minute radar extrapolation from the relay into 15-minute `minutely` slots.
     /// `radarNow` is the checked reading over the spot (`ECCCRadarProvider.now`). When it is dry but the
     /// relay's extrapolation says it's coming down right now, the relay is carrying an echo the check threw
@@ -284,7 +293,7 @@ public extension Forecast {
         let windowEnd = now.addingTimeInterval(Self.nowcastWindow)
         if let nc, !nc.slots.isEmpty {
             evidence.radarSource = nc.source ?? "Radar"
-            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
+            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature, snowy: snowAirNow)
         }
         noted.nowcastEvidence = evidence
         guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return noted }
@@ -294,7 +303,7 @@ public extension Forecast {
             if atFrame.contains(where: { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) >= 0.5 }) {
                 // The checked reading over the spot is dry: the extrapolation's echo now is one the
                 // check threw out, so the chip only counts its echoes from 10 minutes on.
-                noted.nowcastEvidence?.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now.addingTimeInterval(600), until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature)
+                noted.nowcastEvidence?.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now.addingTimeInterval(600), until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature, snowy: snowAirNow)
                 return noted
             }
         }
@@ -325,18 +334,19 @@ public extension Forecast {
             // values are the same echo read both ways, so only one of them is kept.
             let typed = RadarNow(rainMmPerHour: matching.map(\.rain_mmh).max() ?? 0,
                                  snowCmPerHour: matching.map(\.snow_cmh).max() ?? 0, time: slot.time)
-                .typed(byTemperature: temp, humidity: current.humidity, models: modelPrecipitationKind(at: slot.time))
+                .typed(byTemperature: temp, humidity: current.humidity, models: modelPrecipitationKind(at: slot.time),
+                       snowNearby: snowReportedNearby)
             let rainRate = typed.rainMmPerHour
             let snowRate = typed.snowCmPerHour
             let peakRate = max(rainRate, snowRate)
             // Light echoes count in saturated air, where they're drizzle reaching the ground
             // (`Forecast.dampEchoHumidity`), and not in dry air, where they evaporate on the way.
             // Confirmed multi-frame snow echoes (flurries) reach the ground down to 55% RH unless
-            // skies are clear and the live radar check isn't snowing.
+            // skies are clear and the live radar check isn't snowing, or snow is reported nearby.
             let minRate: Double
             if snowRate > 0 {
                 let clearDry = current.condition == .clear && rh < 75 && radarNow?.isSnowing != true
-                minRate = (rh < 55 || clearDry) ? 0.50 : 0.20
+                minRate = ((rh < 55 || clearDry) && !snowReportedNearby) ? 0.50 : Self.snowEchoFloor
             } else {
                 minRate = rh < 80 ? 1.0 : rh >= Forecast.dampEchoHumidity ? 0.2 : 0.50
             }

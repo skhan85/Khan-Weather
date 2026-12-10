@@ -221,14 +221,15 @@ object WeatherLoader {
      */
     fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null, now: Epoch = nowEpoch()): Forecast {
         // Note what the models and the radar each say before they're merged (chips under Next 2 hours).
+        val snowAir = snowAirNow
         fun firstEcho(nc: RelayNowcast, from: Epoch): Epoch? = nc.slots
             .filter { it.epoch >= from - 300 && it.epoch < now + nowcastWindow }
             .sortedBy { it.epoch }
             .firstOrNull {
                 // Same reach-the-ground rule as the merge below: dry air needs 1 mm/h of rain.
                 val rh = current.humidity ?: 100.0
-                val snow = current.temperature <= 1.0 && it.snow_cmh > 0
-                val floor = if (!snow && rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) NowcastEvidence.echoFloor else 0.5
+                val snow = snowAir && it.snow_cmh > 0
+                val floor = if (snow) snowEchoFloor else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) NowcastEvidence.echoFloor else 0.5
                 maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= floor
             }?.epoch
         var evidence = NowcastEvidence.models(minutely, now)
@@ -262,12 +263,16 @@ object WeatherLoader {
             if (matching.isEmpty()) return@map slot
             // Same rain-or-snow call as the Now card: the relay's rain and snow are one echo read both ways.
             val typed = RadarNow(matching.maxOf { it.rain_mmh }, matching.maxOf { it.snow_cmh }, slot.time)
-                .typed(temp, modelPrecipitationKind(slot.time))
+                .typed(temp, modelPrecipitationKind(slot.time), current.humidity, snowReportedNearby)
             val rainRate = typed.rainMmPerHour
             val snowRate = typed.snowCmPerHour
             val peakRate = maxOf(rainRate, snowRate)
-            // Light echoes count in saturated air, where they're drizzle reaching the ground.
-            val minRate = if (snowRate <= 0.0 && rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
+            // Light echoes count in saturated air, where they're drizzle reaching the ground. Snow counts
+            // from flurries up: it is snow because the air keeps it frozen.
+            val minRate = if (snowRate > 0.0) {
+                val clearDry = current.condition == WeatherCondition.clear && rh < 75.0 && radarNow?.isSnowing != true
+                if ((rh < 55.0 || clearDry) && !snowReportedNearby) 0.50 else snowEchoFloor
+            } else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
             if (peakRate < minRate) return@map slot
             val rain = if (rainRate >= minRate) maxOf(slot.rain, maxOf(PrecipitationSlot.wetThreshold, rainRate / 4.0)) else slot.rain
             val snow = if (snowRate >= minRate) maxOf(slot.snowfall, maxOf(PrecipitationSlot.wetThreshold, snowRate / 4.0)) else slot.snowfall

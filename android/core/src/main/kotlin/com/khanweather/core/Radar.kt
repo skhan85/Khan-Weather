@@ -33,17 +33,13 @@ data class RadarNow(
      * The rain and snow layers are the same echo read both ways, so the type comes from here: rain at
      * 3°C and above, snow at -2°C and below, in between the models' rain-or-snow vote for the hour,
      * else snow at or below 1°C. Snow takes the snow layer's rate (26 Nov, Milton: a 3.2 mm/h rain echo
-     * at 0° showed as "Heavy snow" while it was raining).
+     * at 0° showed as "Heavy snow" while it was raining). The thresholds are on the wet-bulb temperature
+     * when the humidity is known (7 Dec, 4 pm in Milton: flurries at 3.8° and 64-79%, the card said
+     * "Cloudy"). Snow reported within 40 km decides it at a wet-bulb of 2° or below.
      */
-    fun typed(celsius: Double?, models: PrecipitationKind? = null): RadarNow {
+    fun typed(celsius: Double?, models: PrecipitationKind? = null, humidity: Double? = null, snowNearby: Boolean = false): RadarNow {
         if (celsius == null || !isPrecipitating) return this
-        val snow = when {
-            celsius >= 3 -> false
-            celsius <= -2 -> true
-            models == PrecipitationKind.rain -> false
-            models == PrecipitationKind.snow -> true
-            else -> celsius <= 1
-        }
+        val snow = isSnow(celsius, humidity, models, snowNearby)
         val r = copy()
         if (snow) {
             r.snowCmPerHour = if (snowCmPerHour > 0) snowCmPerHour else rainMmPerHour
@@ -58,10 +54,7 @@ data class RadarNow(
     /** "Light snow", "Moderate rain", using Environment Canada's rate bands. */
     val description: String?
         get() {
-            if (isSnowing) {
-                val s = snowCmPerHour
-                return (if (s < 0.5) "Light" else if (s < 1) "Moderate" else "Heavy") + " snow"
-            }
+            if (isSnowing) return snowDescription(snowCmPerHour)
             if (isRaining) {
                 val r = rainMmPerHour
                 return (if (r < 2.5) "Light" else if (r < 7.6) "Moderate" else "Heavy") + " rain"
@@ -72,6 +65,35 @@ data class RadarNow(
     companion object {
         const val rainThreshold = 0.1
         const val snowThreshold = 0.05
+        /** Snow reported nearby makes it snow here when the wet-bulb is at or below this (°C). */
+        const val snowWetBulb = 2.0
+        const val flurriesRate = 0.2
+
+        /**
+         * Whether precipitation falling now is snow: on the wet-bulb temperature when the humidity is
+         * known (same as iOS `RadarNow.isSnow`).
+         */
+        fun isSnow(celsius: Double, humidity: Double?, models: PrecipitationKind?, snowNearby: Boolean = false): Boolean {
+            val t = humidity?.let { wetBulb(celsius, it) } ?: celsius
+            if (t >= 3) return false
+            if (t <= -2) return true
+            if (snowNearby && t <= snowWetBulb) return true
+            if (models == PrecipitationKind.rain) return false
+            if (models == PrecipitationKind.snow) return true
+            return t <= (if (humidity != null) 1.3 else 1.0)
+        }
+
+        /** Wet-bulb temperature (°C), Stull (2011). */
+        fun wetBulb(t: Double, humidity: Double): Double {
+            if (!humidity.isFinite() || !t.isFinite()) return t
+            val rh = humidity.coerceIn(1.0, 100.0)
+            return t * kotlin.math.atan(0.151977 * kotlin.math.sqrt(rh + 8.313659)) + kotlin.math.atan(t + rh) -
+                kotlin.math.atan(rh - 1.676331) + 0.00391838 * Math.pow(rh, 1.5) * kotlin.math.atan(0.023101 * rh) - 4.686035
+        }
+
+        /** "Flurries" below 0.2 cm/h, then Environment Canada's light/moderate/heavy bands. */
+        fun snowDescription(s: Double): String =
+            if (s < flurriesRate) "Flurries" else (if (s < 0.5) "Light" else if (s < 1) "Moderate" else "Heavy") + " snow"
     }
 }
 
@@ -185,6 +207,16 @@ const val stationRainUnderDryRadarKm = 25.0
 /** In air this damp (%), a light radar echo (0.1-0.5 mm/h) is reaching the ground. */
 const val dampEchoHumidity = 90.0
 
+/** The weakest extrapolated snow echo (cm/h) that counts as snow on its way. */
+const val snowEchoFloor = 0.2
+
+/** A station or airport within 40 km reported snow in the last 90 minutes. */
+val Forecast.snowReportedNearby: Boolean get() = !observation?.nearbySnowStations.isNullOrEmpty()
+
+/** Rain or snow falling now would be snow (`RadarNow.isSnow`). */
+val Forecast.snowAirNow: Boolean
+    get() = RadarNow.isSnow(current.temperature, current.humidity, modelPrecipitationKind(current.time), snowReportedNearby)
+
 /** Air this damp (%) under low cloud can drizzle. */
 const val drizzleHumidity = 88.0
 
@@ -197,15 +229,24 @@ val Forecast.drizzleRadarCantSee: Boolean
 
 /** When the radar shows rain or snow falling here now, say so even if the model says cloudy. */
 fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
-    val radar = radarNow?.typed(current.temperature, modelPrecipitationKind(current.time)) ?: return this
+    val radar = radarNow?.typed(current.temperature, modelPrecipitationKind(current.time),
+        current.humidity, snowReportedNearby) ?: return this
     // Virga guard: in dry surface air, weak overhead radar (< 1.0 mm/h) evaporates before reaching
     // the ground, and below 0.5 mm/h it can be clutter. In saturated air (RH >= 90%) nothing evaporates
-    // on the way down: a light echo there is drizzle or light rain, so it counts.
+    // on the way down: a light echo there is drizzle or light rain, so it counts. Snow has its own,
+    // looser rule (7 Dec, 4 pm in Milton: flurries were dropped as evaporating rain).
     val damp = (current.humidity?.toDouble() ?: 0.0) >= dampEchoHumidity
     val groundConfirmed = !observation?.nearbyWetStations.isNullOrEmpty() || observation?.nearbyDrizzleStation != null
     if (!(groundConfirmed && radar.rainMmPerHour >= 0.2)) {
-        if (current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
+        if (!radar.isSnowing && current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
             (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this
+        // Flurries in sub-saturated air stay snow; only very dry air (< 55%) or weak clear-sky clutter
+        // drops them, and never when snow is reported nearby.
+        if (radar.isSnowing && !groundConfirmed && !snowReportedNearby) {
+            val rh = current.humidity?.toDouble() ?: 100.0
+            if ((rh < 55 && radar.snowCmPerHour < 0.5) ||
+                (current.condition == WeatherCondition.clear && rh < 75 && radar.snowCmPerHour < 0.3)) return this
+        }
         val rh = current.humidity?.toDouble()
         if (rh != null && radar.isRaining && !radar.isSnowing && current.temperature > 1.0 &&
             (observation?.rainLastHourMm ?: 0.0) < 0.1 &&
