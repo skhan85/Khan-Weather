@@ -159,7 +159,6 @@ fun WeekendScreen(forecast: Forecast) {
                 for (day in activeDays) {
                     val isExpanded = expandedDate == day.date
                     val dayParts = remember(day) { partsFor(day) }
-                    val totalMm = (day.rainSum ?: 0.0) + (day.snowfallSum ?: 0.0)
                     val pop = (day.precipitationProbability ?: 0.0).roundToInt()
 
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.06f))) {
@@ -178,7 +177,9 @@ fun WeekendScreen(forecast: Forecast) {
                             Spacer(Modifier.weight(1f))
                             Column(horizontalAlignment = Alignment.End) {
                                 if (pop >= 20) Text("$pop%", style = style(12.sp, FontWeight.SemiBold, rgb(0.45, 0.80, 1.0)))
-                                if (totalMm >= 0.5) Text("${totalMm.roundToInt()} mm", style = style(10.sp, color = Color.White.copy(alpha = 0.75f)))
+                                WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
+                                    Text(it, style = style(10.sp, color = Color.White.copy(alpha = 0.75f)))
+                                }
                             }
                             Icon(
                                 if (isExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
@@ -212,7 +213,7 @@ fun WeekendScreen(forecast: Forecast) {
                                                 Text("–", style = style(11.sp, color = Color.White.copy(alpha = 0.4f)))
                                             }
                                             Text(
-                                                if (part.precipMm >= 0.1) String.format(Locale.US, "%.1f mm", part.precipMm) else "–",
+                                                if (part.precipMm >= 0.1) WeatherFormat.rainAmount(part.precipMm) else "–",
                                                 style = style(10.sp, color = Color.White.copy(alpha = 0.75f))
                                             )
                                             Box(Modifier.fillMaxWidth().height(22.dp), contentAlignment = Alignment.BottomCenter) {

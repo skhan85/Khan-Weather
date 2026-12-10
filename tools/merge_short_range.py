@@ -36,6 +36,8 @@ def main():
                 out.append(r["byDay"][0])
                 print(f"{rid} band {b}: {now} vs {new} (keeps day 0)")
         if wins and len(out) == 3:
+            if rid in ("europe", "europe_alps"):
+                out = [{k: v for k, v in d.items() if k != "us"} for d in out]
             r["shortRange"] = out
             used = {m for d in out for m in d}
             r["models"] = r["models"] + [m for m in ORDER if m in used and m not in r["models"]]

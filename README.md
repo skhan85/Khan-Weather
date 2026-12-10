@@ -1,43 +1,55 @@
 # Khan Weather
 
-A personal weather app for iPhone and iPad, built only on free data sources.
+A personal weather app for **iPhone, iPad, and Android**, built on free and open meteorological data sources with multi-model blending, hyperlocal observations, live radar, and self-hosted per-place learning.
 
 There is no Apple Watch app: free-Apple-ID sideloading tools (Impactor, Sideloadly) can't install watchOS apps, so it was removed in favour of a simpler install. It is in the git history if a paid developer account is ever used.
 
-- **Forecasts:** [Open-Meteo](https://open-meteo.com) (global, hyperlocal where local models exist, no API key).
-- **Alerts (coming in Phase 3):** Environment Canada, US National Weather Service, MeteoAlarm (Europe).
+- **Forecasts & blending:** [Open-Meteo](https://open-meteo.com) regional multi-model weighted blend (`Packages/WeatherCore/blend-regions.json`) with live anchor re-weighting, short-range weights, elevation/diurnal bias correction, and optional relay supplements (DWD MOSMIX, Google Weather, per-place learned corrections).
+- **Observations:** Environment and Climate Change Canada (SWOB-realtime + partner stations), US National Weather Service, Bright Sky / DWD, NOAA METARs (up to 80 km IDW neighbour correction), national regional stations via the relay, and vetted Netatmo / CWOP / Weather Underground PWS stations.
+- **Radar & nowcasting:** Environment Canada GeoMet 1 km radar & extrapolation (North America), Bright Sky / DWD radar (Germany), MET Norway (Nordics), RainViewer (global), plus upwind `StormWatch` detection.
+- **Alerts:** Environment Canada, US National Weather Service, and Bright Sky / DWD.
+- **Air quality & pollen:** Environment Canada AQHI + Open-Meteo (Copernicus CAMS) US AQI, pollutants, and European pollen.
 
-## What's here (Phase 1)
+## Repository layout
 
 | Folder | What it is |
 | --- | --- |
-| `Packages/WeatherCore` | Swift package with the shared models and the Open-Meteo provider, plus unit tests |
-| `App` | iPhone and iPad app (SwiftUI): current conditions, feels-like, next 24 hours, 10-day forecast |
-| `Widget` | Home screen and lock screen widget |
-| `Shared` | Location and view-model code used by the app and widget |
-| `project.yml` | [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec; the `.xcodeproj` is generated, not committed |
+| `Packages/WeatherCore` | Swift package with shared models, providers, blending, alerts, radar, and unit tests (`NowCheck` CLI for hourly live checks) |
+| `App` | iPhone and iPad app (SwiftUI) |
+| `Widget` | iOS Home Screen and Lock Screen widgets |
+| `Shared` | Location and `WeatherViewModel` code shared by the iOS app and widget |
+| `android/core` | Kotlin multi-model core library + unit tests (generating `BlendRegionTable.kt` from `blend-regions.json`) |
+| `android/app` | Jetpack Compose Android app + Glance widgets |
+| `tools` | Model/region/precip/sky/neighbour verification scripts, forecast loggers, and `tools/learn/` per-place learner |
+| `project.yml` | [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec; `.xcodeproj` is generated, not committed |
 
-## Getting the .ipa (no Mac needed)
+## Getting the builds (no Mac / local Android SDK needed)
 
-Every push to `main` and every pull request is built by GitHub Actions on a macOS runner.
+Every push to `main` and every pull request builds both platforms via GitHub Actions:
+- **iOS (`.ipa`):** [**Releases**](https://github.com/skhan85/Khan-Weather/releases/latest) (install with Sideloadly or Impactor; free Apple IDs expire after 7 days).
+- **Android (`.apk`):** [**android-latest**](https://github.com/skhan85/Khan-Weather/releases/tag/android-latest) release.
 
-1. Open the repo's [**Releases**](https://github.com/skhan85/Khan-Weather/releases/latest) page; every build of `main` publishes one, with the `.ipa` attached as a direct download.
-2. Install it with a sideloading tool that signs with your Apple ID, such as Sideloadly or Impactor.
+## Building locally
 
-Pull request builds attach the `.ipa` as a zipped artifact on the Actions run instead.
-
-With a free Apple ID the install expires after 7 days and must be refreshed.
-
-## Building on a Mac
-
+**iOS (Mac):**
 ```sh
 brew install xcodegen
 xcodegen generate
 open KhanWeather.xcodeproj
+swift test --package-path Packages/WeatherCore
 ```
 
-Run the core tests with `swift test --package-path Packages/WeatherCore`.
+**Android:**
+```sh
+cd android
+./gradlew :core:test :app:assembleDebug
+```
+
+**Learner tests (Python):**
+```sh
+python3 tools/learn/test_learner.py
+```
 
 ## Data attribution
 
-Weather data by [Open-Meteo.com](https://open-meteo.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Free for non-commercial use.
+Weather data by [Open-Meteo.com](https://open-meteo.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Free for non-commercial use. Official observations and alerts from Environment and Climate Change Canada, US National Weather Service, NOAA Aviation Weather Center, and DWD (via Bright Sky).

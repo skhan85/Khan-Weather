@@ -38,13 +38,13 @@ public struct RelayHazards: Codable, Equatable, Sendable {
     public var banners: [Banner] {
         var out: [Banner] = []
         if let l = lightning, l.count > 0 {
-            let dist = l.distance_km.map { "\(Int($0.rounded())) km" } ?? "nearby"
+            let dist = l.distance_km.map { WeatherFormat.roughDistance($0) } ?? "nearby"
             let dir = l.bearing.map { " \($0)" } ?? ""
             out.append(Banner(id: "lightning", icon: "bolt.fill",
                               text: "Lightning \(dist)\(dir) (\(l.count) recent strike\(l.count == 1 ? "" : "s"))."))
         }
         if let h = hail {
-            let dist = h.distance_km.map { "\(Int($0.rounded())) km" } ?? "nearby"
+            let dist = h.distance_km.map { WeatherFormat.roughDistance($0) } ?? "nearby"
             let dir = h.bearing.map { " \($0)" } ?? ""
             let size = (h.max_size_mm ?? 0) > 0 ? " (up to \(Int(h.max_size_mm!.rounded())) mm)" : ""
             out.append(Banner(id: "hail", icon: "cloud.hail.fill",
@@ -325,13 +325,21 @@ public extension Forecast {
             // values are the same echo read both ways, so only one of them is kept.
             let typed = RadarNow(rainMmPerHour: matching.map(\.rain_mmh).max() ?? 0,
                                  snowCmPerHour: matching.map(\.snow_cmh).max() ?? 0, time: slot.time)
-                .typed(byTemperature: temp, models: modelPrecipitationKind(at: slot.time))
+                .typed(byTemperature: temp, humidity: current.humidity, models: modelPrecipitationKind(at: slot.time))
             let rainRate = typed.rainMmPerHour
             let snowRate = typed.snowCmPerHour
             let peakRate = max(rainRate, snowRate)
             // Light echoes count in saturated air, where they're drizzle reaching the ground
             // (`Forecast.dampEchoHumidity`), and not in dry air, where they evaporate on the way.
-            let minRate = (snowRate <= 0 && rh < 80) ? 1.0 : rh >= Forecast.dampEchoHumidity ? 0.2 : 0.50
+            // Confirmed multi-frame snow echoes (flurries) reach the ground down to 55% RH unless
+            // skies are clear and the live radar check isn't snowing.
+            let minRate: Double
+            if snowRate > 0 {
+                let clearDry = current.condition == .clear && rh < 75 && radarNow?.isSnowing != true
+                minRate = (rh < 55 || clearDry) ? 0.50 : 0.20
+            } else {
+                minRate = rh < 80 ? 1.0 : rh >= Forecast.dampEchoHumidity ? 0.2 : 0.50
+            }
             guard peakRate >= minRate else { return slot }
             let rain = rainRate >= minRate ? max(slot.rain, max(PrecipitationSlot.wetThreshold, rainRate / 4.0)) : slot.rain
             let snow = snowRate >= minRate ? max(slot.snowfall, max(PrecipitationSlot.wetThreshold, snowRate / 4.0)) : slot.snowfall

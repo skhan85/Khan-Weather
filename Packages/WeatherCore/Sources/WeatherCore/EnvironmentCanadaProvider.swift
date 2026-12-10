@@ -143,7 +143,7 @@ public struct Observation: Equatable, Codable, Sendable {
     public var isLocal: Bool { (distanceKm ?? 0) <= Self.localRadiusKm }
 
     /// Farther than this, a station's reading isn't used for the temperature at all.
-    public static let neighbourMaxKm: Double = 40
+    public static let neighbourMaxKm: Double = 80
     /// Tiered airport radius for regional convective/freezing present-weather codes when no closer sky exists.
     public static let skyFallbackMaxKm: Double = 75
 
@@ -151,26 +151,27 @@ public struct Observation: Equatable, Codable, Sendable {
     /// spot: right now the models are often wrong the same way over a wide area (cloud they
     /// missed, a front running early, a cold pool after a clear night), but a station 30 km away
     /// is still a different place. Shares fitted at ~80 airports in metro areas on six
-    /// continents, each region held out of its own fit (tools/score_neighbours.py, Nov 2026):
-    /// error "now" fell from 0.97° to 0.87° on average and in every region; held-out shares
-    /// came out nearly the same everywhere.
+    /// continents, each region held out of its own fit (`tools/score_neighbours.py`, `neighbour-report.json`):
+    /// error "now" fell from 0.98° to 0.85° on average and in every region.
     public static func neighbourShare(distanceKm d: Double) -> Double {
         switch d {
         case ..<localRadiusKm: return 0
         case ..<20: return neighbourShares[0]
         case ..<35: return neighbourShares[1]
-        case ...neighbourMaxKm: return neighbourShares[2]
+        case ..<50: return neighbourShares[2]
+        case ...neighbourMaxKm: return neighbourShares[3]
         default: return 0
         }
     }
-    static let neighbourShares: [Double] = [0.55, 0.45, 0.35]
-    static let neighbourIdwShares: [Double] = [0.75, 0.55, 0.40]
+    static let neighbourShares: [Double] = [0.60, 0.40, 0.35, 0.25]
+    static let neighbourIdwShares: [Double] = [0.75, 0.55, 0.40, 0.25]
     static func neighbourIdwShare(distanceKm d: Double) -> Double {
         switch d {
         case ..<localRadiusKm: return 0
         case ..<20: return neighbourIdwShares[0]
         case ..<35: return neighbourIdwShares[1]
-        case ...neighbourMaxKm: return neighbourIdwShares[2]
+        case ..<50: return neighbourIdwShares[2]
+        case ...neighbourMaxKm: return neighbourIdwShares[3]
         default: return 0
         }
     }
@@ -224,7 +225,7 @@ public struct EnvironmentCanadaProvider: ObservationProvider {
     public let attribution = "Observations: Environment and Climate Change Canada"
 
     /// Ignore stations farther than this from the user; a distant airport misleads more than it helps.
-    public var maxStationDistanceKm: Double = 60
+    public var maxStationDistanceKm: Double = Observation.neighbourMaxKm
     /// Ignore observations older than this.
     public var maxAge: TimeInterval = 3 * 3600
 

@@ -29,7 +29,17 @@ guard let base else {
 }
 let (observation, obsError) = await attempt { try await HyperlocalObservationProvider().observation(near: milton) }
 let (radar, radarError) = await attempt { try await ECCCRadarProvider().now(at: milton) }
-let shown = base.applying(observation).applyingRadar(radar)
+let bundle = await Deadline.run(6) {
+    await RelayExtrasProvider().bundle(near: milton, cold: (observation?.temperature ?? base.current.temperature) <= 6)
+}
+let shown = base
+    .applyingMosmixHourly(bundle?.mosmixHourly)
+    .applyingGoogleHourly(bundle?.googleHourly)
+    .applying(observation)
+    .applyingRadar(radar)
+    .applyingRadarNowcast(bundle?.nowcast, radarNow: radar)
+    .calibratingEnsemblePop()
+    .agreeingNowWithNowcast()
 
 func f(_ v: Double?) -> String { v.map { String(format: "%.1f", $0) } ?? "–" }
 

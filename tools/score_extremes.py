@@ -22,9 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score_models as sm  # noqa: E402
 import score_bias as sb    # noqa: E402
 
-# ModelBlend.byDay as the app has it now (today's row from PR #55).
-sb.BY_DAY[0] = {"icon_seamless": 0.30, "ecmwf_ifs025": 0.20, "gfs_hrrr": 0.15, "gem_seamless": 0.15,
-                "ukmo_seamless": 0.10, "ecmwf_aifs025_single": 0.10}
+# Uses na_east ModelBlend.byDay loaded in score_bias from Packages/WeatherCore/blend-regions.json.
 
 
 def daily_obs(cid):

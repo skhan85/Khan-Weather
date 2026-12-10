@@ -58,7 +58,7 @@ fun ModelComparisonScreen(day: DailyForecast, forecast: Forecast, nav: (Screen) 
     var rows by remember { mutableStateOf<List<ModelDay>?>(null) }
     var extSources by remember { mutableStateOf<List<WeatherLoader.RelayConsensus.Source>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(day.date) {
+    LaunchedEffect(day.date, location) {
         coroutineScope {
             val extTask = async { WeatherLoader.relayConsensus(location) }
             val all = loadModels(location)
@@ -174,7 +174,7 @@ fun ModelGridScreen(forecast: Forecast) {
         Row(Modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.22f)).padding(vertical = 8.dp)) {
             Column {
                 Spacer(Modifier.height(44.dp))
-                for (m in models) Box(Modifier.width(112.dp).height(54.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
+                for (m in models) Box(Modifier.width(112.dp).defaultMinSize(minHeight = 54.dp).padding(start = 10.dp, top = 4.dp, bottom = 4.dp), contentAlignment = Alignment.CenterStart) {
                     Text(m.displayName, style = style(12.sp, if (m == used) FontWeight.ExtraBold else FontWeight.SemiBold, if (m == used) Gold else Color.White), maxLines = 2)
                 }
             }
@@ -187,7 +187,7 @@ fun ModelGridScreen(forecast: Forecast) {
                         }
                         for (m in models) {
                             val cell = d.firstOrNull { it.model == m && it.date == date }
-                            Column(Modifier.width(58.dp).height(54.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Column(Modifier.width(58.dp).defaultMinSize(minHeight = 54.dp).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 if (cell != null) {
                                     ConditionIcon(cell.condition, true, 16.dp)
                                     Text(WeatherFormat.temperature(cell.high), style = style(15.sp, FontWeight.Bold))

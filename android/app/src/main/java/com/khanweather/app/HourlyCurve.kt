@@ -49,6 +49,10 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
     val top = high + span * 0.9
     val measurer = rememberTextMeasurer()
     val labelStyle = style(15.sp, FontWeight.Bold, shadow = true)
+    val tempUnit = UnitSettings.current.temperature
+    val measuredLabels = remember(hours, tempUnit) {
+        hours.map { measurer.measure(WeatherFormat.temperature(it.temperature), labelStyle) }
+    }
 
     var mode by remember { mutableStateOf("Temp") }
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
@@ -179,7 +183,7 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                         pts.forEachIndexed { i, p ->
                             val active = i == selectedIndex
                             drawCircle(if (active) Gold else Color.White, (if (active) 5.2f else if (i == 0) 4.4f else 3f) * density, p)
-                            val label = measurer.measure(WeatherFormat.temperature(hours[i].temperature), labelStyle)
+                            val label = measuredLabels[i]
                             drawText(label, topLeft = Offset(p.x - label.size.width / 2f, p.y - label.size.height - 6.dp.toPx()))
                         }
                     }

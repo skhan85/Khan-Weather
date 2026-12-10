@@ -2,6 +2,9 @@ name: Learner tests
 
 # Offline tests of the relay's per-place learning maths (tools/learn).
 on:
+  push:
+    branches: [main]
+    paths: ["tools/learn/**", ".github/workflows/learn-tests.yml"]
   pull_request:
     paths: ["tools/learn/**", ".github/workflows/learn-tests.yml"]
   workflow_dispatch:

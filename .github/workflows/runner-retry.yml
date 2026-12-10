@@ -24,15 +24,15 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -uo pipefail
-          job_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" --jq '.jobs[] | select(.name == "build" and .conclusion == "cancelled") | .id' 2>/dev/null | head -1 || true)"
-          if [[ -n "${job_id}" ]]; then
+          job_ids="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id' 2>/dev/null || true)"
+          for job_id in ${job_ids}; do
             msg="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" --jq '.[].message' 2>/dev/null || true)"
             if echo "${msg}" | grep -qi "not acquired by Runner"; then
-              echo "Job failed due to GitHub hosted runner pool timeout. Waiting 2 minutes before retrying..."
+              echo "Job ${job_id} failed due to GitHub hosted runner pool timeout. Waiting 2 minutes before retrying..."
               sleep 120
               echo "Retrying failed jobs for run ${RUN_ID}..."
               gh run rerun "${RUN_ID}" --failed --repo "${GITHUB_REPOSITORY}"
               exit 0
             fi
-          fi
+          done
           echo "Failure was not due to runner allocation timeout; not retrying automatically."

@@ -324,8 +324,8 @@ struct RadarPreviewCard: View {
             }
             Label {
                 Text(ECCCRadarProvider.covers(center)
-                     ? "Live radar, lightning & home stations"
-                     : "Live radar, temp, wind & cloud maps")
+                     ? "Live radar, temp, wind & cloud maps"
+                     : "Live radar & nearby stations")
                     .font(.body.weight(.medium))
             } icon: {
                 Image(systemName: "dot.radiowaves.left.and.right")
@@ -624,7 +624,7 @@ private struct RadarMap: UIViewRepresentable {
                 a.coordinate = CLLocationCoordinate2D(latitude: st.lat, longitude: st.lon)
                 let tStr = WeatherFormat.temperature(temp)
                 if let rain = st.rain_60min, rain > 0 {
-                    a.title = "\(tStr) · \(String(format: "%.1f", rain)) mm"
+                    a.title = "\(tStr) · \(WeatherFormat.rainAmount(rain))"
                 } else {
                     a.title = tStr
                 }

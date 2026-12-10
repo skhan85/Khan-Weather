@@ -10,7 +10,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,11 +24,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khanweather.core.AQICategory
 import com.khanweather.core.AirQuality
+import com.khanweather.core.Pollen
 import com.khanweather.core.rndInt
 import kotlin.math.max
 import kotlin.math.min
@@ -100,9 +105,61 @@ fun AirQualityCard(air: AirQuality) {
             air.ozone?.let { FactChip("Ozone ${it.rndInt()}", Icons.Filled.WbSunny) }
             air.nitrogenDioxide?.let { FactChip("NO₂ ${it.rndInt()}", Icons.Filled.DirectionsCar) }
         }
-        Text(if (air.aqhi != null) "AQHI via Environment Canada. Pollutants via Open-Meteo (Copernicus CAMS), in µg/m³."
-             else "US AQI via Open-Meteo (Copernicus CAMS), in µg/m³.",
-            style = style(11.sp, color = Color.White.copy(alpha = 0.7f)))
+        if (air.pollen.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Eco, null, tint = White82, modifier = Modifier.size(14.dp))
+                    Text("Pollen", style = style(13.sp, FontWeight.SemiBold, White82))
+                }
+                for (p in air.pollen.take(4)) {
+                    Row(
+                        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                            contentDescription = "${p.kind.label} pollen ${p.level.label}"
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(p.kind.label, style = style(15.sp), modifier = Modifier.weight(1f))
+                        PollenDots(p.level)
+                        Spacer(Modifier.width(8.dp))
+                        Text(p.level.label, style = style(14.sp, FontWeight.SemiBold), modifier = Modifier.width(76.dp))
+                    }
+                }
+            }
+        } else if (air.hasPollenData) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Eco, null, tint = White82, modifier = Modifier.size(14.dp))
+                Text("No pollen in the air today", style = style(13.sp, color = White82))
+            }
+        }
+        Text(
+            when {
+                air.aqhi != null -> "AQHI via Environment Canada. Pollutants via Open-Meteo (Copernicus CAMS), in µg/m³."
+                air.hasPollenData -> "US AQI and pollen via Open-Meteo (Copernicus CAMS), in µg/m³."
+                else -> "US AQI via Open-Meteo (Copernicus CAMS), in µg/m³. Regional pollen data is currently available in Europe."
+            },
+            style = style(11.sp, color = Color.White.copy(alpha = 0.7f)),
+        )
+    }
+}
+
+@Composable
+private fun PollenDots(level: Pollen.Level) {
+    val active = when (level) {
+        Pollen.Level.low -> 1
+        Pollen.Level.moderate -> 2
+        Pollen.Level.high -> 3
+        Pollen.Level.veryHigh -> 4
+    }
+    val tint = when (level) {
+        Pollen.Level.low -> aqiColor(AQICategory.good)
+        Pollen.Level.moderate -> aqiColor(AQICategory.moderate)
+        Pollen.Level.high -> aqiColor(AQICategory.sensitive)
+        Pollen.Level.veryHigh -> aqiColor(AQICategory.unhealthy)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(4) { i ->
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (i < active) tint else Color.White.copy(alpha = 0.2f)))
+        }
     }
 }
 

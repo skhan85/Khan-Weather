@@ -45,18 +45,31 @@ def wavg(vals, w):
 
 
 NAMES = {"gem_seamless": "canada", "gem_hrdps_continental": "canadaHighRes", "gfs_seamless": "us",
-         "gfs_hrrr": "usHighRes", "ecmwf_ifs025": "europe", "ecmwf_aifs025_single": "europeAI",
+         "gfs_hrrr": "usHighRes", "ncep_nbm_conus": "usBlend", "ecmwf_ifs025": "europe",
+         "ecmwf_ifs": "europeHighRes", "ecmwf_aifs025_single": "europeAI",
          "icon_seamless": "germany", "ukmo_seamless": "uk"}
 _REG = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Packages", "WeatherCore",
                                    "blend-regions.json")))
-NA_EAST = next(r for r in _REG["regions"] if r["id"] == "na_east")["byDay"]
+_NA_REG = next(r for r in _REG["regions"] if r["id"] == "na_east")
+NA_EAST = _NA_REG["byDay"]
+NA_EAST_SHORT = _NA_REG.get("shortRange") or []
 
 
 def region_weight(m, lead):
-    """Today's app weight (blend-regions.json, Eastern North America) for a logged model; models
-    the log lacks (NBM, ECMWF 9 km) drop out and the rest are renormalised by wavg."""
+    """Today's app weight (blend-regions.json, Eastern North America) for a logged model."""
+    k = NAMES.get(m, m)
+    centres = (1.5, 4.0, 8.5)
+    if NA_EAST_SHORT and len(NA_EAST_SHORT) == len(centres) and lead < 12:
+        xs = list(centres) + [12.0]
+        ys = [sr.get(k, 0.0) for sr in NA_EAST_SHORT] + [NA_EAST[0].get(k, 0.0)]
+        if lead <= xs[0]:
+            return ys[0]
+        for i in range(1, len(xs)):
+            if lead <= xs[i]:
+                f = (lead - xs[i - 1]) / (xs[i] - xs[i - 1])
+                return ys[i - 1] * (1 - f) + ys[i] * f
     row = NA_EAST[min(int(max(lead, 0) // 24), len(NA_EAST) - 1)]
-    return row.get(NAMES.get(m, m), 0)
+    return row.get(k, 0)
 
 
 def main():

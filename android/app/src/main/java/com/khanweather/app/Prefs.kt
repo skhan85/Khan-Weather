@@ -103,12 +103,33 @@ object Prefs {
     var rainNotifications: Boolean
         get() = sp.getBoolean("rainNotifications", false)
         set(v) = sp.edit().putBoolean("rainNotifications", v).apply()
+    var stormNotifications: Boolean
+        get() = sp.getBoolean("stormNotifications", true)
+        set(v) = sp.edit().putBoolean("stormNotifications", v).apply()
+    var notificationFrequency: String
+        get() = sp.getString("notificationFrequency", "frequent")!!
+        set(v) = sp.edit().putString("notificationFrequency", v).apply()
+    val quietPeriodSeconds: Double
+        get() = if (notificationFrequency == "standard") 3.0 * 3600 else 3600.0
     var frostNotifications: Boolean
         get() = sp.getBoolean("frostNotifications", false)
         set(v) = sp.edit().putBoolean("frostNotifications", v).apply()
     var morningBriefing: Boolean
         get() = sp.getBoolean("morningBriefingNotifications", true)
         set(v) = sp.edit().putBoolean("morningBriefingNotifications", v).apply()
+
+    fun resetToDefaults() {
+        saveUnits(UnitPreset.deviceDefault.settings)
+        clock = "automatic"
+        appearance = "system"
+        feelsLikeFirst = false
+        hourlyCount = 24
+        showDetails = true
+        showAirQuality = true
+        hyperlocal = ObservationSource.hyperlocalDefault
+        stormNotifications = true
+        notificationFrequency = "frequent"
+    }
     var lastBackgroundCheck: Double?
         get() = sp.getString("lastBackgroundCheck", null)?.toDoubleOrNull()
         set(v) {

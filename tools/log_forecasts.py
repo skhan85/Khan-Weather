@@ -3,7 +3,7 @@
 
 Run every few hours by .github/workflows/forecast-log.yml. Each line holds the time the
 forecast was fetched and, per source, the next 120 hours of temperature (°C), precipitation
-(mm/h) and precipitation probability (%). tools/score_forecast_log.py later scores the
+(mm/h) and precipitation probability (%). tools/score_forward.py later scores the
 snapshots against Environment Canada observations by lead time.
 
 Sources: Open-Meteo (each model the app blends, so the blend can be rebuilt offline), Pirate
@@ -23,7 +23,8 @@ import urllib.request
 LAT, LON = 43.513, -79.882
 HOURS = 120
 OPEN_METEO_MODELS = ["gem_seamless", "gem_hrdps_continental", "gfs_seamless", "gfs_hrrr",
-                     "ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "ukmo_seamless"]
+                     "ncep_nbm_conus", "ecmwf_ifs025", "ecmwf_ifs", "ecmwf_aifs025_single",
+                     "icon_seamless", "ukmo_seamless"]
 
 
 def get(url, headers=None, retries=2):

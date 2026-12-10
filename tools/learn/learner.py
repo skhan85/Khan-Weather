@@ -15,8 +15,7 @@ Each hour, for every place opened in the last 30 days:
     Nothing farther: a station 25 km away has its own biases (tools/score_bias.py showed a bias
     learned at one station makes others worse), so a place without local truth learns nothing.
   * Truth for rain: the ECCC radar over the place (three frames in the hour, Canada), plus rain or
-    drizzle reported by a station within 15 km (radar misses drizzle), plus home rain gauges. A
-    family report from the app within 7 km (reports.py) overrides all of these for that hour.
+    drizzle reported by a station within 15 km (radar misses drizzle), plus home rain gauges.
   * Every 3 hours: the forecast for the next 5 days, the same way the app blends it (the region
     weights in blend-regions.json, fetched from the repo), plus Open-Meteo's chance of rain.
 
@@ -32,17 +31,24 @@ So it can't make a place worse for long, and nothing is tuned to Milton: each pl
 
 Standard library only. Data lives next to this file (DATA_DIR): places.json, fc/, obs/, learned/.
 """
-import json, math, os, statistics, sys, time, urllib.parse, urllib.request
+import concurrent.futures, json, math, os, statistics, sys, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_PARENT = os.path.dirname(HERE)
+if _PARENT not in sys.path:
+    sys.path.insert(0, _PARENT)
+try:
+    import http_pool
+except ImportError:
+    http_pool = None
 DATA = os.environ.get("LEARN_DATA_DIR", os.path.join(HERE, "data"))
 RELAY = os.environ.get("LEARN_RELAY", "http://172.18.0.1:8787")
 REGIONS_URL = ("https://raw.githubusercontent.com/skhan85/Khan-Weather/main/"
                "Packages/WeatherCore/blend-regions.json")
 UA = {"User-Agent": "KhanWeather-learner/1 (github.com/skhan85/Khan-Weather)"}
 
-ACTIVE_DAYS = 30          # a place not opened for this long stops being learned, unless pinned
+ACTIVE_DAYS = 30          # a place not opened for this long stops being learned
 KEEP_DAYS = 45            # history used
 CHECK_DAYS = 14           # held-out window that must show a gain
 MIN_DAYS = 10             # history needed before anything is switched on
@@ -54,7 +60,10 @@ POP_PRIOR = 8.0           # wet hours of prior belief that the chance is right
 POP_RANGE = (0.5, 1.6)
 LOCAL_KM = 10
 NETATMO_KM = 5
-RAIN_REPORT_KM = 15
+NETATMO_TIGHT_KM = 4
+NETATMO_WIDE_KM = 8
+NEIGHBOUR_KM = 25
+RAIN_REPORT_KM = 25
 WET_MM = 0.2              # ModelBlend.wetHourMm
 FC_EVERY_H = 3
 FC_DAYS = 6
@@ -63,8 +72,12 @@ MODEL_IDS = {
     "usHighRes": "gfs_hrrr", "europe": "ecmwf_ifs025", "uk": "ukmo_seamless", "germany": "icon_seamless",
     "europeAI": "ecmwf_aifs025_single", "usBlend": "ncep_nbm_conus", "europeHighRes": "ecmwf_ifs",
     "france": "meteofrance_seamless", "netherlands": "knmi_seamless", "denmark": "dmi_seamless",
-    "norway": "metno_seamless", "japan": "jma_seamless",
+    "norway": "metno_seamless", "japan": "jma_seamless", "swiss": "meteoswiss_icon_seamless",
+    "usAI": "ncep_aigfs025", "china": "cma_grapes_global", "japanGlobal": "jma_gsm",
 }
+
+_PLACES_LOCK = threading.Lock()
+_PLACES_CACHE = {"dir": None, "mtime": None, "data": None}
 
 
 # ---------------------------------------------------------------- small helpers
@@ -73,8 +86,17 @@ def log(*a):
 
 
 def get_json(url, timeout=20):
+    if http_pool is not None:
+        st, data = http_pool.get_json(url, headers=UA, timeout=timeout)
+        if st == 204:
+            return []
+        if st != 200 or data is None:
+            raise RuntimeError(f"HTTP {st}")
+        return data
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
+        if r.status == 204:
+            return []
         return json.loads(r.read().decode())
 
 
@@ -146,7 +168,11 @@ def trim_jsonl(p, since):
 
 
 def in_canada(lat, lon):
-    return 41.6 <= lat <= 84 and -141 <= lon <= -52
+    return (lat >= 49.0 and -141.0 <= lon <= -52.0) or (41.6 <= lat < 49.0 and -95.2 <= lon <= -52.0)
+
+
+def in_eccc_radar(lat, lon):
+    return 24.0 <= lat <= 70.0 and -168.0 <= lon <= -50.0
 
 
 # ---------------------------------------------------------------- the relay's side
@@ -155,15 +181,36 @@ def lookup(lat, lon, register=True, now=None):
     now = now or time.time()
     cell = cell_of(lat, lon)
     if register:
-        places = load(path("places.json"), {})
-        p = places.get(cell)
-        # Write at most every 10 minutes per cell, so a busy relay isn't rewriting the file.
-        if not p or now - p.get("last_seen", 0) > 600:
-            places[cell] = dict(p or {}, first_seen=(p or {}).get("first_seen", now), last_seen=now)
+        with _PLACES_LOCK:
+            p_file = path("places.json")
             try:
-                save(path("places.json"), places)
+                mtime = os.stat(p_file).st_mtime_ns
             except OSError:
-                pass
+                mtime = None
+            if _PLACES_CACHE["dir"] != DATA or _PLACES_CACHE["data"] is None or _PLACES_CACHE["mtime"] != mtime:
+                _PLACES_CACHE["dir"] = DATA
+                _PLACES_CACHE["data"] = load(p_file, {})
+                _PLACES_CACHE["mtime"] = mtime
+            places = _PLACES_CACHE["data"]
+            p = places.get(cell)
+            # Write at most every 10 minutes per cell, so a busy relay isn't rewriting the file.
+            if not p or now - p.get("last_seen", 0) > 600:
+                disk = load(p_file, {})
+                for dc, dp in disk.items():
+                    if dc not in places:
+                        places[dc] = dp
+                    else:
+                        if dp.get("pinned") and not places[dc].get("pinned"):
+                            places[dc]["pinned"] = True
+                        if dp.get("name") and not places[dc].get("name"):
+                            places[dc]["name"] = dp["name"]
+                p = places.get(cell)
+                places[cell] = dict(p or {}, first_seen=(p or {}).get("first_seen", now), last_seen=now)
+                try:
+                    save(p_file, places)
+                    _PLACES_CACHE["mtime"] = os.stat(p_file).st_mtime_ns
+                except OSError:
+                    pass
     learned = load(path("learned", cell.replace(",", "_") + ".json"), None)
     if not learned:
         return {"cell": cell, "status": "learning", "temperature": {"enabled": False},
@@ -185,6 +232,7 @@ def metars(lat, lon):
         if m.get("lat") is None or m.get("lon") is None or m.get("obsTime") is None:
             continue
         out.append({"name": m.get("icaoId") or m.get("name"), "km": km(lat, lon, m["lat"], m["lon"]),
+                    "lat": float(m["lat"]), "lon": float(m["lon"]),
                     "t": m["obsTime"], "temp": m.get("temp"), "wx": (m.get("wxString") or "").upper()})
     return out
 
@@ -218,12 +266,52 @@ def swob(lat, lon, now):
             rain = float(rain) if rain not in (None, "") else None
         except ValueError:
             rain = None
-        newest[key] = {"name": p.get("stn_nam-value"), "km": km(lat, lon, g[1], g[0]), "t": t,
+        newest[key] = {"name": p.get("stn_nam-value"), "km": km(lat, lon, g[1], g[0]),
+                       "lat": float(g[1]), "lon": float(g[0]), "t": t,
                        "temp": temp, "rain1h": rain}
+    try:
+        parent = os.path.dirname(HERE)
+        if parent not in sys.path:
+            sys.path.insert(0, parent)
+        import official_obs
+        for p in official_obs.fetch_canada_partner_obs(lat, lon, now=now, max_km=12.0, max_age=5400):
+            key = p.get("name")
+            if key and (key not in newest or newest[key]["t"] < p["observed"]):
+                newest[key] = {
+                    "name": p["name"], "km": km(lat, lon, p["lat"], p["lon"]),
+                    "lat": p["lat"], "lon": p["lon"], "t": p["observed"],
+                    "temp": p["temperature"], "rain1h": p.get("rain_mm"),
+                }
+    except Exception as e:
+        log("  swob partners failed", e)
     return list(newest.values())
 
 
-def netatmo(lat, lon):
+def relay_official(lat, lon):
+    """Query relay's global/EU/US/DE/JP official station observations (eu_obs)."""
+    parent = os.path.dirname(HERE)
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    try:
+        import eu_obs
+        st = (eu_obs.get_obs(lat, lon, include_us_de=True) or {}).get("station")
+        if not st or st.get("temperature") is None or st.get("observed") is None:
+            return []
+        return [{
+            "name": f"{st.get('provider', 'obs')} {st.get('name', 'station')}",
+            "km": float(st.get("distance_km") or 0.0),
+            "lat": float(st["lat"]) if st.get("lat") is not None else None,
+            "lon": float(st["lon"]) if st.get("lon") is not None else None,
+            "t": float(st["observed"]),
+            "temp": float(st["temperature"]),
+            "rain1h": st.get("rain_mm"),
+        }]
+    except Exception as e:
+        log("  relay_official failed", e)
+        return []
+
+
+def pws_stations(lat, lon):
     try:
         d = get_json(f"{RELAY}/v1/netatmo?lat={lat:.4f}&lon={lon:.4f}", timeout=15)
     except Exception as e:
@@ -238,52 +326,134 @@ def netatmo(lat, lon):
     return out
 
 
+netatmo = pws_stations
+
+
+def _radar_frame_layer(lat, lon, t_str, layer):
+    q = {"service": "WMS", "version": "1.3.0", "request": "GetFeatureInfo", "layers": layer,
+         "query_layers": layer, "crs": "EPSG:4326",
+         "bbox": f"{lat - 0.01:.4f},{lon - 0.01:.4f},{lat + 0.01:.4f},{lon + 0.01:.4f}",
+         "width": 3, "height": 3, "i": 1, "j": 1, "info_format": "application/json", "time": t_str}
+    d = get_json("https://geo.weather.gc.ca/geomet?" + urllib.parse.urlencode(q), timeout=15)
+    feats = d.get("features") or []
+    v = (feats[0].get("properties", {}).get("value") if feats else 0) or 0
+    return float(v)
+
+
 def radar_mean_rate(lat, lon, hour_end):
     """Mean of three ECCC radar frames in the hour before `hour_end` (rain mm/h or snow cm/h), or None.
     Like a model's hourly precipitation, which is what fell in the hour up to its time."""
-    vals = []
-    # ECCC 1 km radar frames come every 6 minutes (:00, :06 ... :54): ask for ones that exist.
-    for minute in (48, 30, 12):
-        t = datetime.fromtimestamp(hour_end - minute * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
-        frame = 0.0
-        for layer in ("RADAR_1KM_RRAI", "RADAR_1KM_RSNO"):
-            q = {"service": "WMS", "version": "1.3.0", "request": "GetFeatureInfo", "layers": layer,
-                 "query_layers": layer, "crs": "EPSG:4326",
-                 "bbox": f"{lat - 0.01:.4f},{lon - 0.01:.4f},{lat + 0.01:.4f},{lon + 0.01:.4f}",
-                 "width": 3, "height": 3, "i": 1, "j": 1, "info_format": "application/json", "time": t}
-            try:
-                d = get_json("https://geo.weather.gc.ca/geomet?" + urllib.parse.urlencode(q), timeout=15)
-                feats = d.get("features") or []
-                v = (feats[0].get("properties", {}).get("value") if feats else 0) or 0
-            except Exception:
-                return None
-            frame = max(frame, float(v))   # the two layers are the same echo read two ways
-        vals.append(frame)
-    return sum(vals) / len(vals)
+    minutes = (48, 30, 12)   # KHAN_LEARN_RADAR6MIN_V1: ECCC 1 km radar frames are every 6 min (:00, :06, ...)
+    layers = ("RADAR_1KM_RRAI", "RADAR_1KM_RSNO")
+    times = {m: datetime.fromtimestamp(hour_end - m * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z") for m in minutes}
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futs = {(m, layer): pool.submit(_radar_frame_layer, lat, lon, times[m], layer)
+                    for m in minutes for layer in layers}
+            vals = []
+            for m in minutes:
+                # the two layers are the same echo read two ways
+                vals.append(max(futs[(m, layer)].result() for layer in layers))
+        return sum(vals) / len(vals)
+    except Exception:
+        return None
 
 
 WET_CODES = ("DZ", "RA", "SN", "SG", "PL", "UP")
+
+
+def _pws_cluster(nets, max_km, near_top):
+    homes = [x["temp"] for x in nets if x["temp"] is not None and x["km"] <= max_km and near_top(x)]
+    if len(homes) >= 4:
+        mid = statistics.median(homes)
+        agreeing = [t for t in homes if abs(t - mid) <= 2.5]
+        if len(agreeing) >= 3:
+            homes = agreeing
+    return homes if len(homes) >= 3 else []
+
+
+def _neighbour_temp_shift(lat, lon, slat, slon):
+    """Carry temperature from a 10-25 km airport/official station using the model's spatial delta."""
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={lat:.4f},{slat:.4f}"
+        f"&longitude={lon:.4f},{slon:.4f}&current=temperature_2m&timezone=UTC"
+    )
+    for attempt in range(2):
+        try:
+            res = get_json(url, timeout=8)
+            if isinstance(res, list) and len(res) >= 2:
+                t_m = (res[0].get("current") or {}).get("temperature_2m")
+                s_m = (res[1].get("current") or {}).get("temperature_2m")
+                if t_m is not None and s_m is not None and abs(float(t_m) - float(s_m)) <= 6.0:
+                    return float(t_m) - float(s_m)
+            return None
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.5)
+    return None
+
+
+def relay_nowcast_rate(lat, lon, hour_start):
+    """Outside ECCC radar, only use real radar observation sources (e.g. DWD BrightSky), never future model minutely."""
+    try:
+        d = get_json(f"{RELAY}/v1/nowcast?lat={lat:.4f}&lon={lon:.4f}&cold=1", timeout=8)
+        if not d or d.get("source") not in ("ECCC Radar 1km", "DWD Radar 1km"):
+            return None
+        slots = d.get("slots") or []
+        if not slots:
+            return None
+        vals = [
+            float(s.get("precip_mmh") or 0.0)
+            for s in slots
+            if abs(float(s.get("epoch") or 0) - hour_start) <= 1800
+        ]
+        return (sum(vals) / len(vals)) if vals else None
+    except Exception:
+        return None
 
 
 def observe(lat, lon, hour_start, now):
     """One hour's truth at a place: {temp, temp_src, wet, wet_src}. Fields are None when unknown."""
     row = {"t": hour_start, "temp": None, "temp_src": None, "wet": None, "wet_src": None}
     near_top = lambda x: abs(x["t"] - hour_start) <= 40 * 60    # noqa: E731
-    mets = metars(lat, lon)
-    sws = swob(lat, lon, now)
-    nets = netatmo(lat, lon)
+    use_radar = in_eccc_radar(lat, lon)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        f_mets = pool.submit(metars, lat, lon)
+        f_sws = pool.submit(swob, lat, lon, now)
+        f_ext = pool.submit(relay_official, lat, lon)
+        f_nets = pool.submit(netatmo, lat, lon)
+        f_rate = pool.submit(radar_mean_rate if use_radar else relay_nowcast_rate, lat, lon, hour_start)
+        mets = f_mets.result()
+        sws = f_sws.result()
+        ext = f_ext.result()
+        nets = f_nets.result()
+        rate = f_rate.result() if f_rate else None
 
-    official = [x for x in sws + mets if x["temp"] is not None and x["km"] <= LOCAL_KM and near_top(x)]
-    if official:
-        best = min(official, key=lambda x: x["km"])
-        row["temp"], row["temp_src"] = round(best["temp"], 1), f"station {best['name']} {best['km']:.0f} km"
+    official = [x for x in sws + ext + mets if x["temp"] is not None and x["km"] <= LOCAL_KM and near_top(x)]
+    best_official = min(official, key=lambda x: x["km"]) if official else None
+    tight_homes = _pws_cluster(nets, NETATMO_TIGHT_KM, near_top)
+    if best_official and (best_official["km"] <= NETATMO_TIGHT_KM or not tight_homes):
+        row["temp"], row["temp_src"] = round(best_official["temp"], 1), f"station {best_official['name']} {best_official['km']:.0f} km"
+    elif tight_homes:
+        row["temp"], row["temp_src"] = round(statistics.median(tight_homes), 1), f"{len(tight_homes)} PWS stations"
     else:
-        homes = [x["temp"] for x in nets if x["temp"] is not None and x["km"] <= NETATMO_KM and near_top(x)]
-        if len(homes) >= 3:
-            row["temp"], row["temp_src"] = round(statistics.median(homes), 1), f"{len(homes)} Netatmo stations"
+        homes = _pws_cluster(nets, NETATMO_KM, near_top) or _pws_cluster(nets, NETATMO_WIDE_KM, near_top)
+        if homes:
+            row["temp"], row["temp_src"] = round(statistics.median(homes), 1), f"{len(homes)} PWS stations"
+        else:
+            far = [
+                x for x in sws + ext + mets
+                if x["temp"] is not None and LOCAL_KM < x["km"] <= NEIGHBOUR_KM
+                and x.get("lat") is not None and x.get("lon") is not None and near_top(x)
+            ]
+            if far:
+                best = min(far, key=lambda x: x["km"])
+                shift = _neighbour_temp_shift(lat, lon, best["lat"], best["lon"])
+                if shift is not None:
+                    row["temp"] = round(best["temp"] + shift, 1)
+                    row["temp_src"] = f"neighbour {best['name']} {best['km']:.0f} km"
 
     reasons, dry_evidence = [], False
-    rate = radar_mean_rate(lat, lon, hour_start) if in_canada(lat, lon) else None
     if rate is not None:
         if rate >= WET_MM:
             reasons.append(f"radar {rate:.1f} mm/h")
@@ -295,16 +465,17 @@ def observe(lat, lon, hour_start, now):
         reasons.append(f"{wet_metar[0]['name']} reports {wet_metar[0]['wx']}")
     elif recent and rate is None:
         dry_evidence = True
-    gauges = [x for x in sws if x.get("rain1h") is not None and x["km"] <= LOCAL_KM] + \
+    gauges = [x for x in sws + ext if x.get("rain1h") is not None and x["km"] <= LOCAL_KM] + \
              [x for x in nets if x.get("rain1h") is not None and x["km"] <= NETATMO_KM]
     if any(x["rain1h"] >= WET_MM for x in gauges):
         reasons.append("rain gauge")
+    elif gauges and rate is None and not reasons:
+        dry_evidence = True
     if reasons:
         row["wet"], row["wet_src"] = 1, "; ".join(reasons)
     elif dry_evidence:
         row["wet"], row["wet_src"] = 0, "radar dry" if rate is not None else "station dry"
-    # Someone outside said what it was doing (the app's "What's it doing now?" button, reports.py):
-    # that beats a radar beam passing over drizzle, or an echo that never reached the ground.
+    # KHAN_REPORTS_V1: someone outside said what it was doing (the app's "What's it doing now?" button, reports.py).
     try:
         import reports
         said = reports.hour_truth(lat, lon, hour_start)
@@ -319,16 +490,36 @@ def observe(lat, lon, hour_start, now):
 _regions = {"t": 0, "d": None}
 
 
+def _local_regions_path():
+    p = "/home/ubuntu/git/Khan-Weather/Packages/WeatherCore/blend-regions.json"
+    return p if os.path.exists(p) else None
+
+
 def regions():
     if _regions["d"] is None or time.time() - _regions["t"] > 86400:
-        try:
-            _regions["d"] = get_json(REGIONS_URL)
-            save(path("blend-regions.json"), _regions["d"])
-        except Exception as e:
-            log("  regions fetch failed", e)
-            _regions["d"] = _regions["d"] or load(path("blend-regions.json"), None)
+        lp = _local_regions_path()
+        if lp:
+            _regions["d"] = load(lp, None)
+        if _regions["d"] is None:
+            try:
+                _regions["d"] = get_json(REGIONS_URL)
+                save(path("blend-regions.json"), _regions["d"])
+            except Exception as e:
+                log("  regions fetch failed", e)
+                _regions["d"] = _regions["d"] or load(path("blend-regions.json"), None)
         _regions["t"] = time.time()
     return _regions["d"]
+
+
+SYNOPTIC_MODELS = {"europeAI", "europe", "germany", "canada", "us", "uk"}
+
+
+def _relay_weights(lat, lon):
+    try:
+        d = get_json(f"{RELAY}/v1/weights?lat={lat:.2f}&lon={lon:.2f}", timeout=8)
+        return d or {}
+    except Exception:
+        return {}
 
 
 def region_for(lat, lon):
@@ -340,8 +531,19 @@ def region_for(lat, lon):
     return d["global"]
 
 
-def weight(by_day, model, lead):
-    """ModelBlend.interpolatedPrior: day rows centred 12 h + 24 h·i ahead, linear in between."""
+def weight(by_day, model, lead, short_range=None):
+    """ModelBlend.tablePrior: shortRange (<12h) interpolated to byDay[0] at 12h, then day rows."""
+    centres = (1.5, 4.0, 8.5)
+    if short_range and len(short_range) == len(centres) and by_day and lead < 12:
+        xs = list(centres) + [12.0]
+        ys = [sr.get(model, 0.0) for sr in short_range] + [by_day[0].get(model, 0.0)]
+        if lead <= xs[0]:
+            return ys[0]
+        for k in range(1, len(xs)):
+            if lead <= xs[k]:
+                f = (lead - xs[k - 1]) / (xs[k] - xs[k - 1])
+                return ys[k - 1] * (1 - f) + ys[k] * f
+        return ys[-1]
     x = min(max((lead - 12) / 24, 0), len(by_day) - 1)
     i = int(x)
     j = min(i + 1, len(by_day) - 1)
@@ -349,10 +551,31 @@ def weight(by_day, model, lead):
     return by_day[i].get(model, 0) * (1 - f) + by_day[j].get(model, 0) * f
 
 
+def _regional_map_for_lead(rw_resp, lead):
+    reg_base = rw_resp.get("weights") or None
+    reg_d1 = rw_resp.get("weights_d1") or None
+    reg_d3 = rw_resp.get("weights_d3") or None
+    if reg_d1 and reg_d3:
+        t = min(1.0, max(0.0, (lead - 24.0) / 48.0))
+        merged = {}
+        for m in set(reg_d1) | set(reg_d3):
+            w1 = reg_d1.get(m, reg_d3.get(m, 0.0))
+            w3 = reg_d3.get(m, 0.0)
+            v = w1 * (1 - t) + w3 * t
+            if v > 0:
+                merged[m] = v
+        return merged or reg_base
+    if reg_d1 and lead <= 36:
+        return reg_d1
+    return reg_base
+
+
 def forecast(lat, lon, now):
     reg = region_for(lat, lon)
     names = [m for m in reg["models"] if m in MODEL_IDS]
+    name_set = set(names)
     ids = [MODEL_IDS[m] for m in names]
+    rw_resp = _relay_weights(lat, lon)
     q = {"latitude": f"{lat:.2f}", "longitude": f"{lon:.2f}", "timezone": "GMT", "forecast_days": FC_DAYS,
          "hourly": "temperature_2m,precipitation,precipitation_probability",
          "models": ",".join(["best_match"] + ids)}
@@ -364,13 +587,28 @@ def forecast(lat, lon, now):
         lead = (t - now) / 3600
         if lead < 1:
             continue
+        reg_map = _regional_map_for_lead(rw_resp, lead)
+        if reg_map:
+            has_non_syn = any(m not in SYNOPTIC_MODELS for m in reg_map)
+            eligible = name_set if has_non_syn else (SYNOPTIC_MODELS & name_set)
+            reg_tot = sum(v for m, v in reg_map.items() if m in eligible)
+        else:
+            eligible = set()
+            reg_tot = 0.0
         num = den = 0.0
         wet = n = 0
         for name, mid in zip(names, ids):
             tv = (h.get(f"temperature_2m_{mid}") or [None] * len(times))[k]
             pv = (h.get(f"precipitation_{mid}") or [None] * len(times))[k]
             if tv is not None:
-                w = weight(reg["byDay"], name, lead)
+                prior = weight(reg["byDay"], name, lead, reg.get("shortRange"))
+                if reg_tot > 0:
+                    if name in eligible and reg_map.get(name, 0.0) > 0:
+                        w = 0.5 * prior + 0.5 * (reg_map[name] / reg_tot)
+                    else:
+                        w = 0.5 * prior
+                else:
+                    w = prior
                 num += w * tv
                 den += w
             if pv is not None:
@@ -435,13 +673,21 @@ def bias_at(bins, t):
     return bins[lo % 8] * (1 - f) + bins[(lo + 1) % 8] * f
 
 
+def _app_pop(share, pop):
+    """Match ModelBlend.hourlyChance: 0.5 * openMeteo + 0.5 * model wet share when share is available."""
+    if pop is None:
+        return None
+    return (0.5 * pop + 0.5 * share) if share is not None else pop
+
+
 def fit_rain(ps, cutoff):
     """Multiplier on the chance of rain from pairs before `cutoff` (lead 1-48 h)."""
     per_hour = {}
     for issued, v, lead, err, share, pop, wet in ps:
-        if wet is None or pop is None or v >= cutoff or lead > 48:
+        p = _app_pop(share, pop)
+        if wet is None or p is None or v >= cutoff or lead > 48:
             continue
-        per_hour.setdefault(v, [wet, []])[1].append(pop)
+        per_hour.setdefault(v, [wet, []])[1].append(p)
     O = P = 0.0
     for v, (wet, pops) in per_hour.items():
         wt = decay(cutoff - v)
@@ -489,10 +735,11 @@ def rain_score(factor, rows):
     r = l = 0.0
     k = 0
     for issued, v, lead, err, share, pop, wet in rows:
-        if wet is None or pop is None or lead > 48:
+        p = _app_pop(share, pop)
+        if wet is None or p is None or lead > 48:
             continue
-        r += (pop - wet) ** 2
-        l += (min(1.0, pop * factor) - wet) ** 2
+        r += (p - wet) ** 2
+        l += (min(1.0, p * factor) - wet) ** 2
         k += 1
     return r, l, k
 
@@ -579,7 +826,6 @@ def run(now=None):
     now = now or time.time()
     hour_start = int(now // 3600) * 3600
     places = load(path("places.json"), {})
-    # Pinned places (learner.py pin) are learned whether or not anyone opens the app there.
     active = [c for c, p in places.items()
               if p.get("pinned") or now - p.get("last_seen", 0) <= ACTIVE_DAYS * 86400]
     log(f"run: {len(active)} active places")
@@ -598,13 +844,14 @@ def run(now=None):
             log(f"  {cell}: failed {e!r}")
         if hour_start % 86400 == 0:
             trim_jsonl(path("obs", key + ".jsonl"), now - KEEP_DAYS * 86400)
-            if cell == sorted(active)[0]:
-                try:
-                    import reports
-                    reports.trim(now)
-                except Exception as e:
-                    log(f"  reports trim failed {e!r}")
             trim_jsonl(path("fc", key + ".jsonl"), now - (KEEP_DAYS + FC_DAYS) * 86400)
+        time.sleep(0.4)
+    if hour_start % 86400 == 0:
+        try:
+            import reports
+            reports.trim(now)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
@@ -616,6 +863,7 @@ if __name__ == "__main__":
     elif cmd == "add":
         print(json.dumps(lookup(float(sys.argv[2]), float(sys.argv[3]), register=True), indent=1))
     elif cmd == "pin":
+        # KHAN_LEARN_PIN_V1
         lookup(float(sys.argv[2]), float(sys.argv[3]), register=True)
         places = load(path("places.json"), {})
         cell = cell_of(float(sys.argv[2]), float(sys.argv[3]))

@@ -184,8 +184,10 @@ final class GlobalProvidersTests: XCTestCase {
         XCTAssertEqual(f.hourly[0].temperature, 3 + 2 * share, accuracy: 1e-9)
         XCTAssertEqual(f.hourly[13].temperature, 3, accuracy: 1e-9, "the correction fades")
         // Too far, too odd, or a home station: no shift.
-        var far = o; far.distanceKm = 60
+        var far = o; far.distanceKm = 90
         XCTAssertNil(far.neighbourShift)
+        var band4 = o; band4.distanceKm = 60
+        XCTAssertEqual(band4.neighbourShift ?? 0, 2 * Observation.neighbourShare(distanceKm: 60), accuracy: 1e-9)
         var odd = o; odd.modelAtStation = -5
         XCTAssertNil(odd.neighbourShift)
         var home = o; home.dataProvider = "NETATMO"

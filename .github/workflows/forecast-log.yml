@@ -4,7 +4,7 @@ name: Forecast log
 # schedule only about every 8 hours. This job copies them from the relay into the branch; if the relay
 # can't be reached it takes one snapshot itself, as before. Each snapshot saves the next 120 hours of forecasts for Milton from Open-Meteo's models,
 # Pirate Weather and Google Weather, plus every Netatmo station near Milton, to forecast-log.jsonl on the forecast-log branch, so they can
-# be scored against Environment Canada observations later (tools/score_forecast_log.py).
+# be scored against Environment Canada observations later (tools/score_forward.py).
 
 on:
   schedule:

@@ -359,7 +359,7 @@ class METARProvider(private val loader: HttpLoader = defaultLoader) : Observatio
         val bbox = ECCC.bbox(c.latitude - d, c.longitude - d * 1.5, c.latitude + d, c.longitude + d * 1.5)
         val data = loader.fetch("https://aviationweather.gov/api/data/metar?bbox=$bbox&format=json")
         val now = nowEpoch()
-        val obs = parse(data, near, now)
+        val obs = parse(data, near, now, maxDistanceKm = Observation.neighbourMaxKm)
         val sky = if (obs?.condition == null) parseSkyFallback(data, near, now) else null
         return obs to sky
     }
@@ -389,7 +389,7 @@ class METARProvider(private val loader: HttpLoader = defaultLoader) : Observatio
         return SkyFallback(pair.first, m["wxString"].str, name, dist, pair.second)
     }
 
-    fun parse(data: ByteArray, near: Coordinate, now: Epoch): Observation? {
+    fun parse(data: ByteArray, near: Coordinate, now: Epoch, maxDistanceKm: Double = 40.0): Observation? {
         val list = parseJson(data).arr ?: return null
         val candidates = list.mapNotNull { m ->
             val lat = m["lat"].numOnly ?: return@mapNotNull null
@@ -397,7 +397,7 @@ class METARProvider(private val loader: HttpLoader = defaultLoader) : Observatio
             m["temp"].numOnly ?: return@mapNotNull null
             val t = m["obsTime"].numOnly ?: return@mapNotNull null
             val dist = distanceKm(near, Coordinate(lat, lon))
-            if (dist > 40 || now - t >= 3 * 3600) return@mapNotNull null
+            if (dist > maxDistanceKm || now - t >= 3 * 3600) return@mapNotNull null
             Triple(m, dist, t)
         }.sortedBy { it.second }
         val (m, distance, time) = candidates.firstOrNull() ?: return null

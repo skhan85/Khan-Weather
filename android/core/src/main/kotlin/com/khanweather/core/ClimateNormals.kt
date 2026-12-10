@@ -98,7 +98,14 @@ class ClimateNormalsProvider(private val directory: File?, private val loader: H
             "start_date" to "1991-01-01", "end_date" to "2020-12-31",
             "daily" to "temperature_2m_max,temperature_2m_min", "timezone" to "auto")
         val normals = parse(loader.fetch(url, timeoutSeconds = 60), s)
-        try { file?.writeText(Json.encodeToString(normals)) } catch (_: Exception) {}
+        try {
+            file?.let { f ->
+                f.parentFile?.mkdirs()
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                tmp.writeText(Json.encodeToString(normals))
+                if (!tmp.renameTo(f)) f.writeText(Json.encodeToString(normals))
+            }
+        } catch (_: Exception) {}
         return normals
     }
 

@@ -30,7 +30,8 @@ class NeighbourStationTest {
         assertEquals(3 + 2 * share, f.current.temperature, 1e-9)
         assertEquals(3 + 2 * share, f.hourly[0].temperature, 1e-9)
         assertEquals(3.0, f.hourly[13].temperature, 1e-9)
-        assertNull(o.copy(distanceKm = 60.0).neighbourShift)
+        assertNull(o.copy(distanceKm = 90.0).neighbourShift)
+        assertEquals(2 * Observation.neighbourShare(60.0), o.copy(distanceKm = 60.0).neighbourShift!!, 1e-9)
         assertNull(o.copy(modelAtStation = -5.0).neighbourShift)
         assertNull(o.copy(dataProvider = "NETATMO").neighbourShift)
     }

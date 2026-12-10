@@ -215,7 +215,8 @@ struct DayDetailView: View {
                 DetailRow(title: "Forecast confidence",
                           value: day.confidence.map {
                               let half = (day.modelSpread ?? 0) / 2 * (UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1)
-                              return "\($0.label) (±\(String(format: "%.0f", half))°)"
+                              let spreadText = half < 0.5 ? String(format: "%.1f", half) : String(format: "%.0f", half)
+                              return "\($0.label) (±\(spreadText)°)"
                           },
                           systemImage: "checkmark.seal")
                 DetailRow(title: "Normal for the date",

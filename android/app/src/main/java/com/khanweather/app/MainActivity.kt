@@ -11,7 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -86,6 +88,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
     var stack by remember { mutableStateOf(if (startOnRadar) listOf(Screen.Main, Screen.Radar) else listOf<Screen>(Screen.Main)) }
     var selectedId by remember { mutableStateOf(Prefs.selectedPlaceId?.takeIf { id -> Prefs.places.any { it.id == id } }) }
     var settingsVersion by remember { mutableIntStateOf(0) }
+    var radarRefreshKey by remember { mutableIntStateOf(0) }
     var unitsChosen by remember { mutableStateOf(Prefs.unitsChosen) }
     val screen = stack.last()
     fun nav(s: Screen) { stack = stack + s }
@@ -106,7 +109,10 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME && model.lastReload > 0 && nowEpoch() - model.lastReload > 120) reload()
+            if (e == Lifecycle.Event.ON_RESUME) {
+                TimeText.is24hSystem = android.text.format.DateFormat.is24HourFormat(context)
+                if (model.lastReload > 0 && nowEpoch() - model.lastReload > 120) reload()
+            }
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
@@ -121,8 +127,14 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
         else -> (forecast?.current?.condition ?: WeatherCondition.partlyCloudy) to (forecast?.current?.isDay ?: true)
     }
 
+    val darkScrim = when (Prefs.appearance) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
     Box(Modifier.fillMaxSize()) {
         SkyBackground(sky.first, sky.second)
+        if (darkScrim) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
         if (!unitsChosen) {
             Box(Modifier.fillMaxSize().systemBarsPadding()) {
                 UnitsWelcomeScreen { unitsChosen = true; settingsVersion++; com.khanweather.app.widget.Widgets.updateAllAsync(context) }
@@ -131,7 +143,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
         }
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             TopBar(screen, forecast, onBack = ::back, onSettings = { nav(Screen.Settings) }, onPlaces = { nav(Screen.Places) },
-                isSavedPlace = selectedId != null)
+                onRefreshRadar = { radarRefreshKey++ }, isSavedPlace = selectedId != null)
             Box(Modifier.weight(1f)) {
                 key(settingsVersion) {
                     when (screen) {
@@ -159,7 +171,8 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                             refreshing = model.refreshing,
                                             // Reports are for where you're standing, so only on Current location.
                                             onReport = if (here) { k -> model.report(k) } else null,
-                                            onUndoReport = { model.undoReport() })
+                                            onUndoReport = { model.undoReport() },
+                                            refreshing = model.refreshing)
                                     }
                                 }
                             }
@@ -170,10 +183,22 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                         Screen.ModelGrid -> forecast?.let { ModelGridScreen(it) }
                         Screen.Weekend -> forecast?.let { WeekendScreen(it) }
                         Screen.Accuracy -> AccuracyScreen()
-                        Screen.Radar -> RadarScreen(forecast?.location ?: Coordinate.fallback)
+                        Screen.Radar -> RadarScreen(
+                            forecast?.location ?: Coordinate.fallback,
+                            zoneId = forecast?.timeZoneIdentifier ?: java.time.ZoneId.systemDefault().id,
+                            refreshKey = radarRefreshKey,
+                        )
                         Screen.Sources -> forecast?.let { SourcesScreen(it, model.alerts, selectedId != null) }
-                        Screen.Settings -> SettingsScreen { settingsVersion++; Prefs.applyUnits() }
-                        Screen.Places -> PlacesScreen(selectedId, preview = { model.cachedPreview(it) }) { id ->
+                        Screen.Settings -> SettingsScreen(onChanged = { settingsVersion++; Prefs.applyUnits() }, onReload = ::reload)
+                        Screen.Places -> PlacesScreen(
+                            selectedId,
+                            preview = { model.cachedPreview(it) },
+                            onDeletedSelected = {
+                                selectedId = null
+                                Prefs.selectedPlaceId = null
+                                reload()
+                            },
+                        ) { id ->
                             selectedId = id
                             Prefs.selectedPlaceId = id
                             back()
@@ -193,7 +218,7 @@ private fun Centered(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSettings: () -> Unit, onPlaces: () -> Unit, isSavedPlace: Boolean) {
+private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSettings: () -> Unit, onPlaces: () -> Unit, onRefreshRadar: () -> Unit = {}, isSavedPlace: Boolean) {
     val zone = forecast?.timeZoneIdentifier ?: java.time.ZoneId.systemDefault().id
     val title = when (screen) {
         is Screen.Hour -> TimeText.weekdayHour(screen.hour.time, screen.zone)
@@ -221,7 +246,11 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
         } else {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
             Text(title ?: "", style = style(17.sp, FontWeight.SemiBold), maxLines = 1, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(48.dp))
+            if (screen == Screen.Radar) {
+                IconButton(onClick = onRefreshRadar) { Icon(Icons.Filled.Refresh, "Refresh radar", tint = Color.White) }
+            } else {
+                Spacer(Modifier.width(48.dp))
+            }
         }
     }
 }

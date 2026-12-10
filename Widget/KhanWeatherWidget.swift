@@ -290,7 +290,7 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         let observations = ObservationSource.provider(hyperlocal: hyperlocal)
         let alerts = self.alerts
         let previous = WidgetObservationMemory.last(near: coordinate)
-        let likelyCold = previous.map { $0.temperature <= 4 } ?? (abs(coordinate.latitude) >= 35)
+        let likelyCold = previous.map { $0.temperature <= 6 } ?? (abs(coordinate.latitude) >= 35)
         async let observed = Deadline.run(8) { try? await observations.observation(near: coordinate) }?
             .smoothed(after: previous)
         async let active = Deadline.run(8) { try? await alerts.alerts(near: coordinate) }

@@ -89,6 +89,8 @@ class ECCCRadarProvider(private val loader: HttpLoader = defaultLoader) {
         RadarNow(r?.first ?: 0.0, s?.first ?: 0.0, time)
     }
 
+    suspend fun reading(layer: String, coordinate: Coordinate): Pair<Double, Epoch>? = sample(layer, coordinate)
+
     private suspend fun sample(layer: String, c: Coordinate): Pair<Double, Epoch>? = parse(loader.fetch(url(layer, c)))
 
     /**

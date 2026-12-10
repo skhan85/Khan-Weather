@@ -44,6 +44,7 @@ private suspend fun geocodeAddress(context: android.content.Context, query: Stri
 fun PlacesScreen(
     selectedId: String?,
     preview: (SavedPlace) -> Triple<Double, WeatherCondition, Boolean>? = { null },
+    onDeletedSelected: () -> Unit = {},
     onSelect: (String?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -51,18 +52,28 @@ fun PlacesScreen(
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<SavedPlace?>(null) }
     var renameText by remember { mutableStateOf("") }
+    val looksPartialCanadianPostal = remember(query) {
+        val t = query.trim()
+        t.length in 3..4 && Regex("^[A-Za-z]\\d[A-Za-z]\\s?$").matches(t)
+    }
     LaunchedEffect(query) {
         val trimmed = query.trim()
+        searchError = null
         if (trimmed.length < 2) { results = emptyList(); return@LaunchedEffect }
         delay(350)
         searching = true
         val looksLikeCode = trimmed.any { it.isDigit() }
         var found = if (looksLikeCode) geocodeAddress(context, trimmed) else emptyList()
-        if (found.isEmpty()) found = runCatching { PlaceSearch().search(trimmed) }.getOrDefault(emptyList())
+        var failed = false
+        if (found.isEmpty()) {
+            try { found = PlaceSearch().search(trimmed) } catch (_: Exception) { failed = true }
+        }
         if (found.isEmpty() && !looksLikeCode) found = geocodeAddress(context, trimmed)
         results = found
+        if (found.isEmpty() && failed) searchError = "Search failed. Check your connection."
         searching = false
     }
     renaming?.let { target ->
@@ -88,17 +99,27 @@ fun PlacesScreen(
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         Section("Places", Icons.Filled.Place, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
             PlaceRow(Icons.Filled.NearMe, "Current location", null, selectedId == null, onClick = { onSelect(null) })
-            for (p in places) {
+            places.forEachIndexed { idx, p ->
                 RowDivider()
                 PlaceRow(
                     Icons.Filled.Place, p.name, p.detail, selectedId == p.id,
                     preview = preview(p),
                     onClick = { onSelect(p.id) },
+                    onMoveUp = if (idx > 0) ({
+                        val m = places.toMutableList()
+                        val item = m.removeAt(idx); m.add(idx - 1, item)
+                        places = m; Prefs.places = m
+                    }) else null,
+                    onMoveDown = if (idx < places.lastIndex) ({
+                        val m = places.toMutableList()
+                        val item = m.removeAt(idx); m.add(idx + 1, item)
+                        places = m; Prefs.places = m
+                    }) else null,
                     onRename = { renaming = p; renameText = p.name },
                     onDelete = {
                         places = places.filter { it.id != p.id }
                         Prefs.places = places
-                        if (selectedId == p.id) onSelect(null)
+                        if (selectedId == p.id) onDeletedSelected()
                     },
                 )
             }
@@ -108,7 +129,16 @@ fun PlacesScreen(
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                     focusedBorderColor = Gold, unfocusedBorderColor = Color.White.copy(alpha = 0.4f), cursorColor = Gold,
                     focusedPlaceholderColor = White82, unfocusedPlaceholderColor = White82))
-            if (searching) Text("Searching…", style = style(13.sp, color = White82), modifier = Modifier.padding(top = 8.dp))
+            if (looksPartialCanadianPostal) {
+                Text("Enter the full 6-character Canadian postal code (e.g. L9T 1A1).", style = style(12.sp, color = Gold), modifier = Modifier.padding(top = 6.dp))
+            }
+            if (searching) {
+                Text("Searching…", style = style(13.sp, color = White82), modifier = Modifier.padding(top = 8.dp))
+            } else if (searchError != null) {
+                Text(searchError!!, style = style(13.sp, color = Color(0xFFFF9F40)), modifier = Modifier.padding(top = 8.dp))
+            } else if (results.isEmpty() && query.trim().length >= 2 && !looksPartialCanadianPostal) {
+                Text("No places found", style = style(13.sp, color = White82), modifier = Modifier.padding(top = 8.dp))
+            }
             for (r in results) {
                 PlaceRow(Icons.Filled.Add, r.name, r.detail, false, onClick = {
                     places = places + r
@@ -130,6 +160,8 @@ private fun PlaceRow(
     selected: Boolean,
     preview: Triple<Double, WeatherCondition, Boolean>? = null,
     onClick: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
@@ -147,6 +179,8 @@ private fun PlaceRow(
             Spacer(Modifier.width(6.dp))
         }
         if (selected) Icon(Icons.Filled.Check, null, tint = Gold)
+        if (onMoveUp != null) IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.KeyboardArrowUp, "Move up", tint = White82) }
+        if (onMoveDown != null) IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "Move down", tint = White82) }
         if (onRename != null) IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "Rename", tint = White82) }
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove", tint = White82) }
     }

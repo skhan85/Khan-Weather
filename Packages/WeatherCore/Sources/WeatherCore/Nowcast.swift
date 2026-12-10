@@ -144,10 +144,15 @@ public extension Forecast {
         // card (the models' vote, `RadarNow.typed`). Open-Meteo's 15-minute data puts a trace of snow
         // into most wet slots near 1°, which drew purple "Mixed" bars and "Rain and snow" in plain rain.
         return slots.map { s in
-            guard s.isWet, s.rain > 0 || s.snowfall > 0, let models = modelPrecipitationKind(at: s.time) else { return s }
-            let temp = hourly.last(where: { $0.time <= s.time }).map(\.temperature) ?? current.temperature
+            guard s.isWet, s.rain > 0 || s.snowfall > 0 else { return s }
+            let models = modelPrecipitationKind(at: s.time)
+            let hour = hourly.last(where: { $0.time <= s.time })
+            let temp = hour?.temperature ?? current.temperature
+            let rh = hour?.humidity ?? current.humidity
+            let wetBulb = ModelBlend.wetBulbCelsius(temperature: temp, humidity: rh)
+            guard models != nil || wetBulb >= 3 else { return s }
             let typed = RadarNow(rainMmPerHour: s.rain, snowCmPerHour: s.snowfall, time: s.time)
-                .typed(byTemperature: temp, models: models)
+                .typed(byTemperature: temp, humidity: rh, models: models)
             guard typed.snowCmPerHour == 0 || typed.rainMmPerHour == 0 else { return s }
             if typed.snowCmPerHour == 0 {
                 return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: max(s.rain, s.precipitation), snowfall: 0)

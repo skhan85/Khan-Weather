@@ -460,16 +460,23 @@ public enum ModelBlend {
     /// 2,000 rain and snow hours (Nov 2025-Apr 2026, tools/score_ptype.py), this was right 97% of
     /// the time today and 95% two days out, against 95% and 90% for Open-Meteo's single
     /// best-match model, which the app used before.
+    /// Stull (2011) wet-bulb temperature (°C) from air temperature and relative humidity (%).
+    public static func wetBulbCelsius(temperature t: Double, humidity rh: Double?) -> Double {
+        guard let rh, rh.isFinite, t.isFinite else { return t }
+        let clamped = min(100.0, max(1.0, rh))
+        return t * atan(0.151977 * sqrt(clamped + 8.313659))
+            + atan(t + clamped)
+            - atan(clamped - 1.676331)
+            + 0.00391838 * pow(clamped, 1.5) * atan(0.023101 * clamped)
+            - 4.686035
+    }
+
     /// Stull (2011) wet-bulb temperature (°C) from air temperature and dew point.
     static func wetBulbCelsius(temperature t: Double, dewPoint td: Double?) -> Double {
         guard let td, td.isFinite, t.isFinite else { return t }
         let a = 17.625, b = 243.04
         let rh = min(100.0, max(1.0, 100.0 * exp(a * td / (b + td) - a * t / (b + t))))
-        return t * atan(0.151977 * sqrt(rh + 8.313659))
-            + atan(t + rh)
-            - atan(rh - 1.676331)
-            + 0.00391838 * pow(rh, 1.5) * atan(0.023101 * rh)
-            - 4.686035
+        return wetBulbCelsius(temperature: t, humidity: rh)
     }
 
     /// The wet-bulb temperature at or above which it's rain, and at or below which it's snow,

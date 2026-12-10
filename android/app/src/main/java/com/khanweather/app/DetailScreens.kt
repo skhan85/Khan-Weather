@@ -109,7 +109,8 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             DetailRow("UV index", WeatherFormat.uvLevel(day.uvIndexMax), Icons.Filled.WbSunny)
             DetailRow("Forecast confidence", day.confidence?.let {
                 val half = (day.modelSpread ?: 0.0) / 2 * (if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0)
-                "${it.label} (±${String.format(Locale.US, "%.0f", half)}°)"
+                val spreadText = if (half < 0.5) String.format(Locale.US, "%.1f", half) else String.format(Locale.US, "%.0f", half)
+                "${it.label} (±$spreadText°)"
             }, Icons.Filled.Verified)
             DetailRow("Normal for the date", normal?.let { "${WeatherFormat.temperature(it.first)} / ${WeatherFormat.temperature(it.second)}" }, Icons.Filled.Event)
             DetailRow("Sunrise", day.sunrise?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
@@ -169,7 +170,7 @@ fun SourcesScreen(forecast: Forecast, alerts: List<WeatherAlert>, isSavedPlace: 
 }
 
 @Composable
-private fun SourceLink(text: String, onClick: () -> Unit) {
+fun SourceLink(text: String, onClick: () -> Unit) {
     Text(text, style = style(16.sp, FontWeight.Medium, ChanceBlue), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp))
 }
 

@@ -16,7 +16,7 @@ else returns None and the relay carries on as before. Standard library only. Rep
 DATA_DIR/reports.jsonl (no IP addresses or device names are stored; coordinates are rounded to
 about 100 m by the app).
 """
-import json, os, re, sys, time
+import json, math, os, re, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import learner as L  # noqa: E402
@@ -32,6 +32,8 @@ PER_CLIENT_HOUR = 30   # posts per hour from one address (a stuck button, or som
 ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 _recent_posts = {}
+_recent_deletes = {}
+_reports_lock = threading.Lock()
 
 
 def _file():
@@ -53,27 +55,39 @@ def add(body, client="", now=None):
         t = float(body.get("t", now))
     except (KeyError, TypeError, ValueError):
         return 400, {"error": "bad_report"}
-    if not ID_RE.match(rid) or kind not in KINDS or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+    if not ID_RE.match(rid) or kind not in KINDS or not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
         return 400, {"error": "bad_report"}
     # A phone's clock can be off; a report is about now.
-    if abs(t - now) > 600:
+    if not math.isfinite(t) or abs(t - now) > 600:
         t = now
-    hits = [x for x in _recent_posts.get(client, []) if now - x < 3600]
-    if len(hits) >= PER_CLIENT_HOUR:
-        return 429, {"error": "too_many_reports"}
-    _recent_posts[client] = hits + [now]
-    if any(r["id"] == rid for r in _rows(now - SERVE_S)):
-        return 200, {"ok": True, "duplicate": True}
-    L.append_jsonl(_file(), {"id": rid, "kind": kind, "t": round(t), "lat": round(lat, 3), "lon": round(lon, 3)})
+    with _reports_lock:
+        if len(_recent_posts) > 500:
+            for k in [k for k, ts in _recent_posts.items() if not any(now - x < 3600 for x in ts)]:
+                del _recent_posts[k]
+        hits = [x for x in _recent_posts.get(client, []) if now - x < 3600]
+        if len(hits) >= PER_CLIENT_HOUR:
+            return 429, {"error": "too_many_reports"}
+        _recent_posts[client] = hits + [now]
+        if any(r["id"] == rid for r in _rows(now - SERVE_S)):
+            return 200, {"ok": True, "duplicate": True}
+        L.append_jsonl(_file(), {"id": rid, "kind": kind, "t": round(t), "lat": round(lat, 3), "lon": round(lon, 3)})
     return 200, {"ok": True}
 
 
-def withdraw(body, now=None):
+def withdraw(body, client="", now=None):
     now = now or time.time()
     rid = str((body or {}).get("id", ""))
     if not ID_RE.match(rid):
         return 400, {"error": "bad_id"}
-    L.append_jsonl(_file(), {"id": rid, "deleted": True, "t": round(now)})
+    with _reports_lock:
+        if len(_recent_deletes) > 500:
+            for k in [k for k, ts in _recent_deletes.items() if not any(now - x < 3600 for x in ts)]:
+                del _recent_deletes[k]
+        hits = [x for x in _recent_deletes.get(client, []) if now - x < 3600]
+        if len(hits) >= PER_CLIENT_HOUR * 2:
+            return 429, {"error": "too_many_reports"}
+        _recent_deletes[client] = hits + [now]
+        L.append_jsonl(_file(), {"id": rid, "deleted": True, "t": round(now)})
     return 200, {"ok": True}
 
 
@@ -119,13 +133,16 @@ def handle(method, path, query, body, client="", now=None):
     if path == "/v1/reports" and method == "GET":
         q = {k: (v[0] if isinstance(v, list) else v) for k, v in (query or {}).items()}
         try:
-            return 200, nearby(float(q["lat"]), float(q["lon"]), now)
-        except (KeyError, ValueError):
+            lat, lon = float(q["lat"]), float(q["lon"])
+            if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+            return 200, nearby(lat, lon, now)
+        except (KeyError, ValueError, TypeError):
             return 400, {"error": "lat_lon_required"}
     if path == "/v1/report" and method == "POST":
         return add(body or {}, client, now)
     if path == "/v1/report" and method == "DELETE":
-        return withdraw(body, now)
+        return withdraw(body, client, now)
     return 405, {"error": "method_not_allowed"}
 
 

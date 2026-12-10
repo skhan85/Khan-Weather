@@ -43,14 +43,15 @@ public struct RadarNow: Equatable, Codable, Sendable {
     ///
     /// The rate comes from the matching layer: snow uses the snow layer's cm/h, not the rain
     /// layer's mm/h (3.2 mm/h of rain is about 1.7 cm/h of snow, not 3.2).
-    public func typed(byTemperature celsius: Double?, models: PrecipitationKind? = nil) -> RadarNow {
-        guard let t = celsius, isPrecipitating else { return self }
+    public func typed(byTemperature celsius: Double?, humidity: Double? = nil, models: PrecipitationKind? = nil) -> RadarNow {
+        guard let celsius, isPrecipitating else { return self }
+        let t = ModelBlend.wetBulbCelsius(temperature: celsius, humidity: humidity)
         let snow: Bool
         if t >= 3 { snow = false }
         else if t <= -2 { snow = true }
         else if models == .rain { snow = false }
         else if models == .snow { snow = true }
-        else { snow = t <= 1 }
+        else { snow = t <= (humidity != nil ? 1.3 : 1.0) }
         var r = self
         if snow {
             r.snowCmPerHour = snowCmPerHour > 0 ? snowCmPerHour : rainMmPerHour
@@ -245,16 +246,27 @@ public extension Forecast {
     func applyingRadar(_ radar: RadarNow?) -> Forecast {
         let rawRadarRain = radar?.rainMmPerHour ?? 0
         guard let radar = radar?.typed(byTemperature: current.temperature,
+                                       humidity: current.humidity,
                                        models: modelPrecipitationKind(at: current.time)) else { return self }
+        let wetBulb = ModelBlend.wetBulbCelsius(temperature: current.temperature, humidity: current.humidity)
         // Virga guard: in dry surface air, weak overhead radar (< 1.0 mm/h) evaporates before
         // reaching the ground, and below 0.5 mm/h it can be clutter. In saturated air (RH >= 90%)
         // or when nearby surface stations already report rain, light echoes reach the ground.
+        // Flurries in sub-saturated air (e.g. 3-5°C, RH 60-75%, wet-bulb ~1°C) stay snow and
+        // are only suppressed in very dry air (< 55% RH) or weak clear-sky clutter.
         let damp = (current.humidity ?? 0) >= Self.dampEchoHumidity
         let groundConfirmed = !(observation?.nearbyWetStations?.isEmpty ?? true)
             || observation?.nearbyDrizzleStation != nil
         if !(groundConfirmed && radar.rainMmPerHour >= 0.2) {
-            if current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
+            if !radar.isSnowing, current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
                 if radar.isPrecipitating { return self }
+            }
+            if radar.isSnowing, !groundConfirmed {
+                let rh = current.humidity ?? 100
+                if (rh < 55 && radar.snowCmPerHour < 0.5)
+                    || (current.condition == .clear && rh < 75 && radar.snowCmPerHour < 0.3) {
+                    return self
+                }
             }
             if let rh = current.humidity, radar.isRaining, !radar.isSnowing, current.temperature > 1,
                (observation?.rainLastHourMm ?? 0) < 0.1,
@@ -263,16 +275,20 @@ public extension Forecast {
             }
         }
         guard let condition = radar.condition else {
-            // Dry radar overhead, yet "rain" from a station far away or the model: it isn't raining
-            // here. Snow stays, as the radar can miss very light snow.
-            guard current.temperature > 1, current.condition.isRainLike,
-                  !(observation?.skyIsLocal ?? false) || skyStationBeyondRadarReach,
-                  !drizzleRadarCantSee else { return self }
+            // Dry radar overhead, yet precipitation from a station far away or the model.
+            // Local snow stays (radar can miss very light flurries), while distant/model snow is
+            // cleared when wet-bulb is warm or both surface air and hourly models are dry.
+            let notLocalSky = !(observation?.skyIsLocal ?? false) || skyStationBeyondRadarReach
+            let clearDistantRain = current.temperature > 1 && current.condition.isRainLike && notLocalSky && !drizzleRadarCantSee
+            let isSnowCondition = current.condition.isPrecipitation && !current.condition.isRainLike
+            let drySunnyAir = (current.humidity ?? 100) < 75 && modelPrecipitationKind(at: current.time) == nil
+            let clearDistantSnow = isSnowCondition && notLocalSky && (wetBulb >= 2.0 || drySunnyAir)
+            guard clearDistantRain || clearDistantSnow else { return self }
             var copy = self
             // 27 Nov, 7:48 pm in Mississauga: Pearson (9 km) reported light rain, the air was at 92%,
             // the radar was dry and it drizzled. In saturated air a nearby station's rain is drizzle
             // falling below the radar beam, not rain from somewhere else.
-            if let km = stationRainKm, km <= Self.stationRainUnderDryRadarKm,
+            if clearDistantRain, let km = stationRainKm, km <= Self.stationRainUnderDryRadarKm,
                (current.humidity ?? 0) >= Self.dampEchoHumidity {
                 let name = WeatherFormat.plainStationName(observation?.skyStationName ?? observation?.stationName ?? "")
                 copy.current.condition = .drizzle
@@ -280,7 +296,8 @@ public extension Forecast {
                 copy.skySource = "light rain reported at \(name), \(WeatherFormat.roughDistance(km)) away (radar can't see drizzle)"
                 return copy
             }
-            copy.current.condition = .overcast
+            let modelDrySky = hourly.last(where: { $0.time <= current.time })?.condition
+            copy.current.condition = (clearDistantSnow && modelDrySky?.isDrySky == true) ? modelDrySky! : .overcast
             copy.observation?.conditionText = nil
             copy.skySource = "radar over this spot (dry)"
             return copy

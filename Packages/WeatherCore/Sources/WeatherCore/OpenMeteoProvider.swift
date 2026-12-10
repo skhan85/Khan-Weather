@@ -333,8 +333,9 @@ public struct OpenMeteoProvider: ForecastProvider {
                                                           windSpeed: r.current.windSpeed,
                                                           isDay: curIsDay)
 
-        let current = CurrentConditions(
-            time: Date(timeIntervalSince1970: TimeInterval(r.current.time)),
+        let currentTime = Date(timeIntervalSince1970: TimeInterval(r.current.time))
+        var current = CurrentConditions(
+            time: currentTime,
             temperature: temperature + curElevShift,
             feelsLike: (r.current.apparentTemperature ?? temperature) + curElevShift,
             feelsLikeKind: .apparent,
@@ -381,6 +382,15 @@ public struct OpenMeteoProvider: ForecastProvider {
                 hour.pressure = h.pressure.value(at: i)
                 hourly.append(hour)
             }
+        }
+        if let match = hourly.last(where: { $0.time <= currentTime && currentTime.timeIntervalSince($0.time) < 3600 }) {
+            let demoted = current.condition.ignoringTrace(probability: match.precipitationProbability,
+                                                          amountMm: r.current.precipitation)
+            if demoted != current.condition {
+                current.condition = match.condition.isDrySky ? match.condition : demoted
+            }
+        } else {
+            current.condition = current.condition.ignoringTrace(probability: nil, amountMm: r.current.precipitation)
         }
 
         var daily: [DailyForecast] = []

@@ -110,7 +110,7 @@ public struct NWSObservationProvider: ObservationProvider {
     public let attribution = "Observations: US National Weather Service"
     private let loader: HTTPLoader
     /// Stations farther than this are skipped.
-    let maxDistanceKm: Double = 40
+    let maxDistanceKm: Double = Observation.neighbourMaxKm
     let maxAge: TimeInterval = 2 * 3600
 
     public init(loader: @escaping HTTPLoader = defaultLoader) { self.loader = loader }
@@ -362,7 +362,7 @@ public struct BrightSkyAlertProvider: AlertProvider {
 public struct METARProvider: ObservationProvider {
     public let attribution = "Airport observations: NOAA Aviation Weather Center"
     private let loader: HTTPLoader
-    let maxDistanceKm: Double = 40
+    let maxDistanceKm: Double = Observation.neighbourMaxKm
     let skyMaxDistanceKm: Double = Observation.skyFallbackMaxKm
     let maxAge: TimeInterval = 3 * 3600
 
@@ -390,7 +390,7 @@ public struct METARProvider: ObservationProvider {
         let now = Date()
         let obs = try Self.parse(data, near: coordinate, now: now, maxDistanceKm: maxDistanceKm, maxAge: maxAge)
         let sky = (obs?.condition == nil)
-            ? (try? Self.parseSkyFallback(data, near: coordinate, now: now, minDistanceKm: maxDistanceKm,
+            ? (try? Self.parseSkyFallback(data, near: coordinate, now: now, minDistanceKm: 40,
                                            maxDistanceKm: skyMaxDistanceKm, maxAge: maxAge))
             : nil
         return (obs, sky)

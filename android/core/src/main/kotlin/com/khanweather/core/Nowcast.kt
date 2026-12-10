@@ -258,9 +258,15 @@ object RainHeadsUp {
         return nowcast
     }
 
-    /** The first wet hour, between `from` seconds and `within` hours ahead, that most models agree on. */
-    fun upcomingWetHour(hourly: List<HourlyForecast>, now: Epoch = nowEpoch(), from: Double = 0.0,
-                        within: Int = 6): Pair<Epoch, Boolean>? {
+    /** Up to `maxCount` distinct upcoming wet windows between `from` and `within` hours ahead. */
+    fun upcomingWetWindows(
+        hourly: List<HourlyForecast>,
+        now: Epoch = nowEpoch(),
+        from: Double = 0.0,
+        within: Int = 24,
+        gap: Double = 2.0 * 3600,
+        maxCount: Int = 3,
+    ): List<Pair<Epoch, Boolean>> {
         fun wet(h: HourlyForecast): Boolean {
             val amount = (h.precipitation ?: 0.0) >= 0.3 || (h.rain ?: 0.0) >= 0.3 || (h.snowfall ?: 0.0) >= 0.3
             if (!amount) return false
@@ -270,11 +276,67 @@ object RainHeadsUp {
             return (h.precipitationProbability ?: 100.0) >= 60
         }
         val sorted = hourly.sortedBy { it.time }
-        val current = sorted.lastOrNull { it.time <= now }
-        if (current != null && current.time + 3600 > now && wet(current)) return null
+        val startAfter = now + from
         val end = now + within * 3600.0
-        val h = sorted.firstOrNull { it.time > now + from && it.time <= end && wet(it) } ?: return null
-        return h.time to ((h.snowfall ?: 0.0) > 0 && (h.rain ?: 0.0) < 0.3)
+        val result = mutableListOf<Pair<Epoch, Boolean>>()
+        var wasWet = false
+        var lastDryAt: Epoch? = now
+        val current = sorted.lastOrNull { it.time <= now }
+        if (current != null && current.time + 3600 > now) {
+            wasWet = wet(current)
+            if (wasWet) lastDryAt = null
+        }
+        for (h in sorted) {
+            if (h.time <= now || h.time > end) continue
+            val isWet = wet(h)
+            if (isWet) {
+                val enoughDryGap = lastDryAt?.let { h.time - it >= gap } ?: false
+                if (!wasWet && h.time > startAfter && (result.isEmpty() || enoughDryGap)) {
+                    result += h.time to ((h.snowfall ?: 0.0) > 0 && (h.rain ?: 0.0) < 0.3)
+                    if (result.size >= maxCount) break
+                }
+                wasWet = true
+                lastDryAt = null
+            } else {
+                if (wasWet || lastDryAt == null) lastDryAt = h.time
+                wasWet = false
+            }
+        }
+        return result
+    }
+
+    /** The first wet hour, between `from` seconds and `within` hours ahead, that most models agree on. */
+    fun upcomingWetHour(hourly: List<HourlyForecast>, now: Epoch = nowEpoch(), from: Double = 0.0,
+                        within: Int = 6): Pair<Epoch, Boolean>? =
+        upcomingWetWindows(hourly, now, from, within, maxCount = 1).firstOrNull()
+}
+
+/** Daily morning forecast briefing scheduled ahead for the next 7:30 AM local window. */
+object MorningBriefing {
+    data class Message(val title: String, val body: String, val dayKey: String, val fireAt: Epoch)
+
+    fun next(forecast: Forecast, hour: Int = 7, minute: Int = 30, now: Epoch = nowEpoch()): Message? {
+        val cal = forecast.cal
+        val todayTarget = cal.settingHour(now, hour, minute)
+        val fireAt = if (todayTarget > now + 60) todayTarget else cal.addingDays(todayTarget, 1)
+        val day = forecast.daily.firstOrNull { cal.isSameDay(it.date, fireAt) } ?: return null
+        val dayKey = AccuracyLog.dayString(fireAt, cal.zone)
+        val title = "Today: ${day.summary ?: day.condition.description} · ${WeatherFormat.temperature(day.high)} / ${WeatherFormat.temperature(day.low)}"
+        val notes = mutableListOf<String>()
+        val pop = day.precipitationProbability
+        if (pop != null && pop >= 20) {
+            val rounded = ((pop / 10.0).rndInt()) * 10
+            notes += "$rounded% chance of ${day.precipitationKind.noun}"
+        } else {
+            notes += "Dry day expected"
+        }
+        val gust = day.windGustsMax
+        if (gust != null && gust >= 45) notes += "gusts to ${WeatherFormat.wind(gust)}"
+        if (day.low <= 0) notes += "freezing tonight"
+        else day.uvIndexMax?.takeIf { it >= 6 }?.let { notes += "high UV (${it.rndInt()})" }
+        val joined = notes.joinToString(" · ")
+        val body = joined.replaceFirstChar { it.uppercase() } + "."
+        return Message(title, body, dayKey, fireAt)
     }
 }
 

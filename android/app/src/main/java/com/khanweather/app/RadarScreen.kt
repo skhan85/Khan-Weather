@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -35,26 +38,30 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.khanweather.core.Coordinate
 import com.khanweather.core.DistanceUnit
+import com.khanweather.core.PrecipitationUnit
 import com.khanweather.core.RadarFreshness
+import com.khanweather.core.StormHeadsUp
+import com.khanweather.core.StormWatchProvider
 import com.khanweather.core.UnitSettings
+import com.khanweather.core.WindUnit
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
- * Environment Canada radar (last 1 or 3 hours, looping, plus RainViewer's short nowcast when it
- * has one), lightning, warnings and distance rings, and HRDPS temperature, wind and cloud maps,
+ * Environment Canada radar (last 1 or 3 hours, looping, plus ECCC extrapolation nowcast),
+ * lightning, warnings and distance rings, and HRDPS temperature, wind and cloud maps,
  * drawn with Leaflet in a WebView. Outside Canada and the US, RainViewer's worldwide radar.
  */
 @Composable
-fun RadarScreen(center: Coordinate) {
-    RadarWebView(center, card = false, Modifier.fillMaxSize(), rememberLatestRadarFrame(center))
+fun RadarScreen(center: Coordinate, zoneId: String = java.time.ZoneId.systemDefault().id, refreshKey: Int = 0) {
+    RadarWebView(center, card = false, Modifier.fillMaxSize(), rememberLatestRadarFrame(center, refreshKey), zoneId, refreshKey)
 }
 
 /** The newest radar frame for this spot (Environment Canada's, else RainViewer's), or null until known. */
 @Composable
-private fun rememberLatestRadarFrame(center: Coordinate): Long? {
+private fun rememberLatestRadarFrame(center: Coordinate, refreshKey: Int = 0): Long? {
     var latest by remember(center) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(center) {
+    LaunchedEffect(center, refreshKey) {
         latest = if (radarCovers(center)) RadarFreshness.latestEcccFrame(center) else RadarFreshness.latestRainViewerFrame()
     }
     return latest
@@ -62,8 +69,10 @@ private fun rememberLatestRadarFrame(center: Coordinate): Long? {
 
 /** Lightweight home-screen radar row: skips WebView and tile layers until tapped. */
 @Composable
-fun RadarCard(center: Coordinate, onOpen: () -> Unit) {
+fun RadarCard(center: Coordinate, zoneId: String = java.time.ZoneId.systemDefault().id, onOpen: () -> Unit) {
     val latest = rememberLatestRadarFrame(center)
+    var storm by remember(center) { mutableStateOf<StormHeadsUp?>(null) }
+    LaunchedEffect(center) { storm = StormWatchProvider().check(center) }
     // Re-reads the clock every 30 s so "6 min ago" keeps up while the screen stays open.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); nowMs = System.currentTimeMillis() } }
@@ -74,9 +83,22 @@ fun RadarCard(center: Coordinate, onOpen: () -> Unit) {
         Icon(Icons.Filled.Radar, null, tint = Color(0xFF4CD4FF), modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            storm?.let { s ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        when (s.kind) {
+                            StormHeadsUp.Kind.snowSquall -> Icons.Filled.CloudQueue
+                            StormHeadsUp.Kind.thunderstorm -> Icons.Filled.FlashOn
+                            StormHeadsUp.Kind.heavyRain -> Icons.Filled.Grain
+                        },
+                        null, tint = Gold, modifier = Modifier.size(16.dp),
+                    )
+                    Text(s.shortText(zoneId), style = style(14.sp, FontWeight.Bold, Gold))
+                }
+            }
             Text(
-                if (radarCovers(center)) "Live radar, lightning & home stations"
-                else "Live radar, temp, wind & cloud maps",
+                if (radarCovers(center)) "Live radar, temp, wind & cloud maps"
+                else "Live radar & nearby stations",
                 style = style(15.sp, FontWeight.SemiBold, Color.White),
             )
             if (latest != null) {
@@ -87,7 +109,7 @@ fun RadarCard(center: Coordinate, onOpen: () -> Unit) {
                 )
             }
             Text(
-                "Tap to open the animated map loop.",
+                if (storm == null) "Tap to open the animated map loop." else "Tap to track it on the live radar map.",
                 style = style(12.sp, color = White82),
             )
         }
@@ -97,10 +119,12 @@ fun RadarCard(center: Coordinate, onOpen: () -> Unit) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun RadarWebView(center: Coordinate, card: Boolean, modifier: Modifier, latest: Long?) {
+private fun RadarWebView(center: Coordinate, card: Boolean, modifier: Modifier, latest: Long?, zoneId: String, refreshKey: Int = 0) {
     val twelve = Prefs.clock != "twentyFourHour"
     val miles = UnitSettings.current.distance == DistanceUnit.mi
     val fahr = UnitSettings.current.temperature.convert(0.0) > 1.0
+    val inches = UnitSettings.current.precipitation == PrecipitationUnit.inches
+    val windUnit = UnitSettings.current.wind
     AndroidView(modifier = modifier, factory = { ctx ->
         WebView(ctx).apply {
             settings.javaScriptEnabled = true
@@ -119,7 +143,7 @@ private fun RadarWebView(center: Coordinate, card: Boolean, modifier: Modifier, 
                 }
             }
             setBackgroundColor(android.graphics.Color.parseColor("#1b2636"))
-            val html = radarHtml(center, twelve, miles, fahr, card, radarCovers(center))
+            val html = radarHtml(center, twelve, miles, fahr, inches, windUnit, zoneId, card, radarCovers(center))
             // Load once the view has its real size: a map started at 0×0 draws no tiles.
             var loaded = false
             fun loadIfSized() {
@@ -134,11 +158,13 @@ private fun RadarWebView(center: Coordinate, card: Boolean, modifier: Modifier, 
         if (latest != null && view.tag != latest) {
             view.tag = latest
             view.evaluateJavascript("if(window.setLatest)setLatest($latest)", null)
+        } else if (refreshKey > 0) {
+            view.evaluateJavascript("if(window.load)load()", null)
         }
     })
 }
 
-private fun radarHtml(c: Coordinate, twelve: Boolean, miles: Boolean, fahr: Boolean, card: Boolean, covered: Boolean) = """
+private fun radarHtml(c: Coordinate, twelve: Boolean, miles: Boolean, fahr: Boolean, inches: Boolean, windUnit: WindUnit, zoneId: String, card: Boolean, covered: Boolean) = """
 <!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -181,11 +207,11 @@ private fun radarHtml(c: Coordinate, twelve: Boolean, miles: Boolean, fahr: Bool
 <div id="bottom" class="bar">
  <div id="chips"></div>
  <div id="key"><span>Light</span><span class="ramp"></span><span>Heavy</span><span id="bolt">⚡ Lightning, last 10 min</span></div>
- <div class="row"><button id="play">❚❚</button><input id="slider" type="range" min="0" max="9" step="1">
+ <div class="row"><button id="play" aria-label="Play or pause radar">❚❚</button><input id="slider" aria-label="Radar time frame" type="range" min="0" max="9" step="1">
  <div id="time"></div></div></div>
 <div id="legend" class="bar"><span id="credit"></span><img id="legimg"></div>
 <script>
-var twelve=$twelve, miles=$miles, fahr=$fahr, card=$card, covered=$covered;
+var twelve=$twelve, miles=$miles, fahr=$fahr, inches=$inches, windUnit="${windUnit.label}", windScale=${windUnit.convert(1.0)}, zoneId="${zoneId.replace("\"", "")}", card=$card, covered=$covered;
 var here=[${fmt(c.latitude)},${fmt(c.longitude)}];
 function pref(k,d){try{var v=localStorage.getItem('radar.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}}
 function save(k,v){try{localStorage.setItem('radar.'+k,JSON.stringify(v))}catch(e){}}
@@ -209,8 +235,7 @@ if(card){['top','bottom','me'].forEach(function(id){document.getElementById(id).
 else document.getElementById('badge').style.display='none';
 if(!covered)document.getElementById('top').style.display='none';
 document.getElementById('me').style.top=covered?'72px':'12px';
-function fmtTime(d){var h=d.getHours(),m=('0'+d.getMinutes()).slice(-2);
- if(!twelve)return ('0'+h).slice(-2)+':'+m; var ap=h<12?'am':'pm';h=h%12||12;return h+':'+m+' '+ap;}
+function fmtTime(d){try{return new Intl.DateTimeFormat('en-US',{timeZone:zoneId,hour:twelve?'numeric':'2-digit',minute:'2-digit',hour12:twelve}).format(d).toLowerCase();}catch(e){var h=d.getHours(),m=('0'+d.getMinutes()).slice(-2);if(!twelve)return ('0'+h).slice(-2)+':'+m;var ap=h<12?'am':'pm';h=h%12||12;return h+':'+m+' '+ap;}}
 // GeoMet publishes a frame every 6 minutes, a few minutes late, and keeps three hours.
 // Three hours shows every second frame so the loop stays short.
 // latestKnown: GeoMet's newest published frame (sent in from the app), so a late radar's loop
@@ -292,8 +317,8 @@ function drawStations(list){
   var t=Math.round(fahr?(st.temperature*9/5+32):st.temperature)+'°';
   var tip='<b>'+t+'</b>';
   if(st.humidity!=null)tip+=' · '+Math.round(st.humidity)+'% RH';
-  if(st.rain_60min!=null&&st.rain_60min>0)tip+=' · '+st.rain_60min.toFixed(1)+' mm/h';
-  if(st.wind_strength!=null&&st.wind_strength>0)tip+=' · '+Math.round(st.wind_strength)+' km/h';
+  if(st.rain_60min!=null&&st.rain_60min>0)tip+=' · '+(inches?((st.rain_60min/25.4).toFixed(2)+' in/h'):(st.rain_60min.toFixed(1)+' mm/h'));
+  if(st.wind_strength!=null&&st.wind_strength>0)tip+=' · '+Math.round(st.wind_strength*windScale)+' '+windUnit;
   if(st.source){tip+='<br><small>'+(st.source==='wunderground'?'WU':st.source==='netatmo'?'Netatmo':st.source.toUpperCase());if(st.observed!=null){var m=Math.max(0,Math.round((nowSec-st.observed)/60));tip+=' · '+(m<2?'just now':m+'m ago');}tip+='</small>';}
   var mk=L.marker([st.lat,st.lon],{icon:L.divIcon({className:'',html:'<span class="pws">'+t+'</span>',iconSize:null,iconAnchor:[16,10]})});
   mk.bindPopup(tip);ms.push(mk);

@@ -153,12 +153,12 @@ data class Observation(
         /** Stations closer than this stand in for the user's own spot. */
         const val localRadiusKm = 10.0
         /** Farther than this, a station's reading isn't used for the temperature at all. */
-        const val neighbourMaxKm = 40.0
+        const val neighbourMaxKm = 80.0
         /** Tiered airport radius for regional convective/freezing present-weather codes. */
         const val skyFallbackMaxKm = 75.0
         /** Shares fitted at ~90 airports worldwide, held out by region (tools/score_neighbours.py). */
-        val neighbourShares = listOf(0.55, 0.45, 0.35)
-        val neighbourIdwShares = listOf(0.75, 0.55, 0.40)
+        val neighbourShares = listOf(0.60, 0.40, 0.35, 0.25)
+        val neighbourIdwShares = listOf(0.75, 0.55, 0.40, 0.25)
         const val neighbourMaxGap = 6.0
         const val neighbourFadeHours = 12.0
 
@@ -167,7 +167,8 @@ data class Observation(
             d < localRadiusKm -> 0.0
             d < 20 -> neighbourShares[0]
             d < 35 -> neighbourShares[1]
-            d <= neighbourMaxKm -> neighbourShares[2]
+            d < 50 -> neighbourShares[2]
+            d <= neighbourMaxKm -> neighbourShares[3]
             else -> 0.0
         }
 
@@ -175,7 +176,8 @@ data class Observation(
             d < localRadiusKm -> 0.0
             d < 20 -> neighbourIdwShares[0]
             d < 35 -> neighbourIdwShares[1]
-            d <= neighbourMaxKm -> neighbourIdwShares[2]
+            d < 50 -> neighbourIdwShares[2]
+            d <= neighbourMaxKm -> neighbourIdwShares[3]
             else -> 0.0
         }
         const val drizzleReachKm = 40.0

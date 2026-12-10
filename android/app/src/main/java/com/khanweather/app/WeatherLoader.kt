@@ -788,13 +788,13 @@ object WeatherLoader {
         fun banners(): List<Banner> {
             val out = mutableListOf<Banner>()
             lightning?.takeIf { it.count > 0 }?.let { l ->
-                val dist = l.distance_km?.let { "${it.roundToInt()} km" } ?: "nearby"
+                val dist = l.distance_km?.let { WeatherFormat.roughDistance(it) } ?: "nearby"
                 val dir = l.bearing?.let { " $it" } ?: ""
                 val plural = if (l.count == 1) "" else "s"
                 out += Banner("lightning", "lightning", "Lightning $dist$dir (${l.count} recent strike$plural).")
             }
             hail?.let { h ->
-                val dist = h.distance_km?.let { "${it.roundToInt()} km" } ?: "nearby"
+                val dist = h.distance_km?.let { WeatherFormat.roughDistance(it) } ?: "nearby"
                 val dir = h.bearing?.let { " $it" } ?: ""
                 val size = if ((h.max_size_mm ?: 0.0) > 0.0) " (up to ${h.max_size_mm!!.roundToInt()} mm)" else ""
                 out += Banner("hail", "hail", "Hail threat $dist$dir$size.")

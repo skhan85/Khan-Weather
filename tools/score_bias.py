@@ -22,20 +22,17 @@ import score_models as sm  # noqa: E402
 TZ = ZoneInfo("America/Toronto")
 MILTON = (43.5183, -79.8774)
 
-# ModelBlend.byDay, keyed by Open-Meteo model id.
-BY_DAY = [
-    {"gfs_hrrr": 0.45, "gfs_seamless": 0.32, "icon_seamless": 0.12, "ukmo_seamless": 0.08, "ecmwf_ifs025": 0.03},
-    {"ecmwf_aifs025_single": 0.28, "icon_seamless": 0.22, "ukmo_seamless": 0.185, "gem_hrdps_continental": 0.12,
-     "gem_seamless": 0.10, "ecmwf_ifs025": 0.04, "gfs_hrrr": 0.025, "gfs_seamless": 0.025},
-    {"ecmwf_aifs025_single": 0.35, "gfs_seamless": 0.23, "icon_seamless": 0.18, "ukmo_seamless": 0.125,
-     "ecmwf_ifs025": 0.075, "gem_seamless": 0.04},
-    {"ecmwf_aifs025_single": 0.43, "gfs_seamless": 0.235, "ukmo_seamless": 0.11, "icon_seamless": 0.095,
-     "ecmwf_ifs025": 0.085, "gem_seamless": 0.045},
-    {"ecmwf_aifs025_single": 0.47, "gfs_seamless": 0.23, "ukmo_seamless": 0.125, "ecmwf_ifs025": 0.075,
-     "icon_seamless": 0.07, "gem_seamless": 0.03},
-    {"ecmwf_aifs025_single": 0.49, "ecmwf_ifs025": 0.165, "gfs_seamless": 0.15, "ukmo_seamless": 0.08,
-     "icon_seamless": 0.06, "gem_seamless": 0.055},
-]
+# ModelBlend.byDay for na_east loaded from blend-regions.json, keyed by Open-Meteo model id.
+_OM_FOR = {
+    "canada": "gem_seamless", "canadaHighRes": "gem_hrdps_continental", "us": "gfs_seamless",
+    "usHighRes": "gfs_hrrr", "usBlend": "ncep_nbm_conus", "europe": "ecmwf_ifs025",
+    "europeHighRes": "ecmwf_ifs", "europeAI": "ecmwf_aifs025_single",
+    "germany": "icon_seamless", "uk": "ukmo_seamless",
+}
+_REG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Packages", "WeatherCore", "blend-regions.json")
+with open(_REG_PATH) as _f:
+    _NA_BY_DAY = next(r for r in json.load(_f)["regions"] if r["id"] == "na_east")["byDay"]
+BY_DAY = [{_OM_FOR[k]: v for k, v in row.items() if k in _OM_FOR and v > 0} for row in _NA_BY_DAY]
 CONSENSUS = ["gem_seamless", "gfs_seamless", "ecmwf_ifs025", "icon_seamless", "ukmo_seamless",
              "ecmwf_aifs025_single", "gem_hrdps_continental"]
 

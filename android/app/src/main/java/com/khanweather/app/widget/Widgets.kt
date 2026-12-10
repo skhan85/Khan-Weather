@@ -49,7 +49,9 @@ object Widgets {
     fun load(context: Context): WidgetData? {
         Prefs.init(context)
         val s = SnapshotStore.load(context, null, 24 * 3600.0) ?: return null
-        return WidgetData(s.forecast.rolledForward(), s.placeName, s.alerts.firstOrNull())
+        val now = nowEpoch()
+        val activeAlert = s.alerts.firstOrNull { (it.expiresAt ?: it.eventEndsAt ?: Double.POSITIVE_INFINITY) > now }
+        return WidgetData(s.forecast.rolledForward(), s.placeName, activeAlert)
     }
 
     fun sky(condition: WeatherCondition, isDay: Boolean): Bitmap {
@@ -62,7 +64,8 @@ object Widgets {
         return bmp
     }
 
-    fun icon(condition: WeatherCondition, isDay: Boolean, px: Int = 96) = WeatherIcons.bitmap(condition, isDay, px)
+    fun icon(condition: WeatherCondition, isDay: Boolean, px: Int = 96, heavy: Boolean = false, mixed: Boolean = false) =
+        WeatherIcons.bitmap(condition, isDay, px, heavy, mixed)
 }
 
 private val white = ColorProvider(Color.White)
@@ -88,22 +91,25 @@ private fun WidgetFrame(data: WidgetData?, content: @Composable (WidgetData) -> 
 }
 
 @Composable
-private fun Icon(condition: WeatherCondition, isDay: Boolean, size: Int) {
-    Image(ImageProvider(Widgets.icon(condition, isDay)), condition.description, GlanceModifier.size(size.dp))
+private fun Icon(condition: WeatherCondition, isDay: Boolean, size: Int, heavy: Boolean = false, mixed: Boolean = false) {
+    Image(ImageProvider(Widgets.icon(condition, isDay, heavy = heavy, mixed = mixed)), condition.description, GlanceModifier.size(size.dp))
 }
 
 @Composable
 private fun Header(d: WidgetData, big: Int = 42) {
     val c = d.forecast.current
     val today = d.forecast.displayDay()
+    val feelsFirst = Prefs.feelsLikeFirst
+    val bigTemp = if (feelsFirst) c.feelsLike else c.temperature
+    val subTemp = if (feelsFirst) "Actual ${WeatherFormat.temperature(c.temperature)}" else "Feels ${WeatherFormat.temperature(c.feelsLike)}"
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Column(GlanceModifier.defaultWeight()) {
             Text(d.placeName ?: "Current location", style = ts(14.sp, FontWeight.Bold), maxLines = 1)
-            Text(WeatherFormat.temperature(c.temperature), style = ts(big.sp, FontWeight.Bold), maxLines = 1)
+            Text(WeatherFormat.temperature(bigTemp), style = ts(big.sp, FontWeight.Bold), maxLines = 1)
         }
         Icon(c.condition, c.isDay, 40)
     }
-    Text("Feels ${WeatherFormat.temperature(c.feelsLike)} · " + (d.forecast.nowcast()?.shortText ?: (d.forecast.observation?.conditionText ?: c.condition.description)),
+    Text("$subTemp · " + (d.forecast.nowcast()?.shortText ?: (d.forecast.observation?.conditionText ?: c.condition.description)),
         style = ts(12.sp, FontWeight.Bold, dim), maxLines = 1)
     val alert = d.alert
     if (alert != null) Text("⚠ ${alert.title}", style = ts(12.sp, FontWeight.Bold, gold), maxLines = 1)
@@ -140,7 +146,7 @@ fun HourlyContent(data: WidgetData?) {
                         d.forecast.hoursStartingNow(count = 7).drop(1).forEach { h ->
                             Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(TimeText.hour(h.time, zone), style = ts(11.sp, FontWeight.Medium, dim), maxLines = 1)
-                                Icon(h.condition, h.isDay, 22)
+                                Icon(h.condition, h.isDay, 22, mixed = h.isMixedPrecipitation)
                                 Text(WeatherFormat.temperature(h.temperature), style = ts(13.sp, FontWeight.Bold))
                                 val p = h.precipitationProbability
                                 Text(if (p != null && p >= 10) WeatherFormat.percent(p) else " ", style = ts(10.sp, FontWeight.Bold, ColorProvider(ChanceBlue)))
@@ -170,7 +176,7 @@ fun DailyContent(data: WidgetData?) {
                         Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(if (i == 0) "Today" else TimeText.weekdayShort(day.date, zone),
                                 style = ts(14.sp, FontWeight.Bold, if (i == 0) gold else white), modifier = GlanceModifier.width(58.dp))
-                            Icon(day.condition, true, 24)
+                            Icon(day.condition, true, 24, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
                             val p = day.precipitationProbability
                             Text(if (p != null && p >= 10) WeatherFormat.percent(p) else "", style = ts(11.sp, FontWeight.Bold, ColorProvider(ChanceBlue)),
                                 modifier = GlanceModifier.width(40.dp).padding(start = 6.dp))

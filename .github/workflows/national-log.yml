@@ -3,7 +3,7 @@ name: National forecast log
 # Snapshots of free national forecasts that keep no public archive (NWS, MET Norway, DWD MOSMIX,
 # Met Office when MET_OFFICE_KEY is set, BoM and KMA via Open-Meteo) next to the blend's own
 # models, at ~50 airports worldwide (tools/log_national.py). Saved to the national-log branch
-# and scored later by tools/score_national_forward.py. GitHub runs schedules irregularly
+# and scored alongside tools/score_national.py. GitHub runs schedules irregularly
 # (here often every few hours); that's fine, each snapshot is scored on its own.
 
 on:
@@ -11,7 +11,6 @@ on:
     - cron: "23 */2 * * *"
   workflow_dispatch:
   push:
-    branches-ignore: [main]
     paths:
       - tools/log_national.py
       - .github/workflows/national-log.yml

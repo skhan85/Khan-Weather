@@ -18,14 +18,20 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: tools/verify-cache
           key: verify-cache-${{ github.run_id }}
           restore-keys: verify-cache-
       - name: Score
+        timeout-minutes: 105
         working-directory: tools
         run: python3 score_ptype.py | tee ptype-report.txt
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: tools/verify-cache
+          key: verify-cache-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

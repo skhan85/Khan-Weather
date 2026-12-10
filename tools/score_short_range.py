@@ -53,12 +53,16 @@ CYCLES = {
     "knmi_seamless": [(1, 2), (6, 3)],
     "dmi_seamless": [(3, 3), (6, 4)],
     "metno_seamless": [(1, 2), (6, 3)],
+    "jma_seamless": [(6, 5)],
 }
 CORE = ["gem_seamless", "gfs_seamless", "ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "ukmo_seamless"]
 NA = ["gem_hrdps_continental", "gfs_hrrr", "ncep_nbm_conus", "ecmwf_ifs"]
-EXTRAS = {"europe": ["meteofrance_seamless", "knmi_seamless", "dmi_seamless", "metno_seamless", "ecmwf_ifs"]}
+EXTRAS = {
+    "europe": ["meteofrance_seamless", "knmi_seamless", "dmi_seamless", "metno_seamless", "ecmwf_ifs"],
+    "east_asia": ["jma_seamless", "ecmwf_ifs"],
+}
 DEFAULT_EXTRAS = ["ecmwf_ifs"]
-ALL = CORE + NA + ["meteofrance_seamless", "knmi_seamless", "dmi_seamless", "metno_seamless"]
+ALL = CORE + NA + ["meteofrance_seamless", "knmi_seamless", "dmi_seamless", "metno_seamless", "jma_seamless"]
 NAMES = dict(sr.NAMES, metno_seamless="norway")
 IDS = {v: k for k, v in NAMES.items()}
 

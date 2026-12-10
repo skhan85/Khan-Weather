@@ -49,5 +49,5 @@ fun partCondition(hours: List<HourlyForecast>): WeatherCondition {
     val likely = hours.any { (it.precipitationProbability ?: 0.0) >= Forecast.headlineChance && it.condition.isPrecipitation }
     if ((maxChance ?: 100.0) >= 30.0 && wet.isNotEmpty() && (likely || wet.size >= 2)) return Forecast.mostCommon(wet.map { it.condition })!!
     return Forecast.mostCommon(hours.filter { !it.condition.isWetOrStorm }.map { it.condition })
-        ?: if ((maxChance ?: 100.0) < 30.0) WeatherCondition.overcast else hours[0].condition
+        ?: hours[0].condition
 }

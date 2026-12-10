@@ -76,7 +76,9 @@ object ModelBlend {
      * of the relay's diurnal bias for the spot (both are measured against the same uncorrected blend).
      */
     fun setLearned(learned: LearnedCorrections, coordinate: Coordinate) {
-        learnedMap = learnedMap + (spotKey(coordinate) to learned)
+        synchronized(this) {
+            learnedMap = learnedMap + (spotKey(coordinate) to learned)
+        }
     }
 
     fun learned(coordinate: Coordinate): LearnedCorrections? = learnedMap[spotKey(coordinate)]
@@ -123,15 +125,19 @@ object ModelBlend {
         val parsed = parseWeights(raw)
         if (parsed.isEmpty()) return
         val key = coordinate?.let(::gridKey) ?: "default"
-        regional = regional + (key to parsed)
-        day1?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (key to it) }
-        day3?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (key to it) }
+        synchronized(this) {
+            regional = regional + (key to parsed)
+            day1?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay1 = regionalDay1 + (key to it) }
+            day3?.let(::parseWeights)?.takeIf { it.isNotEmpty() }?.let { regionalDay3 = regionalDay3 + (key to it) }
+        }
     }
 
     /** Registers the true ground elevation (m) for a spot so model-grid DEM offsets can be removed. */
     fun setTargetElevation(meters: Double, coordinate: Coordinate) {
         if (!meters.isFinite()) return
-        targetElevationMap = targetElevationMap + (spotKey(coordinate) to meters)
+        synchronized(this) {
+            targetElevationMap = targetElevationMap + (spotKey(coordinate) to meters)
+        }
     }
 
     fun targetElevation(coordinate: Coordinate): Double? = targetElevationMap[spotKey(coordinate)]
@@ -153,7 +159,9 @@ object ModelBlend {
     fun setDiurnalBias(bias3h: List<Double>, coordinate: Coordinate? = null) {
         if (bias3h.size != 8 || !bias3h.all { it.isFinite() }) return
         val key = coordinate?.let(::spotKey) ?: "default"
-        diurnalBiasMap = diurnalBiasMap + (key to bias3h.toList())
+        synchronized(this) {
+            diurnalBiasMap = diurnalBiasMap + (key to bias3h.toList())
+        }
     }
 
     fun liveShare(leadHours: Double, observedTemperature: Double?, currentModelTemps: Map<WeatherModel, Double>?): Double {

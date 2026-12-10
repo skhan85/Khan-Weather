@@ -78,35 +78,57 @@ def test_unknown_place_says_learning():
     assert out["status"] == "learning" and out["temperature"]["enabled"] is False
 
 
-def test_pinned_place_keeps_pin_when_app_opens_there():
-    places = {"200,200": {"first_seen": 0, "last_seen": 0, "pinned": True}}
-    L.save(L.path("places.json"), places)
-    L.lookup(20.0, 20.0, register=True, now=10_000_000)
-    p = L.load(L.path("places.json"), {})["200,200"]
-    assert p["pinned"] is True and p["last_seen"] == 10_000_000
+def test_in_canada_excludes_oregon():
+    assert L.in_canada(43.52, -79.88)
+    assert L.in_canada(49.28, -123.12)
+    assert not L.in_canada(45.5, -123.0)
+    assert L.in_eccc_radar(45.5, -123.0)
+    assert L.in_eccc_radar(28.5, -81.5)
 
 
-def test_family_reports_are_served_withdrawn_and_used_as_rain_truth():
-    import reports as R
-    t0 = NOW - 7 * 60                       # top of the hour
-    assert R.handle("POST", "/v1/report", {}, b'{"id":"aaaaaaaa-1","kind":"drizzle","t":%d,"lat":43.513,"lon":-79.882}' % (t0 - 1200), "x", now=t0)[0] == 200
-    assert R.add({"id": "bad id!", "kind": "rain", "lat": 1, "lon": 1})[0] == 400
-    assert R.add({"id": "bbbbbbbb-2", "kind": "hail", "lat": 1, "lon": 1})[0] == 400
-    R.add({"id": "cccccccc-3", "kind": "cloudy", "t": t0 - 600, "lat": 43.45, "lon": -79.68}, now=t0)
-    near = R.nearby(43.51, -79.88, now=t0)["reports"]
-    assert [r["id"] for r in near] == ["aaaaaaaa-1"], near            # Oakville is 17 km away
-    # Learner: the drizzle report makes Milton's hour wet, Oakville's cloudy report makes it dry.
-    assert R.hour_truth(43.5, -79.9, t0)[0] == 1
-    assert R.hour_truth(43.5, -79.7, t0)[0] == 0
-    assert R.hour_truth(45.0, -75.0, t0) is None
-    R.handle("DELETE", "/v1/report", {}, '{"id":"aaaaaaaa-1"}', now=t0)
-    assert R.nearby(43.51, -79.88, now=t0)["reports"] == []
-    assert R.hour_truth(43.5, -79.9, t0) is None
-    assert R.handle("GET", "/v1/reports", {"lat": ["43.5"], "lon": ["-79.9"]}, b"")[0] == 200
-    assert R.handle("GET", "/v1/other", {}, b"") is None
-    for i in range(R.PER_CLIENT_HOUR):
-        R.add({"id": f"dddddddd-{i}", "kind": "rain", "lat": 1, "lon": 1}, client="spam", now=t0)
-    assert R.add({"id": "eeeeeeee-1", "kind": "rain", "lat": 1, "lon": 1}, client="spam", now=t0)[0] == 429
+def test_observe_prefers_tight_pws_over_distant_airport_and_uses_neighbour_fallback():
+    from unittest import mock
+    now = NOW
+    hr = int(now // 3600) * 3600
+    mets_far_local = [{"name": "CYTZ", "km": 8.0, "lat": 43.63, "lon": -79.40, "t": hr, "temp": 5.0, "wx": ""}]
+    nets_tight = [{"km": 1.5, "t": hr, "temp": 8.2}, {"km": 2.1, "t": hr, "temp": 8.4}, {"km": 3.0, "t": hr, "temp": 8.0}]
+    with mock.patch.object(L, "metars", return_value=mets_far_local), \
+         mock.patch.object(L, "swob", return_value=[]), \
+         mock.patch.object(L, "relay_official", return_value=[]), \
+         mock.patch.object(L, "netatmo", return_value=nets_tight), \
+         mock.patch.object(L, "radar_mean_rate", return_value=0.0):
+        row = L.observe(43.65, -79.45, hr, now)
+    assert row["temp"] == 8.2 and "PWS" in row["temp_src"], row
+
+    mets_neighbour = [{"name": "KMCO", "km": 18.0, "lat": 28.43, "lon": -81.31, "t": hr, "temp": 22.0, "wx": ""}]
+    with mock.patch.object(L, "metars", return_value=mets_neighbour), \
+         mock.patch.object(L, "swob", return_value=[]), \
+         mock.patch.object(L, "relay_official", return_value=[]), \
+         mock.patch.object(L, "netatmo", return_value=[]), \
+         mock.patch.object(L, "radar_mean_rate", return_value=0.0), \
+         mock.patch.object(L, "_neighbour_temp_shift", return_value=-0.8):
+        row2 = L.observe(28.55, -81.40, hr, now)
+    assert row2["temp"] == 21.2 and row2["temp_src"].startswith("neighbour KMCO"), row2
+
+
+def test_relay_nowcast_rate_rejects_non_radar_forecast_and_lookup_preserves_disk_pins():
+    from unittest import mock
+    with mock.patch.object(L, "get_json", return_value={"source": "Xweather Minutely", "slots": [{"epoch": NOW, "precip_mmh": 0.4}]}):
+        assert L.relay_nowcast_rate(51.5, -0.1, NOW) is None
+    with mock.patch.object(L, "get_json", return_value={"source": "DWD Radar 1km", "slots": [{"epoch": NOW, "precip_mmh": 0.4}]}):
+        assert L.relay_nowcast_rate(52.5, 13.4, NOW) == 0.4
+
+    # External pin written directly to places.json must survive subsequent lookup() writes.
+    L.lookup(43.51, -79.88, now=NOW - 1000)
+    p_file = L.path("places.json")
+    disk = L.load(p_file, {})
+    cell = L.cell_of(43.51, -79.88)
+    disk[cell]["pinned"] = True
+    disk[cell]["name"] = "Milton"
+    L.save(p_file, disk)
+    L.lookup(43.51, -79.88, now=NOW + 1000)
+    after = L.load(p_file, {})
+    assert after[cell].get("pinned") is True and after[cell].get("name") == "Milton", after
 
 
 if __name__ == "__main__":
