@@ -26,6 +26,7 @@ wet; recall the share of wet candidate hours it catches. There's no radar archiv
 """
 import csv, io, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 CACHE = "verify-cache"
@@ -36,6 +37,15 @@ MODELS = ["gem_seamless", "gfs_seamless", "ecmwf_ifs025", "icon_seamless", "ukmo
 WET_MM = 0.2          # ModelBlend.wetHourMm
 NEAR_KM = 40          # Observation.drizzleReachKm
 RH_LEVELS = [85, 88, 90, 93, 95]
+# Open-Meteo's historical-forecast archive is slow from GitHub's runners: about one TLS handshake in
+# five times out. With a 60-second timeout and an empty cache (GitHub drops a cache that goes 7 days
+# unused) that alone took 3 h 40 min on 11 Dec, past the step's limit, so nothing was scored. A
+# handshake now gives up after OPEN_METEO_TIMEOUT seconds, three downloads run at once, and new
+# downloads stop after DZ_FETCH_MINUTES: the airports fetched so far are scored, and the cache
+# (saved even when the step fails) lets the next run carry on where this one stopped.
+OPEN_METEO_TIMEOUT = 20
+FETCH_THREADS = 3
+FETCH_MINUTES = float(os.environ.get("DZ_FETCH_MINUTES", "170"))
 SHARE_LEVELS = [0.34, 0.5, 0.67]
 
 # Clusters of airports a few tens of km apart, in places where drizzle and light rain are common.
@@ -75,7 +85,7 @@ def fetch(url, name, kind="json"):
             if "open-meteo" in url:
                 time.sleep(1.0)
             req = urllib.request.Request(url, headers={"User-Agent": "khan-weather-verify"})
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=OPEN_METEO_TIMEOUT if "open-meteo" in url else 60) as r:
                 body = r.read().decode()
             with open(path, "w") as f:
                 f.write(body)
@@ -88,7 +98,7 @@ def fetch(url, name, kind="json"):
             time.sleep(60 * (attempt + 1) if e.code == 429 else 10 * (attempt + 1))
         except Exception as e:
             print("  retry", attempt, name, e, file=sys.stderr, flush=True)
-            time.sleep(10 * (attempt + 1))
+            time.sleep(5 * (attempt + 1))
     return None
 
 
@@ -144,15 +154,25 @@ def months():
         a = b + timedelta(days=1)
 
 
+def model_cached(tag):
+    return all(os.path.exists(os.path.join(CACHE, f"dz-hf-{tag}-{a}.json")) for a, _ in months())
+
+
 def model_precip(lat, lon, tag):
     """{hour: {model: mm}} from the historical forecast archive."""
     out = defaultdict(dict)
-    for a, b in months():
+
+    def load(span):
+        a, b = span
         q = {"latitude": round(lat, 3), "longitude": round(lon, 3), "hourly": "precipitation",
              "models": ",".join(MODELS), "timezone": "GMT",
              "start_date": a.isoformat(), "end_date": b.isoformat()}
         url = "https://historical-forecast-api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)
-        d = fetch(url, f"dz-hf-{tag}-{a}.json")
+        return fetch(url, f"dz-hf-{tag}-{a}.json")
+
+    with ThreadPoolExecutor(FETCH_THREADS) as pool:
+        monthly = list(pool.map(load, list(months())))
+    for d in monthly:
         if not d:
             continue
         h = d.get("hourly", {})
@@ -194,8 +214,17 @@ def main():
                 print(f"  {icao}: {len(o)} hours, skipped", file=sys.stderr)
     print(f"{len(obs)} airports with METARs, {START}..{END}", flush=True)
     models = {}
-    for icao, (lat, lon) in pos.items():
+    t_stop = time.time() + 60 * FETCH_MINUTES
+    for n, (icao, (lat, lon)) in enumerate(pos.items()):
+        if time.time() > t_stop and not model_cached(icao):
+            continue
         models[icao] = model_precip(lat, lon, icao)
+        print(f"  {n + 1}/{len(pos)} {icao}: {len(models[icao])} model hours", file=sys.stderr, flush=True)
+    # An airport without model data isn't scored itself, but its METARs still count as a neighbour's.
+    left = [icao for icao in pos if icao not in models]
+    if left:
+        print(f"PARTIAL: model downloads stopped after {FETCH_MINUTES:.0f} min; {len(models)} airports scored, "
+              f"{len(left)} left for the next run ({' '.join(left)})", flush=True)
 
     # tallies[rh][clue] ; base[rh] = (candidate hours, wet, drizzle)
     tallies = defaultdict(lambda: defaultdict(Tally))
@@ -204,7 +233,7 @@ def main():
     base_cluster = defaultdict(lambda: [0, 0])
     for cname, ids in CLUSTERS.items():
         for icao in ids:
-            if icao not in obs:
+            if icao not in models:
                 continue
             nbrs = [n for n in ids if n != icao and n in obs and km(pos[icao], pos[n]) <= NEAR_KM]
             for hour, o in obs[icao].items():
@@ -242,7 +271,7 @@ def main():
     dist = defaultdict(lambda: [0, 0, 0, 0])
     for cname, ids in CLUSTERS.items():
         for icao in ids:
-            if icao not in obs:
+            if icao not in models:
                 continue
             for n in ids:
                 if n == icao or n not in obs:
@@ -274,7 +303,7 @@ def main():
     var = defaultdict(lambda: [0, 0])
     for cname, ids in CLUSTERS.items():
         for icao in ids:
-            if icao not in obs:
+            if icao not in models:
                 continue
             nb25 = [n for n in ids if n != icao and n in obs and km(pos[icao], pos[n]) < 25]
             for hour, o in obs[icao].items():
@@ -310,7 +339,7 @@ def main():
     due = defaultdict(lambda: [0, 0])
     for cname, ids in CLUSTERS.items():
         for icao in ids:
-            if icao not in obs:
+            if icao not in models:
                 continue
             for hour, o in obs[icao].items():
                 if not (-3 < o["t"] < 15) or not o["cloudy"] or o["rh"] < 90:
@@ -342,7 +371,7 @@ def main():
     grid = defaultdict(lambda: [0, 0])
     for cname, ids in CLUSTERS.items():
         for icao in ids:
-            if icao not in obs:
+            if icao not in models:
                 continue
             nb40 = [n for n in ids if n != icao and n in obs and km(pos[icao], pos[n]) <= NEAR_KM]
             for hour, o in obs[icao].items():
