@@ -66,6 +66,23 @@ object Widgets {
 
     fun icon(condition: WeatherCondition, isDay: Boolean, px: Int = 96, heavy: Boolean = false, mixed: Boolean = false) =
         WeatherIcons.bitmap(condition, isDay, px, heavy, mixed)
+
+    /** The day's low-to-high bar against the week's range, like the iPhone widget's temperature bars. */
+    fun rangeBar(low: Double, high: Double, weekLow: Double, weekHigh: Double, w: Int = 240, h: Int = 14): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val r = h / 2f
+        val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.White.copy(alpha = 0.22f).toArgb() }
+        canvas.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), r, r, track)
+        val span = maxOf(weekHigh - weekLow, 1.0)
+        val x0 = (((low - weekLow) / span) * w).toFloat().coerceIn(0f, w - h.toFloat())
+        val x1 = (((high - weekLow) / span) * w).toFloat().coerceIn(x0 + h, w.toFloat())
+        val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(x0, 0f, x1, 0f, ChanceBlue.toArgb(), Gold.toArgb(), Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(x0, 0f, x1, h.toFloat(), r, r, bar)
+        return bmp
+    }
 }
 
 private val white = ColorProvider(Color.White)
@@ -141,23 +158,29 @@ fun HourlyContent(data: WidgetData?) {
                 Column(GlanceModifier.fillMaxSize()) {
                     Header(d, 34)
                     Spacer(GlanceModifier.height(6.dp))
-                    val zone = d.forecast.timeZoneIdentifier
-                    Row(GlanceModifier.fillMaxWidth()) {
-                        d.forecast.hoursStartingNow(count = 7).drop(1).forEach { h ->
-                            Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(TimeText.hour(h.time, zone), style = ts(11.sp, FontWeight.Medium, dim), maxLines = 1)
-                                Icon(h.condition, h.isDay, 22, mixed = h.isMixedPrecipitation)
-                                Text(WeatherFormat.temperature(h.temperature), style = ts(13.sp, FontWeight.Bold))
-                                val p = h.precipitationProbability
-                                Text(if (p != null && p >= 10) WeatherFormat.percent(p) else " ", style = ts(10.sp, FontWeight.Bold, ColorProvider(ChanceBlue)))
-                            }
-                        }
-                    }
+                    HoursRow(d)
                 }
             }
 }
 
-/** Large: the summary and the next five days. */
+/** The next six hours: time, sky, temperature and chance of rain. */
+@Composable
+private fun HoursRow(d: WidgetData) {
+    val zone = d.forecast.timeZoneIdentifier
+    Row(GlanceModifier.fillMaxWidth()) {
+        d.forecast.hoursStartingNow(count = 7).drop(1).forEach { h ->
+            Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(TimeText.hour(h.time, zone), style = ts(11.sp, FontWeight.Medium, dim), maxLines = 1)
+                Icon(h.condition, h.isDay, 22, mixed = h.isMixedPrecipitation)
+                Text(WeatherFormat.temperature(h.temperature), style = ts(13.sp, FontWeight.Bold))
+                val p = h.precipitationProbability
+                Text(if (p != null && p >= 10) WeatherFormat.percent(p) else " ", style = ts(10.sp, FontWeight.Bold, ColorProvider(ChanceBlue)))
+            }
+        }
+    }
+}
+
+/** Large: the summary, the next six hours and the next five days with their temperature bars, as on iPhone. */
 class DailyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = Widgets.load(context)
@@ -170,19 +193,25 @@ fun DailyContent(data: WidgetData?) {
             WidgetFrame(data) { d ->
                 Column(GlanceModifier.fillMaxSize()) {
                     Header(d)
-                    Spacer(GlanceModifier.height(8.dp))
+                    Spacer(GlanceModifier.height(6.dp))
+                    HoursRow(d)
+                    Spacer(GlanceModifier.height(6.dp))
                     val zone = d.forecast.timeZoneIdentifier
-                    d.forecast.displayDaily().take(5).forEachIndexed { i, day ->
-                        Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val days = d.forecast.displayDaily().take(5)
+                    val weekLow = days.minOfOrNull { it.low } ?: 0.0
+                    val weekHigh = days.maxOfOrNull { it.high } ?: 0.0
+                    days.forEachIndexed { i, day ->
+                        Row(GlanceModifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(if (i == 0) "Today" else TimeText.weekdayShort(day.date, zone),
-                                style = ts(14.sp, FontWeight.Bold, if (i == 0) gold else white), modifier = GlanceModifier.width(58.dp))
-                            Icon(day.condition, true, 24, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
+                                style = ts(13.sp, FontWeight.Bold, if (i == 0) gold else white), modifier = GlanceModifier.width(50.dp))
+                            Icon(day.condition, true, 22, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
                             val p = day.precipitationProbability
                             Text(if (p != null && p >= 10) WeatherFormat.percent(p) else "", style = ts(11.sp, FontWeight.Bold, ColorProvider(ChanceBlue)),
-                                modifier = GlanceModifier.width(40.dp).padding(start = 6.dp))
-                            Spacer(GlanceModifier.defaultWeight())
-                            Text(WeatherFormat.temperature(day.high), style = ts(14.sp, FontWeight.Bold), modifier = GlanceModifier.width(40.dp))
-                            Text(WeatherFormat.temperature(day.low), style = ts(14.sp, FontWeight.Medium, dim), modifier = GlanceModifier.width(36.dp))
+                                modifier = GlanceModifier.width(36.dp).padding(start = 4.dp))
+                            Text(WeatherFormat.temperature(day.high), style = ts(13.sp, FontWeight.Bold), modifier = GlanceModifier.width(34.dp))
+                            Image(ImageProvider(Widgets.rangeBar(day.low, day.high, weekLow, weekHigh)), "Temperature range",
+                                GlanceModifier.defaultWeight().height(7.dp), contentScale = androidx.glance.layout.ContentScale.FillBounds)
+                            Text(WeatherFormat.temperature(day.low), style = ts(13.sp, FontWeight.Medium, dim), modifier = GlanceModifier.width(34.dp).padding(start = 6.dp))
                         }
                     }
                 }

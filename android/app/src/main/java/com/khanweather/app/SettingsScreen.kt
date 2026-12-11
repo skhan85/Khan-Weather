@@ -42,6 +42,11 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
         Notifier.schedule(context)
     }
     fun openUrl(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    var testMessage by remember { mutableStateOf<String?>(null) }
+    val askBackgroundLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { version++ }
+    fun openAppSettings() = context.startActivity(
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     key(version) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Section("Units", Icons.Filled.Straighten, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
@@ -57,6 +62,7 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 Choice("Distance and visibility", DistanceUnit.entries, Prefs.distanceUnit, { it.label }) { Prefs.distanceUnit = it; changed() }
             }
+            Note("Pick Canadian, US or UK, then change any single unit if you like. Home screen widgets use the same units.")
             Section("Notifications", Icons.Filled.Notifications, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                 SettingSwitch("Severe weather alerts", Prefs.alertNotifications) { Prefs.alertNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 if (Prefs.alertNotifications) {
@@ -66,6 +72,12 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 SettingSwitch("Rain or snow starting soon", Prefs.rainNotifications) { Prefs.rainNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
+                SettingSwitch("Rain countdown on the lock screen", Prefs.rainCountdown) {
+                    Prefs.rainCountdown = it
+                    if (it) ensureNotificationPermission() else androidx.core.app.NotificationManagerCompat.from(context).cancel(5)
+                    changed()
+                }
+                RowDivider()
                 SettingSwitch("Storm heading your way", Prefs.stormNotifications) { Prefs.stormNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
                 SettingSwitch("Frost tonight", Prefs.frostNotifications) { Prefs.frostNotifications = it; if (it) ensureNotificationPermission(); changed() }
@@ -73,32 +85,61 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 SettingSwitch("Morning briefing (7:30 AM)", Prefs.morningBriefing) { Prefs.morningBriefing = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
                 Choice("Rain & storm frequency", listOf("frequent", "standard"), Prefs.notificationFrequency,
-                    { if (it == "standard") "Standard (3 hours)" else "Frequent (1 hour)" }) { Prefs.notificationFrequency = it; changed() }
-                RowDivider()
-                val notifGranted = Build.VERSION.SDK_INT < 33 ||
-                    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    { if (it == "standard") "Standard (3 h cooldown)" else "Frequent (1 h cooldown)" }) { Prefs.notificationFrequency = it; changed() }
+            }
+            Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm and frost heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or a background check runs.")
+            Section("Notification status", Icons.Filled.NotificationsActive, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
+                fun granted(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(context, p) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED
-                Labeled("Notification permission", if (notifGranted) "Allowed" else "Off")
+                val notifGranted = (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) &&
+                    androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+                StatusRow("Notifications allowed", if (notifGranted) "Yes" else "No", notifGranted)
+                RowDivider()
+                val power = context.getSystemService(android.os.PowerManager::class.java)
+                val unrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true
+                StatusRow("Battery use", if (unrestricted) "Unrestricted" else "Optimized (checks may run late)", unrestricted)
+                if (power?.isPowerSaveMode == true) {
+                    RowDivider()
+                    StatusRow("Battery Saver", "On (pauses checks)", false)
+                }
+                RowDivider()
+                val anyLocation = LocationHelper.hasPermission(context)
+                val always = anyLocation && (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                StatusRow("Location access", when { always -> "All the time"; anyLocation -> "While using the app"; else -> "Off" }, always)
                 RowDivider()
                 val lastCheck = Prefs.lastBackgroundCheck?.let { ts ->
                     val mins = maxOf(0, ((nowEpoch() - ts) / 60.0).toInt())
                     val age = if (mins < 2) "just now" else if (mins < 60) "$mins min ago" else "${mins / 60} hr ago"
                     "${TimeText.weekdayTime(ts, java.time.ZoneId.systemDefault().id)} ($age)"
                 } ?: "Not yet"
-                Labeled("Last background check", lastCheck)
+                StatusRow("Last background check", lastCheck, Prefs.lastBackgroundCheck?.let { nowEpoch() - it < 6 * 3600 } ?: false)
                 RowDivider()
                 Text("Send a test notification", style = style(16.sp, FontWeight.SemiBold, ChanceBlue),
                     modifier = Modifier.fillMaxWidth().clickable {
                         if (notifGranted) {
                             Notifier.schedule(context)
                             Notifier.sendTest(context)
+                            testMessage = "Sent. If no banner or sound came, Do Not Disturb or the channel settings may be holding it: swipe down to check, and look under Settings > Apps > Khan Weather > Notifications."
                         } else {
                             pendingTest = true
                             ensureNotificationPermission()
                         }
                     }.padding(vertical = 12.dp))
+                testMessage?.let { Text(it, style = style(13.sp, color = White82), modifier = Modifier.padding(bottom = 8.dp)) }
+                if (anyLocation && !always && Build.VERSION.SDK_INT >= 29) {
+                    RowDivider()
+                    Text("Allow location all the time", style = style(16.sp, FontWeight.SemiBold, ChanceBlue),
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        }.padding(vertical = 12.dp))
+                }
+                if (!notifGranted || !always || !unrestricted) {
+                    RowDivider()
+                    Text("Open Android settings for Khan Weather", style = style(16.sp, FontWeight.SemiBold, ChanceBlue),
+                        modifier = Modifier.fillMaxWidth().clickable { openAppSettings() }.padding(vertical = 12.dp))
+                }
             }
-            Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm and frost heads-ups are for your current location. Khan Weather checks about every 30 minutes in the background.")
+            Note("Khan Weather checks about every 30 minutes in the background, and with location set to All the time, heads-ups follow where the phone is. Rain, frost and morning heads-ups are scheduled ahead whenever the app runs. Battery Saver and battery optimization can delay checks.")
             Section("Main screen", Icons.Filled.Home, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                 Choice("Big number shows", listOf(false, true), Prefs.feelsLikeFirst, { if (it) "Feels like" else "Actual" }) { Prefs.feelsLikeFirst = it; changed() }
                 RowDivider()
@@ -127,11 +168,19 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 val v = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
                 Labeled("Version", v ?: "")
                 RowDivider()
+                val build = runCatching {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toString() else @Suppress("DEPRECATION") info.versionCode.toString()
+                }.getOrNull()
+                Labeled("Build", build ?: "")
+                RowDivider()
                 SourceLink("Forecast and air quality: Open-Meteo.com (CC BY 4.0)") { openUrl("https://open-meteo.com/") }
                 RowDivider()
                 SourceLink("Canada: Environment and Climate Change Canada") { openUrl("https://weather.gc.ca/") }
                 RowDivider()
                 SourceLink("US: National Weather Service") { openUrl("https://www.weather.gov/") }
+                RowDivider()
+                SourceLink("US airport forecasts: NOAA LAMP and MOS via Iowa Environmental Mesonet") { openUrl("https://mesonet.agron.iastate.edu/mos/") }
                 RowDivider()
                 SourceLink("Germany: Deutscher Wetterdienst via Bright Sky") { openUrl("https://brightsky.dev/") }
                 RowDivider()
@@ -142,6 +191,17 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                     style = style(13.sp, color = White82), modifier = Modifier.padding(top = 6.dp))
             }
         }
+    }
+}
+
+/** A status line with a green tick when all is well and an orange warning when it isn't, as on iPhone. */
+@Composable
+private fun StatusRow(label: String, value: String, ok: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = style(16.sp), modifier = Modifier.weight(1f))
+        val tint = if (ok) Color(0xFF4CD964) else Color(0xFFFF9F0A)
+        Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = tint, modifier = Modifier.size(16.dp))
+        Text(value, style = style(15.sp, color = tint), modifier = Modifier.padding(start = 4.dp))
     }
 }
 

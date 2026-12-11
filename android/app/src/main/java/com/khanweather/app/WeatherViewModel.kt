@@ -108,6 +108,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 if (place == null) {
                     Notifier.markRainSeen(s.forecast.nowcast())
                     Notifier.markShownNow(s.forecast)
+                    // The lock-screen rain countdown appears as soon as the app sees rain coming.
+                    if (!usingFallbackLocation) runCatching { Notifier.planHeadsUps(context, s.forecast, foreground = true) }
                     Widgets.updateAll(context)
                 }
                 prefetch(Prefs.places)

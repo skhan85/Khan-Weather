@@ -1,0 +1,61 @@
+# iPhone and Android parity
+
+Khan Weather ships on iPhone (Swift, `App/`, `Shared/`, `Widget/`, `Packages/WeatherCore/`) and
+Android (Kotlin, `android/`). Both apps should always offer the same features, text and defaults.
+This file is the checklist that keeps them in step.
+
+**When you change a feature on one platform, make the same change on the other in the same pull
+request.** If that can't happen yet, add or update the row below and say what's left, so the gap
+is written down. The `Parity` check on every pull request enforces this (see the end of this file).
+
+Shared logic (the forecast blend, nowcast, heads-up rules, text) lives in `Packages/WeatherCore`
+and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.json` run on both
+(`ParityCasesTests.swift` and `ParityCasesTest.kt`); add a case there when a behaviour must match exactly.
+
+## Features
+
+| Feature | iPhone | Android | Status |
+|---|---|---|---|
+| Now card: temperature, feels like, condition, alert strip, details, report | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
+| Next 2 hours, rain starting/stopping line | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
+| Today and tonight, weekend, 10-day | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt`, `android/app/src/main/java/com/khanweather/app/WeekendScreen.kt` | Same |
+| Hourly curve with wind, gusts (with units) and chance strips | `App/HourlyCurve.swift` | `android/app/src/main/java/com/khanweather/app/HourlyCurve.kt` | Same |
+| Day and hour details | `App/DetailViews.swift` | `android/app/src/main/java/com/khanweather/app/DetailScreens.kt` | Same |
+| Home card order, hide and reorder (default order) | `App/HomeLayout.swift` | `android/app/src/main/java/com/khanweather/app/HomeLayout.kt` | Same order; iPhone drags, Android uses arrows |
+| Radar map: lightning, key, rings, stations, storm line | `App/RadarMapView.swift` | `android/app/src/main/java/com/khanweather/app/RadarScreen.kt` | Same |
+| Air quality and pollen | `App/AirQualityView.swift` | `android/app/src/main/java/com/khanweather/app/AirQualityCard.kt` | Same |
+| Model comparison and grid | `App/ModelComparisonView.swift` | `android/app/src/main/java/com/khanweather/app/ModelScreens.kt` | Same |
+| Forecast accuracy tracking | `App/AccuracyTracker.swift` | `android/app/src/main/java/com/khanweather/app/AccuracyTracker.kt` | Same |
+| Places: search, postal codes, rename, reorder, delete | `App/PlacesView.swift` | `android/app/src/main/java/com/khanweather/app/PlacesScreen.kt` | Same; iPhone uses Apple's geocoder, Android the phone's |
+| Units welcome and presets | `App/UnitsWelcomeView.swift` | `android/app/src/main/java/com/khanweather/app/UnitsWelcome.kt` | Same |
+| Settings: units, main screen, observations, display, reset, about | `App/SettingsView.swift` | `android/app/src/main/java/com/khanweather/app/SettingsScreen.kt` | Same |
+| Settings: notification status (permission, background, location, test) | `App/SettingsView.swift` | `android/app/src/main/java/com/khanweather/app/SettingsScreen.kt` | Same idea; rows use each platform's own settings |
+| Severe weather alerts for location and saved places | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same |
+| Rain or snow starting soon, plus spells planned 24 h ahead | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same |
+| Storm heading your way | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same |
+| Frost tonight (now, or planned for 2 PM) | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same |
+| Morning briefing at 7:30 AM | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same text from `MorningBriefing` |
+| Rain & storm frequency (1 h or 3 h cooldown) | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Prefs.kt` | Same |
+| Rain countdown on the lock screen | `App/RainLiveActivity.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | iPhone: Live Activity. Android: ongoing notification with a running timer. Both from `RainCountdown` |
+| Home screen widgets: small, medium, large | `Shared/WidgetViews.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | Same content. iPhone has one widget in three sizes; Android has three widgets |
+| Widget settings | `Widget/KhanWeatherWidget.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | iPhone widgets have their own settings; Android widgets follow the app's |
+
+## Only on one platform, on purpose
+
+| What | Where | Why |
+|---|---|---|
+| Lock Screen widgets (inline, circular, rectangular) | `Shared/WidgetViews.swift` | Android phones have no lock screen widgets; the rain countdown notification covers the lock screen |
+| iPad two-column layout | `App/ContentView.swift` | No Android tablet layout yet |
+| "Update available" notification | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | The APK is installed from GitHub; the iPhone build is installed another way |
+| Dry spell line in the Now card trend | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Android extra; candidate for iPhone |
+
+## The Parity check
+
+`.github/workflows/parity.yml` runs `.github/scripts/parity_check.py` on every pull request. It fails when:
+
+- a pull request changes feature code on one platform only (more than 20 changed lines), and doesn't touch this file; or
+- a path in the tables above no longer exists (a file was renamed or removed).
+
+Small fixes under the line limit only get a warning. For a change that is genuinely one-platform
+(a platform bug, build settings), put `[parity-skip]` in the pull request description, or add the
+`parity-skip` label.
