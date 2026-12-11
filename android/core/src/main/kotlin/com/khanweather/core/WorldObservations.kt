@@ -39,7 +39,7 @@ class NetatmoRelayProvider(
      */
     override suspend fun observation(near: Coordinate): Observation? = observationAndGauges(near).first
 
-    suspend fun observationAndGauges(near: Coordinate): Pair<Observation?, Pair<Int, Double>?> {
+    suspend fun observationAndGauges(near: Coordinate): Pair<Observation?, Triple<Int, Double, List<GaugeReading>>?> {
         val url = buildUrl(baseURL, "lat" to fmt("%.4f", near.latitude), "lon" to fmt("%.4f", near.longitude))
         try {
             val data = loader.get(url, null, (firstTimeout * 1000).toInt())
@@ -90,19 +90,22 @@ class NetatmoRelayProvider(
                         val wind: Double?, val angle: Double?, val gust: Double?)
 
         /** Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay. */
-        fun parseGauges(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Pair<Int, Double>? {
+        fun parseGauges(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Triple<Int, Double, List<GaugeReading>>? {
             val stations = runCatching { parseJson(data)["stations"].arr }.getOrNull() ?: return null
-            val mm = stations.mapNotNull { s ->
+            val readings = stations.mapNotNull { s ->
                 val rain = s["rain_60min"].numOnly ?: return@mapNotNull null
                 val t = s["observed"].numOnly ?: return@mapNotNull null
                 val lat = s["lat"].numOnly ?: return@mapNotNull null
                 val lon = s["lon"].numOnly ?: return@mapNotNull null
                 val d = distanceKm(near, Coordinate(lat, lon))
-                if (d > radiusKm || now - t >= maxAge) null else rain
-            }
-            val peak = mm.maxOrNull() ?: return null
-            return mm.size to peak
+                if (d > radiusKm || now - t >= maxAge) null else GaugeReading(gaugeName(s["city"].str), d, rain, t)
+            }.sortedBy { it.distanceKm }
+            val peak = readings.maxOfOrNull { it.mm } ?: return null
+            return Triple(readings.size, peak, readings)
         }
+
+        /** "Home station in Milton". */
+        fun gaugeName(city: String?): String = "Home station" + (city?.let { " in $it" } ?: "")
 
         /** Median of the (up to) three nearest fresh stations. */
         fun parse(data: ByteArray, near: Coordinate, now: Epoch, radiusKm: Double, maxAge: Double): Observation? {
@@ -149,6 +152,9 @@ class NetatmoRelayProvider(
                 stationTemperatures = fresh.take(8).mapNotNull { it.first.temperature },
                 rainGauges = if (gauges.isEmpty()) null else gauges.size,
                 rainLastHourMm = gauges.maxOrNull(),
+                rainGaugeReadings = within.mapNotNull { item ->
+                    item.first.rain?.let { GaugeReading(gaugeName(item.first.city), item.second, it, item.third) }
+                }.ifEmpty { null },
             )
         }
     }
@@ -211,9 +217,9 @@ class HyperlocalObservationProvider(
         const val tieBreakGap = 1.5
         const val homeDeadline = 7.0
 
-        fun mergeGauges(base: Observation, gauges: Pair<Int, Double>): Observation {
+        fun mergeGauges(base: Observation, gauges: Triple<Int, Double, List<GaugeReading>>): Observation {
             return if (base.rainLastHourMm == null || gauges.first >= 2 || (base.distanceKm ?: 0.0) > 5.0) {
-                base.copy(rainGauges = gauges.first, rainLastHourMm = gauges.second)
+                base.copy(rainGauges = gauges.first, rainLastHourMm = gauges.second, rainGaugeReadings = gauges.third)
             } else {
                 base
             }
@@ -253,6 +259,7 @@ class HyperlocalObservationProvider(
                 nearbyDrizzleStation = base?.nearbyDrizzleStation, nearbyDrizzleKm = base?.nearbyDrizzleKm,
                 nearbyWetStations = base?.nearbyWetStations, nearbyWetKm = base?.nearbyWetKm,
                 nearbySnowStations = base?.nearbySnowStations,
+                stationReports = base?.stationReports,
             )
             if (base != null && base.isLocal && base.windSpeed != null) {
 

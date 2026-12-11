@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -124,7 +125,9 @@ fun ForecastList(
                     val dry = if (n == null) forecast.dryHeadline() else null
                     if (n != null || dry != null) {
                         Section("Next 2 hours", Icons.Filled.Umbrella) {
-                            NextTwoHours(n, forecast.nowcastSlots(), dry, forecast.nowcastChips(), zone)
+                            NextTwoHours(n, forecast.nowcastSlots(), dry, forecast.nowcastChips(), zone,
+                                modelList = forecast.nowcastModelList { TimeText.time(it, zone) },
+                                stationList = forecast.nowcastStationList { TimeText.time(it, zone) })
                         }
                     }
                 }
@@ -513,7 +516,15 @@ fun DayPartsRow(parts: List<DayPart>) {
 /** Next two hours in 15-minute bars. */
 @Composable
 fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: String? = null,
-                 chips: List<NowcastChip> = emptyList(), zone: String = java.time.ZoneId.systemDefault().id) {
+                 chips: List<NowcastChip> = emptyList(), zone: String = java.time.ZoneId.systemDefault().id,
+                 modelList: NowcastSourceList? = null, stationList: NowcastSourceList? = null) {
+    var openList by remember { mutableStateOf<NowcastSourceList?>(null) }
+    fun listFor(source: String): NowcastSourceList? = when (source) {
+        "Models" -> modelList
+        "Stations" -> stationList
+        else -> null
+    }
+    openList?.let { list -> NowcastSourceDialog(list) { openList = null } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val nowcastIcon = when (nowcast?.kind) {
             null -> Icons.Filled.CheckCircle
@@ -534,19 +545,21 @@ fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: Str
             }
             if (line != null) Text(line, style = style(13.sp, color = White82), modifier = Modifier.padding(start = 26.dp))
         }
-        if (chips.isNotEmpty()) SourceChips(chips)
+        if (chips.isNotEmpty()) SourceChips(chips, opens = { listFor(it) != null }) { openList = listFor(it) }
         if (nowcast != null) NextTwoHoursBars(slots)
     }
 }
 
 /** What radar, the models, stations and reports each say; a gold dot marks those agreeing with the line above. */
 @Composable
-fun SourceChips(chips: List<NowcastChip>) {
+fun SourceChips(chips: List<NowcastChip>, opens: (String) -> Boolean = { false }, onTap: (String) -> Unit = {}) {
     chips.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (c in row) {
+                val tappable = opens(c.source)
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                        .then(if (tappable) Modifier.clickable(onClickLabel = "Show each ${if (c.source == "Models") "model" else "station"}") { onTap(c.source) } else Modifier)
                         .background(Color.White.copy(alpha = if (c.agrees) 0.10f else 0.05f))
                         .border(1.dp, if (c.agrees) Gold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
                         .padding(horizontal = 9.dp, vertical = 7.dp),
@@ -554,13 +567,62 @@ fun SourceChips(chips: List<NowcastChip>) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(if (c.agrees) Gold else Color.White.copy(alpha = 0.35f)))
                         Spacer(Modifier.width(5.dp))
-                        Text(c.source, style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.75f)))
+                        Text(c.source, style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.75f)),
+                            modifier = Modifier.weight(1f, fill = tappable))
+                        if (tappable) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                            tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(14.dp))
                     }
                     Text(c.value, style = style(14.sp, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     c.detail?.let { Text(it, style = style(11.sp, color = Color.White.copy(alpha = 0.7f)), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * The list behind the Models or Stations box: each model's call for the next 2 hours, or each rain
+ * gauge and station report, with the ones that differ or don't count marked. Same as iOS
+ * `NowcastSourceSheet`.
+ */
+@Composable
+fun NowcastSourceDialog(list: NowcastSourceList, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF1C2433)).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(list.title, style = style(18.sp, FontWeight.Bold), modifier = Modifier.weight(1f))
+                Text("Done", style = style(16.sp, FontWeight.SemiBold, Gold), modifier = Modifier.clickable { onDismiss() }.padding(8.dp))
+            }
+            Text(list.summary, style = style(15.sp, FontWeight.SemiBold))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 12.dp)) {
+                list.rows.forEachIndexed { i, row ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).alpha(if (row.counted) 1f else 0.6f)) {
+                        Box(Modifier.padding(top = 6.dp).size(7.dp).clip(RoundedCornerShape(50))
+                            .background(if (row.agrees) Gold else Color.White.copy(alpha = 0.35f)))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(row.title, style = style(15.sp, FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(8.dp))
+                                Text(row.value, style = style(15.sp, FontWeight.Bold, if (row.wet) rgb(0.55, 0.8, 1.0) else Color.White))
+                            }
+                            row.detail?.let { Text(it, style = style(13.sp, color = Color.White.copy(alpha = 0.75f))) }
+                            row.note?.let {
+                                Text(it, style = style(13.sp, FontWeight.Medium,
+                                    if (row.counted) Gold.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.6f)))
+                            }
+                        }
+                    }
+                }
+            }
+            list.footnote?.let { Text(it, style = style(13.sp, color = Color.White.copy(alpha = 0.7f))) }
         }
     }
 }

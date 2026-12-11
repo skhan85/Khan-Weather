@@ -57,7 +57,7 @@ public struct NetatmoRelayProvider: ObservationProvider {
         try await observationAndGauges(near: coordinate).observation
     }
 
-    func observationAndGauges(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?) {
+    func observationAndGauges(near coordinate: Coordinate) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double, readings: [GaugeReading])?) {
         do {
             let (o, g, staleOnly) = try await fetch(near: coordinate, timeout: Self.firstTimeout)
             if o != nil || g != nil || !staleOnly { return (o, g) }
@@ -71,7 +71,7 @@ public struct NetatmoRelayProvider: ObservationProvider {
         return (res.observation, res.gauges)
     }
 
-    private func fetch(near coordinate: Coordinate, timeout: TimeInterval) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double)?, staleOnly: Bool) {
+    private func fetch(near coordinate: Coordinate, timeout: TimeInterval) async throws -> (observation: Observation?, gauges: (count: Int, maxMm: Double, readings: [GaugeReading])?, staleOnly: Bool) {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "lat", value: String(format: "%.4f", coordinate.latitude)),
                             URLQueryItem(name: "lon", value: String(format: "%.4f", coordinate.longitude))]
@@ -86,18 +86,23 @@ public struct NetatmoRelayProvider: ObservationProvider {
     }
 
     /// Rain gauges from fresh nearby stations even when their temperatures were vetoed by the relay.
-    static func parseGauges(_ data: Data, near c: Coordinate, now: Date, radiusKm: Double, maxAge: TimeInterval) -> (count: Int, maxMm: Double)? {
+    static func parseGauges(_ data: Data, near c: Coordinate, now: Date, radiusKm: Double, maxAge: TimeInterval) -> (count: Int, maxMm: Double, readings: [GaugeReading])? {
         struct R: Decodable { let stations: [NetatmoStation] }
         guard let stations = try? JSONDecoder().decode(R.self, from: data).stations else { return nil }
-        let mm = stations.compactMap { s -> Double? in
+        let readings = stations.compactMap { s -> GaugeReading? in
             guard let rain = s.rain_60min, let t = s.observed else { return nil }
             let time = Date(timeIntervalSince1970: t)
             let d = EnvironmentCanadaProvider.distanceKm(c, Coordinate(latitude: s.lat, longitude: s.lon))
             guard d <= radiusKm, now.timeIntervalSince(time) < maxAge else { return nil }
-            return rain
-        }
-        guard !mm.isEmpty, let peak = mm.max() else { return nil }
-        return (mm.count, peak)
+            return GaugeReading(name: gaugeName(s.city), distanceKm: d, mm: rain, observedAt: time)
+        }.sorted { $0.distanceKm < $1.distanceKm }
+        guard !readings.isEmpty, let peak = readings.map(\.mm).max() else { return nil }
+        return (readings.count, peak, readings)
+    }
+
+    /// "Home station in Milton".
+    static func gaugeName(_ city: String?) -> String {
+        "Home station" + (city.map { " in \($0)" } ?? "")
     }
 
     /// True when the relay listed stations within the radius but every one was too old to use.
@@ -173,6 +178,9 @@ public struct NetatmoRelayProvider: ObservationProvider {
         if !gauges.isEmpty {
             o.rainGauges = gauges.count
             o.rainLastHourMm = gauges.max()
+            o.rainGaugeReadings = within.compactMap { item in
+                item.0.rain_60min.map { GaugeReading(name: gaugeName(item.0.city), distanceKm: item.1, mm: $0, observedAt: item.2) }
+            }
         }
         return o
     }
@@ -218,11 +226,12 @@ public struct HyperlocalObservationProvider: ObservationProvider {
         return Self.merge(official: base, netatmo: local)
     }
 
-    static func mergeGauges(official base: Observation, gauges: (count: Int, maxMm: Double)) -> Observation {
+    static func mergeGauges(official base: Observation, gauges: (count: Int, maxMm: Double, readings: [GaugeReading])) -> Observation {
         var out = base
         if out.rainLastHourMm == nil || gauges.count >= 2 || (out.distanceKm ?? 0) > 5 {
             out.rainGauges = gauges.count
             out.rainLastHourMm = gauges.maxMm
+            out.rainGaugeReadings = gauges.readings
         }
         return out
     }
@@ -276,6 +285,7 @@ public struct HyperlocalObservationProvider: ObservationProvider {
         merged.nearbyWetStations = base?.nearbyWetStations
         merged.nearbyWetKm = base?.nearbyWetKm
         merged.nearbySnowStations = base?.nearbySnowStations
+        merged.stationReports = base?.stationReports
         if let base, base.isLocal, base.windSpeed != nil {
             merged.windSpeed = base.windSpeed
             merged.windDirection = base.windDirection ?? merged.windDirection

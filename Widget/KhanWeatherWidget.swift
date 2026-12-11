@@ -132,7 +132,7 @@ enum WidgetAlertNotifier {
             if stormOn, let storm = StormWatch.shouldNotify(storm, lastNotified: lastStorm, quietPeriod: quietPeriod, now: now) {
                 defaults.set(now, forKey: lastStormKey)
                 defaults.set(now, forKey: lastRainKey)
-                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0"])
+                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-soon", "rain-ahead-0"])
                 let content = UNMutableNotificationContent()
                 content.title = storm.title
                 content.body = storm.body(at: now, timeZone: forecast.timeZone,
@@ -151,31 +151,49 @@ enum WidgetAlertNotifier {
                 // 50 min" while the app said "Drizzle").
                 let screenWet = await NotificationShare.shownWet(near: forecast.location, now: now)
                 let shownWet = forecast.current.condition.isWetOrStorm || screenWet
-                if let soon = RainHeadsUp.shouldNotify(forecast.nowcast(at: now), lastNotified: lastRain, quietPeriod: quietPeriod, now: now,
+                let nowcast = forecast.nowcast(at: now)
+                if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: lastRain, quietPeriod: quietPeriod, now: now,
                                                        shownWet: shownWet),
-                   ModelAgreement.wetAgrees(forecast.hourly, now: now) {
+                   let backing = forecast.rainStartBacking(soon, now: now) {
                     skipFirstHour = true
                     defaults.set(now, forKey: lastRainKey)
                     let content = UNMutableNotificationContent()
                     content.title = soon.kind == .snow ? "Snow on the way" : "Rain on the way"
-                    content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone)
+                    content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone, why: backing.text)
                     content.sound = .default
                     content.threadIdentifier = "rain"
                     try? await center.add(
                         UNNotificationRequest(identifier: "rain-\(Int(now.timeIntervalSince1970))", content: content, trigger: nil))
                 }
-                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"])
-                let windows = RainHeadsUp.upcomingWetWindows(
-                    forecast.hourly, now: now, from: skipFirstHour || shownWet ? 3600 : 0, within: 24, gap: max(quietPeriod, 2 * 3600), maxCount: 3
-                )
+                center.removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-soon", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"])
                 let f = DateFormatter()
                 f.timeZone = forecast.timeZone
                 f.timeStyle = .short
                 f.dateStyle = .none
+                var planned: Date?
+                // Rain due later in Next 2 hours, backed: 20 minutes before it, at the nowcast's time.
+                if !skipFirstHour, !shownWet, let n = nowcast, let plan = RainHeadsUp.plannedSoon(n, now: now),
+                   plan.fireAt > now.addingTimeInterval(60), let backing = forecast.rainStartBacking(n, now: now),
+                   lastRain.map({ plan.fireAt.timeIntervalSince($0) >= quietPeriod }) ?? true {
+                    let content = UNMutableNotificationContent()
+                    content.title = n.kind == .snow ? "Snow on the way" : "Rain on the way"
+                    content.body = "\(n.kind.noun) expected to start around \(f.string(from: plan.start))\(placeName.map { " in \($0)" } ?? "")." + (backing.text.map { " " + $0 } ?? "")
+                    content.sound = .default
+                    content.threadIdentifier = "rain"
+                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: plan.fireAt.timeIntervalSince(now), repeats: false)
+                    try? await center.add(UNNotificationRequest(identifier: "rain-ahead-soon", content: content, trigger: trigger))
+                    planned = plan.fireAt
+                }
+                // Hour-by-hour spells start where Next 2 hours ends, so they can't contradict it.
+                let windows = RainHeadsUp.upcomingWetWindows(
+                    forecast.hourly, now: now, from: max(skipFirstHour || shownWet ? 3600 : 0, forecast.nowcastReach(at: now)),
+                    within: 24, gap: max(quietPeriod, 2 * 3600), maxCount: 3
+                )
                 for (idx, win) in windows.enumerated() {
                     let fireAt = win.time.addingTimeInterval(-20 * 60)
                     guard fireAt > now.addingTimeInterval(60) else { continue }
                     if let lastRain, fireAt.timeIntervalSince(lastRain) < quietPeriod { continue }
+                    if let previous = planned, fireAt.timeIntervalSince(previous) < quietPeriod { continue }
                     let content = UNMutableNotificationContent()
                     content.title = win.snow ? "Snow on the way" : "Rain on the way"
                     content.body = "\(win.snow ? "Snow" : "Rain") expected around \(f.string(from: win.time))\(placeName.map { " in \($0)" } ?? "")."
@@ -184,6 +202,7 @@ enum WidgetAlertNotifier {
                     let trigger = UNTimeIntervalNotificationTrigger(timeInterval: fireAt.timeIntervalSince(now), repeats: false)
                     try? await center.add(
                         UNNotificationRequest(identifier: "rain-ahead-\(idx)", content: content, trigger: trigger))
+                    planned = fireAt
                 }
             }
         }

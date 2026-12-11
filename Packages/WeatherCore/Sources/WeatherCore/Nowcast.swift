@@ -477,15 +477,24 @@ public enum RainHeadsUp {
         upcomingWetWindows(hourly, now: now, from: from, within: hours, maxCount: 1).first
     }
 
-    /// "Rain starting in about 25 min" plus the time, e.g. "around 3:40 PM".
-    public static func body(_ nowcast: Nowcast, at now: Date = Date(), timeZone: TimeZone) -> String {
+    /// "Rain starting in about 25 min" plus the time, e.g. "around 3:40 PM", and what backs it
+    /// ("7 of 10 models agree, and radar shows it coming.").
+    public static func body(_ nowcast: Nowcast, at now: Date = Date(), timeZone: TimeZone, why: String? = nil) -> String {
         guard case .starting(let minutes) = nowcast.change else { return nowcast.text + "." }
         let start = now.addingTimeInterval(Double(minutes) * 60)
         let f = DateFormatter()
         f.timeZone = timeZone
         f.timeStyle = .short
         f.dateStyle = .none
-        return "\(nowcast.text), around \(f.string(from: start))."
+        return "\(nowcast.text), around \(f.string(from: start))." + (why.map { " " + $0 } ?? "")
+    }
+
+    /// Rain starting later than `lookAhead` but within Next 2 hours, with backing: the time to send
+    /// its heads-up (20 minutes before), so it comes on time even if no background check runs then.
+    public static func plannedSoon(_ nowcast: Nowcast?, now: Date = Date()) -> (fireAt: Date, start: Date)? {
+        guard let nowcast, case .starting(let minutes) = nowcast.change, minutes > lookAhead else { return nil }
+        let start = now.addingTimeInterval(Double(minutes) * 60)
+        return (start.addingTimeInterval(-20 * 60), start)
     }
 }
 

@@ -411,6 +411,7 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
             h.modelCount = t.count
             h.modelsWet = t.wet
             h.modelsFreezing = t.freezing
+            if (t.precipitation.isNotEmpty()) h.modelPrecipitation = t.precipitation.mapKeys { it.key.raw }
             h.precipitationProbability = ModelBlend.hourlyChance(h.precipitationProbability, t.wet, t.count)
             t.windSpeed?.let { h.windSpeed = max(0.0, it) }
             t.windGusts?.let { h.windGusts = max(h.windSpeed ?: 0.0, it) }
