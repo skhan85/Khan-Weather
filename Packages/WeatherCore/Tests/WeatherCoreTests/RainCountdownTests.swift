@@ -1,0 +1,53 @@
+import XCTest
+@testable import WeatherCore
+
+final class RainCountdownTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+
+    func testNothingWhenDry() {
+        XCTAssertNil(RainCountdown.from(nil, now: now))
+    }
+
+    func testRainStartingSoonCountsDown() throws {
+        let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .rain, change: .starting(minutes: 25)), now: now))
+        XCTAssertEqual(c.phase, .starting)
+        XCTAssertEqual(c.at, now.addingTimeInterval(25 * 60))
+        XCTAssertEqual(c.title, "Rain starting in")
+        XCTAssertNil(c.subtitle)
+        XCTAssertTrue(c.startsCountdown)
+        XCTAssertEqual(c.staleAfter, now.addingTimeInterval(40 * 60))
+    }
+
+    func testRainTooFarOffShowsNothing() {
+        XCTAssertNil(RainCountdown.from(Nowcast(kind: .rain, change: .starting(minutes: 90)), now: now))
+        XCTAssertNotNil(RainCountdown.from(Nowcast(kind: .rain, change: .starting(minutes: RainCountdown.startWithin)), now: now))
+    }
+
+    func testDrizzleThenRain() throws {
+        let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .rain, change: .heavier(minutes: 30)), now: now))
+        XCTAssertEqual(c.phase, .starting)
+        XCTAssertEqual(c.subtitle, "Drizzle now")
+        XCTAssertEqual(c.symbol, "cloud.drizzle.fill")
+    }
+
+    func testSnowEndingDoesNotStartOne() throws {
+        let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .snow, change: .stopping(minutes: 45)), now: now))
+        XCTAssertEqual(c.phase, .ending)
+        XCTAssertEqual(c.title, "Snow ending in")
+        XCTAssertEqual(c.subtitle, "Snow now")
+        XCTAssertFalse(c.startsCountdown)
+    }
+
+    func testRainOnAndOnHasNoTime() throws {
+        let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .mixed, change: .continuing), now: now))
+        XCTAssertEqual(c.phase, .ongoing)
+        XCTAssertNil(c.at)
+        XCTAssertEqual(c.title, "Rain and snow for at least the next 2 hours")
+        XCTAssertEqual(c.staleAfter, now.addingTimeInterval(2 * 3600))
+    }
+
+    func testRoundTripsThroughJSON() throws {
+        let c = RainCountdown(kind: .rain, phase: .starting, at: now, updated: now, drizzleNow: true)
+        XCTAssertEqual(try JSONDecoder().decode(RainCountdown.self, from: JSONEncoder().encode(c)), c)
+    }
+}

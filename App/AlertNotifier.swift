@@ -266,6 +266,8 @@ enum AlertNotifier {
     static func planHeadsUps(using forecast: Forecast, foreground: Bool = false, now: Date = Date()) async {
         let center = UNUserNotificationCenter.current()
         settleScheduled(now: now)
+        // The lock-screen rain countdown follows the same nowcast. Only the open app may start one.
+        await RainLiveActivity.update(with: forecast, canStart: foreground, now: now)
         if rainEnabled { await checkRain(forecast, foreground: foreground, now: now) }
         else { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
         if frostEnabled { await checkFrost(forecast, now: now) }

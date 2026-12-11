@@ -404,7 +404,16 @@ struct KhanWeatherWidgetRoot: View {
     }
 }
 
+/// The widget extension's contents: the Home and Lock Screen widget, and the rain countdown
+/// Live Activity.
 @main
+struct KhanWeatherWidgets: WidgetBundle {
+    var body: some Widget {
+        KhanWeatherWidget()
+        RainCountdownLiveActivity()
+    }
+}
+
 struct KhanWeatherWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "KhanWeatherCurrent", intent: WeatherWidgetIntent.self,
