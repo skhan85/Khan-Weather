@@ -303,6 +303,39 @@ def main():
         n, w = var[k]
         print(f"  {k:32} {n:7d} {w / max(n, 1):6.0%}")
 
+    # Clue D ("damp air with rain due within the hour"): a perfect radar stand-in, rain reported
+    # here within the next hour (not counting this hour). Is it already wet now? Split by whether
+    # the models had rain this hour or the next (the 11 Dec Milton false drizzle: RainViewer motion
+    # said rain in 10 min, models and gauges dry, and it wasn't drizzling).
+    due = defaultdict(lambda: [0, 0])
+    for cname, ids in CLUSTERS.items():
+        for icao in ids:
+            if icao not in obs:
+                continue
+            for hour, o in obs[icao].items():
+                if not (-3 < o["t"] < 15) or not o["cloudy"] or o["rh"] < 90:
+                    continue
+                nxt = (datetime.strptime(hour, "%Y-%m-%dT%H:00") + timedelta(hours=1)).strftime("%Y-%m-%dT%H:00")
+                on = obs[icao].get(nxt)
+                if not on:
+                    continue
+                shares = []
+                for h in (hour, nxt):
+                    mp = models[icao].get(h, {})
+                    shares.append((sum(v >= WET_MM for v in mp.values()) / len(mp)) if len(mp) >= 3 else 0)
+                anyw = [sum(v >= WET_MM for v in models[icao].get(h, {}).values()) for h in (hour, nxt)]
+                tag = "models wet (>=half) now or next hour" if max(shares) >= 0.5 else \
+                      "some model wet now or next hour" if max(anyw) >= 1 else "models all dry now and next hour"
+                for k in (f"rain due: {tag}", f"no rain due: {tag}"):
+                    if (k.startswith("rain") and on["wet"]) or (k.startswith("no") and not on["wet"]):
+                        due[k][0] += 1; due[k][1] += o["wet"]
+                if on["wet"]:
+                    due["rain due: any"][0] += 1; due["rain due: any"][1] += o["wet"]
+    print("\nRH >= 90% cloudy -3..15 °C, wet here NOW, given rain here next hour (perfect radar):")
+    for k in sorted(due):
+        n, w = due[k]
+        print(f"  {k:52} {n:7d} {w / max(n, 1):6.0%}")
+
     report = {}
     for rh in RH_LEVELS:
         n, w, dz = base[rh]
