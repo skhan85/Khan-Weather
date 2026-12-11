@@ -43,7 +43,7 @@ class NowcastListsTest {
         val f = milton()
         assertNull(f.nowcast(now), "the line above says dry")
         val list = assertNotNull(f.nowcastModelList(now) { "T" })
-        assertEquals("2 of 3 models have rain or snow in the next 2 hours.", list.summary)
+        assertEquals("2 of the 3 models below have rain or snow in the next 2 hours.", list.summary)
         assertEquals(listOf("gem_seamless", "gfs_seamless", "ecmwf_ifs025"), list.rows.map { it.id }, "wet first, wettest first")
         val gem = list.rows[0]
         assertEquals(WeatherModel.canada.displayName, gem.title)
@@ -54,9 +54,34 @@ class NowcastListsTest {
         assertEquals("Rain from T", list.rows[1].value, "0.1 mm in the first hour isn't wet")
         val ecmwf = list.rows[2]
         assertEquals("Dry", ecmwf.value)
-        assertNull(ecmwf.detail)
+        assertEquals("Global, 25 km grid", ecmwf.detail)
         assertTrue(ecmwf.agrees)
         assertNull(ecmwf.note)
+        assertTrue(gem.detail?.startsWith("Local, 2.5 km grid") == true)
+    }
+
+    /**
+     * 11 Dec, 5:50 pm in Milton: all dry. The local models come first and say so, and the
+     * 15-minute forecast says it isn't one of the 10 counted above it.
+     */
+    @Test fun dryModelListPutsLocalModelsFirstAndCountsThemApart() {
+        val f = milton()
+        val dry = BlendRegion.at(miltonSpot).models.associate { it.raw to 0.0 }
+        f.hourly.forEach { it.modelPrecipitation = dry }
+        f.minutely = (0 until 8).map { PrecipitationSlot(now + it * 900, 0.0) }
+        f.nowcastEvidence = NowcastEvidence()
+        val list = assertNotNull(f.nowcastModelList(now) { "T" })
+        assertEquals("None of the 10 models below have rain or snow in the next 2 hours.", list.summary)
+        assertEquals(11, list.rows.size)
+        assertEquals("minutely", list.rows[0].id)
+        assertEquals("NOAA's high-res RRFS. What the Models box shows. Not one of the 10 below.", list.rows[0].detail)
+        assertEquals(
+            listOf("gem_hrdps_continental", "ncep_nbm_conus", "gem_seamless", "gfs_hrrr", "gfs_seamless"),
+            list.rows.subList(1, 6).map { it.id }, "local models first, finest grid first",
+        )
+        assertTrue(list.rows.subList(1, 6).all { it.detail?.startsWith("Local") == true })
+        assertTrue(list.rows.drop(6).all { it.detail?.startsWith("Global") == true })
+        assertTrue(list.footnote?.startsWith("These are all the models the app blends here. The 5 local ones") == true)
     }
 
     @Test fun stationListMarksFarRainNotCountedWhileGaugesAreDry() {

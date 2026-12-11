@@ -18,7 +18,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 |---|---|---|---|
 | Now card: temperature, feels like, condition, alert strip, details, report | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
 | Next 2 hours, rain starting/stopping line | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
-| Next 2 hours: tap Models or Stations for each model's call and each rain gauge and station report | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same lists from `nowcastModelList` and `nowcastStationList`; iPhone sheet, Android dialog |
+| Next 2 hours: tap Models or Stations for each model's call and each rain gauge and station report | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same lists from `nowcastModelList` and `nowcastStationList`; each model says how local it is (grid size), local ones first; iPhone sheet, Android dialog |
 | Today and tonight, weekend, 10-day | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt`, `android/app/src/main/java/com/khanweather/app/WeekendScreen.kt` | Same |
 | Hourly curve: Temp, Rain, Snow, Wind and Gusts tabs (gusts with units) | `App/HourlyCurve.swift` | `android/app/src/main/java/com/khanweather/app/HourlyCurve.kt` | Same |
 | Day and hour details | `App/DetailViews.swift` | `android/app/src/main/java/com/khanweather/app/DetailScreens.kt` | Same |

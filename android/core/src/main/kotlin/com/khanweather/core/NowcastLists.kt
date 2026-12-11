@@ -54,6 +54,43 @@ const val nowcastDiffersNote = "Differs from the line above"
 /** "European (ECMWF)" for "ecmwf_ifs025". */
 fun nowcastModelName(raw: String): String = WeatherModel.entries.firstOrNull { it.raw == raw }?.displayName ?: raw
 
+/** How fine a model's grid is at a spot, for the Models list. Same as iOS `Forecast.modelGrid`. */
+data class NowcastModelGrid(val local: Boolean, val km: Double, val text: String)
+
+/**
+ * Local models (3 km or less here) see a single shower; global ones average it over 9 to 25 km.
+ * Open-Meteo's GEM and GFS "seamless" runs are the 2.5 km HRDPS and 3 km HRRR/RRFS for the first
+ * hours in North America.
+ * `km` orders the list; the seamless runs sort just after the full-time local models.
+ */
+fun nowcastModelGrid(raw: String, region: BlendRegion): NowcastModelGrid? {
+    val northAmerica = region.id.startsWith("na_")
+    val europe = region.id.startsWith("europe")
+    fun local(km: Double, text: String) = NowcastModelGrid(true, km, "Local, $text grid")
+    fun global(km: Double, text: String) = NowcastModelGrid(false, km, "Global, $text grid")
+    fun mixed(km: Double, text: String) = NowcastModelGrid(false, km, "$text grid")
+    return when (raw) {
+        "gem_hrdps_continental" -> local(2.5, "2.5 km")
+        "gfs_hrrr" -> local(3.0, "3 km")
+        "ncep_nbm_conus" -> local(2.5, "2.5 km")
+        "gem_seamless" -> if (northAmerica) NowcastModelGrid(true, 2.6, "Local, 2.5 km grid for the first 2 days") else global(15.0, "15 km")
+        "gfs_seamless" -> if (northAmerica) NowcastModelGrid(true, 3.1, "Local, 3 km grid in the first hours") else global(13.0, "13 km")
+        "ecmwf_ifs" -> global(9.0, "9 km")
+        "ecmwf_ifs025", "ecmwf_aifs025_single", "ncep_aigfs025" -> global(25.0, "25 km")
+        "ukmo_seamless" -> if (europe) mixed(10.0, "2 km over the UK, 10 km") else global(10.0, "10 km")
+        "icon_seamless" -> if (europe) mixed(2.0, "2 to 11 km") else global(11.0, "11 km")
+        "meteofrance_seamless" -> mixed(1.5, "1.5 to 25 km")
+        "knmi_seamless" -> local(2.0, "2 to 5.5 km")
+        "dmi_seamless" -> local(2.0, "2 km")
+        "metno_seamless" -> local(1.0, "1 km")
+        "meteoswiss_icon_seamless" -> local(1.0, "1 to 2 km")
+        "jma_seamless" -> mixed(5.0, "5 km over Japan, 55 km")
+        "cma_grapes_global" -> global(15.0, "15 km")
+        "jma_gsm" -> global(55.0, "55 km")
+        else -> null
+    }
+}
+
 /**
  * Each model's call for the next two hours and how much rain or snow it has, for the list behind
  * the Models box. Same as iOS `nowcastModelList`. `time` writes a clock time the way the app's
@@ -67,18 +104,6 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
     val rows = mutableListOf<NowcastSourceRow>()
     fun call(first: Epoch, noun: String): String = if (first <= now + 5 * 60) "$noun now" else "$noun from ${time(first)}"
 
-    // The 15-minute data the Models box itself reads.
-    nowcastEvidence?.let { ev ->
-        val first = ev.modelFirstWet
-        val wet = first != null && first < end
-        rows += NowcastSourceRow(
-            "minutely", "15-minute forecast",
-            if (wet) call(first!!, ev.modelKind?.noun ?: "Rain") else "Dry",
-            "What the Models box shows",
-            wet, wet == headlineWet, note = if (wet == headlineWet) null else nowcastDiffersNote,
-        )
-    }
-
     // Each model in the blend, hour by hour over the next two hours.
     val window = hourly.filter { it.time + 3600 > now && it.time < end }.sortedBy { it.time }
     val totals = mutableMapOf<String, Double>()
@@ -89,9 +114,14 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
             if (mm >= ModelBlend.wetHourMm && model !in firstWet) firstWet[model] = maxOf(h.time, now) to h
         }
     }
+    val region = BlendRegion.at(location)
+    // Wet first, then the most rain, then the local models, finest grid first (11 Dec: they sat
+    // among the global ones).
     val models = totals.keys.sortedWith(
         compareBy<String> { if (it in firstWet) 0 else 1 }
             .thenByDescending { totals[it] ?: 0.0 }
+            .thenBy { if (nowcastModelGrid(it, region)?.local == true) 0 else 1 }
+            .thenBy { nowcastModelGrid(it, region)?.km ?: Double.MAX_VALUE }
             .thenBy { nowcastModelName(it) }
     )
     for (model in models) {
@@ -106,21 +136,50 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
         rows += NowcastSourceRow(
             model, nowcastModelName(model),
             first?.let { call(it.first, noun) } ?: "Dry",
-            if (total >= 0.05) "${WeatherFormat.rainAmount(total)} over the 2 hours" else null,
+            listOfNotNull(
+                nowcastModelGrid(model, region)?.text,
+                if (total >= 0.05) "${WeatherFormat.rainAmount(total)} over the 2 hours" else null,
+            ).takeIf { it.isNotEmpty() }?.joinToString(". "),
             wet, wet == headlineWet, note = if (wet == headlineWet) null else nowcastDiffersNote,
         )
+    }
+
+    // The 15-minute data the Models box itself reads, first. It isn't one of the models counted
+    // in the summary (11 Dec: "None of the 10 models" above 11 rows).
+    nowcastEvidence?.let { ev ->
+        val first = ev.modelFirstWet
+        val wet = first != null && first < end
+        val source = if (region.id.startsWith("na_")) "NOAA's high-res RRFS. " else ""
+        val counted = when (models.size) {
+            0 -> ""
+            1 -> " Not the model below."
+            else -> " Not one of the ${models.size} below."
+        }
+        rows.add(0, NowcastSourceRow(
+            "minutely", "15-minute forecast",
+            if (wet) call(first!!, ev.modelKind?.noun ?: "Rain") else "Dry",
+            "${source}What the Models box shows.$counted",
+            wet, wet == headlineWet, note = if (wet == headlineWet) null else nowcastDiffersNote,
+        ))
     }
 
     val n = models.size
     val wetCount = firstWet.size
     val summary = when {
         n == 0 -> "Model-by-model rain isn't available here, only the 15-minute forecast."
-        wetCount == 0 -> "None of the $n models have rain or snow in the next 2 hours."
-        else -> "$wetCount of $n models have rain or snow in the next 2 hours."
+        wetCount == 0 && n == 1 -> "The model below has no rain or snow in the next 2 hours."
+        wetCount == 0 -> "None of the $n models below have rain or snow in the next 2 hours."
+        else -> "$wetCount of the $n models below ${if (wetCount == 1) "has" else "have"} rain or snow in the next 2 hours."
+    }
+    val locals = models.count { nowcastModelGrid(it, region)?.local == true }
+    val coverage = if (locals > 0) {
+        "These are all the models the app blends here. The $locals local ${if (locals == 1) "one runs" else "ones run"} on a grid of 3 km or less, fine enough to see a single shower; the global ones blur it over 9 to 25 km. "
+    } else {
+        "These are all the models the app blends here. "
     }
     return NowcastSourceList(
         "Models", summary, rows,
-        "A model counts as wet from ${WeatherFormat.rainAmount(ModelBlend.wetHourMm)} in an hour. Next 2 hours also weighs radar and the rain gauges near you, so it can differ from most models.",
+        coverage + "A model counts as wet from ${WeatherFormat.rainAmount(ModelBlend.wetHourMm)} in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models.",
     )
 }
 

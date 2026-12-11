@@ -95,16 +95,6 @@ public extension Forecast {
             first <= now.addingTimeInterval(5 * 60) ? "\(noun) now" : "\(noun) from \(time(first))"
         }
 
-        // The 15-minute data the Models box itself reads.
-        if let ev = nowcastEvidence {
-            let wet = (ev.modelFirstWet.map { $0 < end }) ?? false
-            rows.append(NowcastSourceRow(
-                id: "minutely", title: "15-minute forecast",
-                value: wet ? call(ev.modelFirstWet!, ev.modelKind?.noun ?? "Rain") : "Dry",
-                detail: "What the Models box shows",
-                wet: wet, agrees: wet == headlineWet, note: wet == headlineWet ? nil : Self.differsNote))
-        }
-
         // Each model in the blend, hour by hour over the next two hours.
         let window = hourly.filter { $0.time.addingTimeInterval(3600) > now && $0.time < end }.sorted { $0.time < $1.time }
         var totals: [String: Double] = [:]
@@ -115,10 +105,15 @@ public extension Forecast {
                 if mm >= ModelBlend.wetHourMm, firstWet[model] == nil { firstWet[model] = (max(h.time, now), h) }
             }
         }
+        let region = BlendRegion.at(location)
         let models = totals.keys.sorted { a, b in
             let wa = firstWet[a] != nil, wb = firstWet[b] != nil
             if wa != wb { return wa }
             if totals[a]! != totals[b]! { return totals[a]! > totals[b]! }
+            // Then the local models, finest grid first (11 Dec: they sat among the global ones).
+            let ga = Self.modelGrid(a, region: region), gb = Self.modelGrid(b, region: region)
+            if (ga?.local ?? false) != (gb?.local ?? false) { return ga?.local ?? false }
+            if let ka = ga?.km, let kb = gb?.km, ka != kb { return ka < kb }
             return Self.modelName(a) < Self.modelName(b)
         }
         for model in models {
@@ -134,8 +129,22 @@ public extension Forecast {
             rows.append(NowcastSourceRow(
                 id: model, title: Self.modelName(model),
                 value: first.map { call($0.time, noun) } ?? "Dry",
-                detail: total >= 0.05 ? "\(WeatherFormat.precipitationAmount(total)) over the 2 hours" : nil,
+                detail: Self.joinedDetail([Self.modelGrid(model, region: region)?.text,
+                    total >= 0.05 ? "\(WeatherFormat.precipitationAmount(total)) over the 2 hours" : nil]),
                 wet: wet, agrees: wet == headlineWet, note: wet == headlineWet ? nil : Self.differsNote))
+        }
+
+        // The 15-minute data the Models box itself reads, first. It isn't one of the models counted
+        // in the summary (11 Dec: "None of the 10 models" above 11 rows).
+        if let ev = nowcastEvidence {
+            let wet = (ev.modelFirstWet.map { $0 < end }) ?? false
+            let source = region.id.hasPrefix("na_") ? "NOAA's high-res RRFS. " : ""
+            let counted = models.isEmpty ? "" : models.count == 1 ? " Not the model below." : " Not one of the \(models.count) below."
+            rows.insert(NowcastSourceRow(
+                id: "minutely", title: "15-minute forecast",
+                value: wet ? call(ev.modelFirstWet!, ev.modelKind?.noun ?? "Rain") : "Dry",
+                detail: "\(source)What the Models box shows.\(counted)",
+                wet: wet, agrees: wet == headlineWet, note: wet == headlineWet ? nil : Self.differsNote), at: 0)
         }
 
         let n = models.count
@@ -144,13 +153,16 @@ public extension Forecast {
         if n == 0 {
             summary = "Model-by-model rain isn't available here, only the 15-minute forecast."
         } else if wetCount == 0 {
-            summary = "None of the \(n) models have rain or snow in the next 2 hours."
+            summary = n == 1 ? "The model below has no rain or snow in the next 2 hours."
+                : "None of the \(n) models below have rain or snow in the next 2 hours."
         } else {
-            summary = "\(wetCount) of \(n) models have rain or snow in the next 2 hours."
+            summary = "\(wetCount) of the \(n) models below \(wetCount == 1 ? "has" : "have") rain or snow in the next 2 hours."
         }
+        let locals = models.filter { Self.modelGrid($0, region: region)?.local == true }.count
         return NowcastSourceList(
             title: "Models", summary: summary, rows: rows,
-            footnote: "A model counts as wet from \(WeatherFormat.precipitationAmount(ModelBlend.wetHourMm)) in an hour. Next 2 hours also weighs radar and the rain gauges near you, so it can differ from most models.")
+            footnote: (locals > 0 ? "These are all the models the app blends here. The \(locals) local \(locals == 1 ? "one runs" : "ones run") on a grid of 3 km or less, fine enough to see a single shower; the global ones blur it over 9 to 25 km. " : "These are all the models the app blends here. ")
+                + "A model counts as wet from \(WeatherFormat.precipitationAmount(ModelBlend.wetHourMm)) in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models.")
     }
 
     /// Each rain gauge near you and each station reporting rain, drizzle or snow, for the list behind
@@ -241,6 +253,45 @@ public extension Forecast {
 
     /// "European (ECMWF)" for "ecmwf_ifs025".
     static func modelName(_ raw: String) -> String { WeatherModel(rawValue: raw)?.name ?? raw }
+
+    /// How fine a model's grid is at a spot, for the Models list. Local models (3 km or less here)
+    /// see a single shower; global ones average it over 9 to 25 km. Open-Meteo's GEM and GFS
+    /// "seamless" runs are the 2.5 km HRDPS and 3 km HRRR/RRFS for the first hours in North America.
+    /// `km` orders the list; the seamless runs sort just after the full-time local models.
+    typealias ModelGrid = (local: Bool, km: Double, text: String)
+
+    static func joinedDetail(_ parts: [String?]) -> String? {
+        let p = parts.compactMap { $0 }
+        return p.isEmpty ? nil : p.joined(separator: ". ")
+    }
+
+    static func modelGrid(_ raw: String, region: BlendRegion) -> ModelGrid? {
+        let northAmerica = region.id.hasPrefix("na_")
+        let europe = region.id.hasPrefix("europe")
+        func local(_ km: Double, _ text: String) -> ModelGrid { (true, km, "Local, \(text) grid") }
+        func global(_ km: Double, _ text: String) -> ModelGrid { (false, km, "Global, \(text) grid") }
+        func mixed(_ km: Double, _ text: String) -> ModelGrid { (false, km, "\(text) grid") }
+        switch raw {
+        case "gem_hrdps_continental": return local(2.5, "2.5 km")
+        case "gfs_hrrr": return local(3, "3 km")
+        case "ncep_nbm_conus": return local(2.5, "2.5 km")
+        case "gem_seamless": return northAmerica ? (true, 2.6, "Local, 2.5 km grid for the first 2 days") : global(15, "15 km")
+        case "gfs_seamless": return northAmerica ? (true, 3.1, "Local, 3 km grid in the first hours") : global(13, "13 km")
+        case "ecmwf_ifs": return global(9, "9 km")
+        case "ecmwf_ifs025", "ecmwf_aifs025_single", "ncep_aigfs025": return global(25, "25 km")
+        case "ukmo_seamless": return europe ? mixed(10, "2 km over the UK, 10 km") : global(10, "10 km")
+        case "icon_seamless": return europe ? mixed(2, "2 to 11 km") : global(11, "11 km")
+        case "meteofrance_seamless": return mixed(1.5, "1.5 to 25 km")
+        case "knmi_seamless": return local(2, "2 to 5.5 km")
+        case "dmi_seamless": return local(2, "2 km")
+        case "metno_seamless": return local(1, "1 km")
+        case "meteoswiss_icon_seamless": return local(1, "1 to 2 km")
+        case "jma_seamless": return mixed(5, "5 km over Japan, 55 km")
+        case "cma_grapes_global": return global(15, "15 km")
+        case "jma_gsm": return global(55, "55 km")
+        default: return nil
+        }
+    }
 
     /// How far ahead Next 2 hours (the 15-minute nowcast) reaches from `now`, in seconds. Heads-ups
     /// planned from the hourly forecast start after it, so they can't contradict "Dry for at least
