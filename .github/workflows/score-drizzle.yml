@@ -14,6 +14,13 @@ on:
 permissions:
   contents: read
 
+# One run at a time: two runs downloading the same archive at once both crawl (11 Dec: three
+# overlapping runs, one failed at the step's limit). A queued run starts with the cache the
+# previous one saved.
+concurrency:
+  group: score-drizzle
+  cancel-in-progress: false
+
 jobs:
   score:
     runs-on: ubuntu-latest
