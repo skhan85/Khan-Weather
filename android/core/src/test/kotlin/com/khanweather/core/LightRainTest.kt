@@ -95,4 +95,21 @@ class LightRainTest {
         assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
         assertEquals(WeatherCondition.drizzle, f.applyingRadar(RadarNow(0.3, 0.0, now)).current.condition)
     }
+
+    /** 11 Dec, 7:03 am in Milton: radar motion alone said rain in 10 min, models and gauges dry; it wasn't drizzling. */
+    @Test fun radarMotionAloneDoesNotMakeDrizzle() {
+        fun f(ev: NowcastEvidence?) = forecast(3.0, 90.0).apply {
+            minutely = minutely.mapIndexed { i, s -> if (i == 1) PrecipitationSlot(s.time, 0.1, rain = 0.1, snowfall = 0.0) else s }
+            nowcastEvidence = ev
+        }
+        val motion = NowcastEvidence(radarSource = "RainViewer radar motion", radarFirstEcho = now + 600)
+        val shown = f(motion).agreeingNowWithNowcast(now)
+        assertEquals(WeatherCondition.overcast, shown.current.condition)
+        assertEquals(Nowcast.Kind.rain, shown.nowcast(now)?.kind)
+        assertEquals(WeatherCondition.overcast, f(motion.copy(radarSource = "Xweather Minutely")).agreeingNowWithNowcast(now).current.condition)
+        assertEquals(WeatherCondition.drizzle, f(motion.copy(radarSource = "ECCC Radar 1km")).agreeingNowWithNowcast(now).current.condition)
+        val start = kotlin.math.floor(now / 900) * 900
+        assertEquals(WeatherCondition.drizzle, f(motion.copy(modelFirstWet = start + 900, modelKind = Nowcast.Kind.rain)).agreeingNowWithNowcast(now).current.condition)
+        assertEquals(WeatherCondition.drizzle, f(null).agreeingNowWithNowcast(now).current.condition)
+    }
 }

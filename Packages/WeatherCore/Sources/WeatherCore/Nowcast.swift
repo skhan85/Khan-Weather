@@ -230,6 +230,7 @@ public extension Forecast {
               let rh = current.humidity, radar?.isPrecipitating != true else { return self }
         let nearby = observation?.nearbyDrizzleStation
         let rainSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
+            && rainDueIsBacked(slots: slots)
         let source: String
         // Hamilton and Pearson are 25-35 km from Milton, so their drizzle alone isn't proof: it also
         // needs damp air and cloud cover here.
@@ -255,6 +256,24 @@ public extension Forecast {
         copy.observation?.conditionText = freezing ? "Freezing drizzle" : "Drizzle"
         copy.skySource = source
         return copy
+    }
+
+    /// Whether rain "due within the hour" rests on more than a radar guess. 11 Dec, 7:03 am in Milton:
+    /// RainViewer's radar motion put light rain 10 minutes away, every model and all 5 rain gauges
+    /// were dry, and the card said "Drizzle" from "damp air with rain due within the hour". It wasn't
+    /// drizzling (the light echo nearby was barely reaching the ground). Radar motion (RainViewer) and
+    /// Xweather's minutely forecast move echoes along; they can't tell drizzle is falling here now.
+    /// The models' own 15-minute rain, or a national radar's extrapolation, can back the clue.
+    /// With no note of the sources (the widget without the relay), the slots are the models' own.
+    func rainDueIsBacked(slots: [PrecipitationSlot]) -> Bool {
+        guard let ev = nowcastEvidence, let start = slots.first?.time else { return true }
+        let end = start.addingTimeInterval(Double(Self.drizzleLeadSlots) * 900)
+        if let m = ev.modelFirstWet, m < end, ev.modelKind != .snow { return true }
+        if let src = ev.radarSource, RelayNowcast.nationalRadarSources.contains(src),
+           let e = ev.radarFirstEcho, e < end { return true }
+        // A family report or a gauge that put the rain into the slots isn't a radar guess either.
+        if ev.reportWet == true { return true }
+        return ev.radarSource == nil
     }
 
     /// Share of the blend's models (at least 3) with measurable rain (0.2 mm) in the hour holding now.

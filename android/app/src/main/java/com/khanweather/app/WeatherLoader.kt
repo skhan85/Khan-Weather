@@ -66,7 +66,7 @@ object SnapshotStore {
 /** The same fetch steps as the iPhone app, used by the app, widgets and background checks. */
 object WeatherLoader {
     /** Sources that are a national weather service's own radar extrapolation (relay /v1/nowcast). */
-    val NATIONAL_RADAR_SOURCES = setOf("ECCC Radar 1km", "MET Norway Radar")
+    val NATIONAL_RADAR_SOURCES = com.khanweather.core.nationalRadarSources
 
     val forecastProvider = OpenMeteoProvider()
 

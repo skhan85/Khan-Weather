@@ -33,6 +33,9 @@ data class NowcastEvidence(
     }
 }
 
+/** Relay nowcast sources that are a national weather service's own radar extrapolation (iOS `RelayNowcast.nationalRadarSources`). */
+val nationalRadarSources = setOf("ECCC Radar 1km", "MET Norway Radar", "DWD Radar 1km")
+
 /** One chip under Next 2 hours: a source and what it says. */
 data class NowcastChip(
     val source: String,
