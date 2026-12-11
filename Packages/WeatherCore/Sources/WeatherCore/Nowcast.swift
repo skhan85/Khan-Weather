@@ -102,9 +102,11 @@ public extension Forecast {
 
         // Bridge live PWS rain gauges and radar directly into the current 15-minute slot.
         // Home gauges aren't heated and miss snow, so they only overrule rain, above freezing
-        // (the same rule as `dryIfGaugesSay`).
-        if observation?.gaugesSayDry == true, radar?.isPrecipitating != true,
-           current.temperature > 1, slots[0].snowfall == 0 {
+        // (the same rule as `dryIfGaugesSay`). A trace of snow in a rain slot doesn't count as snow:
+        // 11 Dec, 8:45 am in Milton, the card said "Light rain" and "Rain stopping in about 30 min"
+        // with all 5 gauges dry, because the model's slot carried a trace of snow at 3°.
+        let gaugesDry = localGaugesSayDry
+        if gaugesDry, slots[0].isMostlyRain {
             slots[0] = PrecipitationSlot(time: slots[0].time, precipitation: 0, rain: 0, snowfall: 0)
         } else if let radar, radar.isPrecipitating, !slots[0].isWet {
             // Only the radar says it's falling now; a gauge's last hour may be rain that has stopped.
@@ -122,6 +124,15 @@ public extension Forecast {
                 rain: rainPart,
                 snowfall: snowPart
             )
+        }
+
+        // With the gauges dry, rain in the next hour that only one model's 15-minute data has, while
+        // fewer than half the blend's models have rain then, is set aside (8:45 am the same day:
+        // "4 of 10 agree", and the second bar kept "Rain stopping in about 30 min" going).
+        if gaugesDry {
+            for i in slots.indices.dropFirst() where restsOnModelMinority(slots[i], now: now) {
+                slots[i] = PrecipitationSlot(time: slots[i].time, precipitation: 0, rain: 0, snowfall: 0)
+            }
         }
 
         // The Now card and this line must agree: when the card says it's raining or snowing now
@@ -231,13 +242,14 @@ public extension Forecast {
         let nearby = observation?.nearbyDrizzleStation
         let rainSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
             && rainDueIsBacked(slots: slots)
+        let wet = rainReportsHere
         let source: String
         // Hamilton and Pearson are 25-35 km from Milton, so their drizzle alone isn't proof: it also
         // needs damp air and cloud cover here.
         if let nearby, rh >= Self.drizzleHumidity, current.condition != .partlyCloudy {
             let km = observation?.nearbyDrizzleKm.map { ", \(WeatherFormat.roughDistance($0)) away" } ?? ""
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
-        } else if let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
+        } else if wet.count >= Self.widespreadWetReports,
                   (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare, current.temperature > 1,
                   rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
                   current.condition != .partlyCloudy {
@@ -277,12 +289,44 @@ public extension Forecast {
     }
 
     /// Share of the blend's models (at least 3) with measurable rain (0.2 mm) in the hour holding now.
-    var modelWetShareNow: Double? {
-        guard let h = hourly.last(where: { $0.time <= current.time }),
-              current.time.timeIntervalSince(h.time) < 3600,
+    var modelWetShareNow: Double? { modelWetShare(at: current.time) }
+
+    /// Share of the blend's models (at least 3) with measurable rain (0.2 mm) in the hour holding `time`.
+    func modelWetShare(at time: Date) -> Double? {
+        guard let h = hourly.last(where: { $0.time <= time }),
+              time.timeIntervalSince(h.time) < 3600,
               let n = h.modelCount, n >= 3, let w = h.modelsWet else { return nil }
         return Double(w) / Double(n)
     }
+
+    /// Home rain gauges here caught nothing in the last hour, it's above freezing (the gauges aren't
+    /// heated and miss snow), and the radar over the spot shows nothing falling.
+    var localGaugesSayDry: Bool {
+        observation?.gaugesSayDry == true && current.temperature > 1 && radar?.isPrecipitating != true
+    }
+
+    /// Stations and airports reporting rain that still say something about here. Light rain at a
+    /// station 20 km off doesn't outweigh home gauges here that caught nothing in the last hour:
+    /// 11 Dec, 8:46 am in Milton, Burlington Pier (about 23 km, on the lake), Hamilton and Pearson
+    /// reported light rain, the Stations chip flipped from "Dry, 5 rain gauges" to "Rain", and it
+    /// wasn't raining here. A report within `Observation.localRadiusKm` still counts.
+    var rainReportsHere: [String] {
+        guard let o = observation, let wet = o.nearbyWetStations, !wet.isEmpty else { return [] }
+        if o.gaugesSayDry, current.temperature > 1,
+           (o.nearbyWetKm ?? .infinity) > Observation.localRadiusKm { return [] }
+        return wet
+    }
+
+    /// A wet slot in the next hour that rests only on the models' own 15-minute rain (one model)
+    /// while fewer than half the blend's models have rain in that hour: no radar echo reaches it and
+    /// no report says it's wet.
+    func restsOnModelMinority(_ s: PrecipitationSlot, now: Date) -> Bool {
+        guard s.isWet, s.isMostlyRain, s.time < now.addingTimeInterval(3600),
+              let share = modelWetShare(at: s.time), share < Self.modelsWetDrizzleShare else { return false }
+        if let echo = nowcastEvidence?.radarFirstEcho, echo < s.time.addingTimeInterval(900) { return false }
+        return nowcastEvidence?.reportWet != true
+    }
+
     /// Stations or airports within 40 km reporting rain that say it drizzles here, in damp air under
     /// cloud, when most models also have rain now. Over a year at 20 cities, a neighbour's rain with
     /// most models wet meant rain here ~80% of the time at any distance; with fewer than half the
@@ -488,4 +532,9 @@ public enum MorningBriefing {
 extension PrecipitationSlot {
     /// Rain in mm an hour at this slot's pace (the Now card's drizzle/light/moderate/heavy scale).
     var hourlyRate: Double { max(rain, precipitation) * 4 }
+
+    /// Rain makes up most of the slot (snow as water, 1 cm to 0.7 mm, no more than the rain). Open-Meteo
+    /// puts a trace of snow into wet slots near freezing; that doesn't make it snow that dry home
+    /// gauges could have missed.
+    var isMostlyRain: Bool { snowfall * 0.7 <= rain }
 }

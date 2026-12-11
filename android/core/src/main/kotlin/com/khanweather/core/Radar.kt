@@ -236,7 +236,7 @@ fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
     // on the way down: a light echo there is drizzle or light rain, so it counts. Snow has its own,
     // looser rule (7 Dec, 4 pm in Milton: flurries were dropped as evaporating rain).
     val damp = (current.humidity?.toDouble() ?: 0.0) >= dampEchoHumidity
-    val groundConfirmed = !observation?.nearbyWetStations.isNullOrEmpty() || observation?.nearbyDrizzleStation != null
+    val groundConfirmed = rainReportsHere.isNotEmpty() || observation?.nearbyDrizzleStation != null
     if (!(groundConfirmed && radar.rainMmPerHour >= 0.2)) {
         if (!radar.isSnowing && current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
             (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this

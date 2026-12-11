@@ -65,6 +65,11 @@ data class Observation(
      * radar sees), nearest first. Two or more under a dry radar is widespread light rain from low cloud.
      */
     var nearbyWetStations: List<String>? = null,
+    /**
+     * How far the nearest of `nearbyWetStations` is. Past `localRadiusKm`, a report of rain loses to
+     * home rain gauges here that caught nothing in the last hour (`Forecast.rainReportsHere`).
+     */
+    var nearbyWetKm: Double? = null,
     /** Stations and airports within `drizzleReachKm` reporting snow now, nearest first (snow showers the radar may not be sure of). */
     var nearbySnowStations: List<String>? = null,
 ) {
@@ -76,6 +81,7 @@ data class Observation(
         if (condition.isRainLike && (nearbyWetStations ?: emptyList()).none { it == name }) {
             nearbyWetStations = (nearbyWetStations ?: emptyList()) + name
         }
+        if (condition.isRainLike) nearbyWetKm = minOf(nearbyWetKm ?: km, km)
         if ((condition == WeatherCondition.snow || condition == WeatherCondition.snowShowers || condition == WeatherCondition.snowGrains) &&
             (nearbySnowStations ?: emptyList()).none { it == name }) {
             nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
@@ -95,6 +101,7 @@ data class Observation(
         for (name in other.nearbyWetStations ?: emptyList()) {
             if ((nearbyWetStations ?: emptyList()).none { it == name }) nearbyWetStations = (nearbyWetStations ?: emptyList()) + name
         }
+        other.nearbyWetKm?.let { km -> nearbyWetKm = minOf(nearbyWetKm ?: km, km) }
         for (name in other.nearbySnowStations ?: emptyList()) {
             if ((nearbySnowStations ?: emptyList()).none { it == name }) nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
         }

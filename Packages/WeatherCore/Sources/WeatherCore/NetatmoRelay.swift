@@ -274,6 +274,7 @@ public struct HyperlocalObservationProvider: ObservationProvider {
         merged.nearbyDrizzleStation = base?.nearbyDrizzleStation
         merged.nearbyDrizzleKm = base?.nearbyDrizzleKm
         merged.nearbyWetStations = base?.nearbyWetStations
+        merged.nearbyWetKm = base?.nearbyWetKm
         merged.nearbySnowStations = base?.nearbySnowStations
         if let base, base.isLocal, base.windSpeed != nil {
             merged.windSpeed = base.windSpeed

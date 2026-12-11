@@ -83,7 +83,11 @@ fun Forecast.nowcastSlots(now: Epoch = nowEpoch()): List<PrecipitationSlot> {
     val slots = minutely.filter { it.time + 900 > now && it.time < now + nowcastWindow }.sortedBy { it.time }.toMutableList()
     if (slots.isEmpty() || slots[0].time > now) return emptyList()
     val r = radar
-    if (observation?.gaugesSayDry == true && r?.isPrecipitating != true && current.temperature > 1 && slots[0].snowfall == 0.0) {
+    // Home gauges aren't heated and miss snow, so they only overrule rain, above freezing. A trace of
+    // snow in a rain slot doesn't count as snow (11 Dec, 8:45 am in Milton: "Light rain" with all 5
+    // gauges dry, because the model's slot carried a trace of snow at 3°). See Nowcast.swift.
+    val gaugesDry = localGaugesSayDry
+    if (gaugesDry && slots[0].isMostlyRain) {
         slots[0] = PrecipitationSlot(slots[0].time, 0.0, 0.0, 0.0)
     } else if (r != null && r.isPrecipitating && !slots[0].isWet) {
         val hourlyRate = max(r.rainMmPerHour, r.snowCmPerHour)
@@ -91,6 +95,13 @@ fun Forecast.nowcastSlots(now: Epoch = nowEpoch()): List<PrecipitationSlot> {
         val rainPart = if (r.isRaining) max(if (r.isSnowing) PrecipitationSlot.wetThreshold else slotAmount, r.rainMmPerHour / 4.0) else 0.0
         val snowPart = if (r.isSnowing) max(if (r.isRaining) PrecipitationSlot.wetThreshold else slotAmount, r.snowCmPerHour / 4.0) else 0.0
         slots[0] = PrecipitationSlot(slots[0].time, max(slotAmount, rainPart + snowPart), rainPart, snowPart)
+    }
+    // With the gauges dry, rain in the next hour that only one model's 15-minute data has, while fewer
+    // than half the blend's models have rain then, is set aside ("4 of 10 agree", 11 Dec 8:45 am).
+    if (gaugesDry) {
+        for (i in 1 until slots.size) {
+            if (restsOnModelMinority(slots[i], now)) slots[i] = PrecipitationSlot(slots[i].time, 0.0, 0.0, 0.0)
+        }
     }
     // The Now card and this line must agree: card wet now but slot dry -> a light amount now.
     // When more is due within the hour, the dry gap before it is filled too.
@@ -156,14 +167,52 @@ private fun Forecast.nowFollowingNowcast(now: Epoch): Forecast {
 }
 
 /** Share of the blend's models (at least 3) with measurable rain (0.2 mm) in the hour holding now. */
-val Forecast.modelWetShareNow: Double?
+val Forecast.modelWetShareNow: Double? get() = modelWetShare(current.time)
+
+/** Share of the blend's models (at least 3) with measurable rain (0.2 mm) in the hour holding [time]. */
+fun Forecast.modelWetShare(time: Epoch): Double? {
+    val h = hourly.lastOrNull { it.time <= time } ?: return null
+    if (time - h.time >= 3600) return null
+    val n = h.modelCount ?: return null
+    val w = h.modelsWet ?: return null
+    return if (n >= 3) w.toDouble() / n else null
+}
+
+/**
+ * Home rain gauges here caught nothing in the last hour, it's above freezing (the gauges aren't heated
+ * and miss snow), and the radar over the spot shows nothing falling.
+ */
+val Forecast.localGaugesSayDry: Boolean
+    get() = observation?.gaugesSayDry == true && current.temperature > 1 && radar?.isPrecipitating != true
+
+/**
+ * Stations and airports reporting rain that still say something about here. Light rain at a station
+ * 20 km off doesn't outweigh home gauges here that caught nothing in the last hour (11 Dec, 8:46 am in
+ * Milton: Burlington Pier, Hamilton and Pearson flipped the Stations chip to "Rain" while it was dry).
+ * A report within `Observation.localRadiusKm` still counts.
+ */
+val Forecast.rainReportsHere: List<String>
     get() {
-        val h = hourly.lastOrNull { it.time <= current.time } ?: return null
-        if (current.time - h.time >= 3600) return null
-        val n = h.modelCount ?: return null
-        val w = h.modelsWet ?: return null
-        return if (n >= 3) w.toDouble() / n else null
+        val o = observation ?: return emptyList()
+        val wet = o.nearbyWetStations
+        if (wet.isNullOrEmpty()) return emptyList()
+        if (o.gaugesSayDry && current.temperature > 1 &&
+            (o.nearbyWetKm ?: Double.POSITIVE_INFINITY) > Observation.localRadiusKm) return emptyList()
+        return wet
     }
+
+/**
+ * A wet slot in the next hour that rests only on the models' own 15-minute rain (one model) while fewer
+ * than half the blend's models have rain in that hour: no radar echo reaches it and no report says it's wet.
+ */
+fun Forecast.restsOnModelMinority(s: PrecipitationSlot, now: Epoch): Boolean {
+    if (!s.isWet || !s.isMostlyRain || s.time >= now + 3600) return false
+    val share = modelWetShare(s.time) ?: return false
+    if (share >= modelsWetDrizzleShare) return false
+    val echo = nowcastEvidence?.radarFirstEcho
+    if (echo != null && echo < s.time + 900) return false
+    return nowcastEvidence?.reportWet != true
+}
 /** Stations or airports within 40 km reporting rain or drizzle that make it "widespread". */
 const val widespreadWetReports = 1 // one is enough: Milton 27 Nov 8:50 pm, see Nowcast.swift
 /** Share of models wet now that, in damp air under cloud, says it's drizzling. */
@@ -210,14 +259,15 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     val nearby = observation?.nearbyDrizzleStation
     val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain } &&
         rainDueIsBacked(slots)
+    val wet = rainReportsHere
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
-    } else if ((observation?.nearbyWetStations?.size ?: 0) >= widespreadWetReports &&
-        (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare && current.temperature > 1 &&
-        rh >= (if ((observation?.nearbyWetStations?.size ?: 0) >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
+    } else if (wet.size >= widespreadWetReports && (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare &&
+        current.temperature > 1 &&
+        rh >= (if (wet.size >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
         c != WeatherCondition.partlyCloudy) {
-        "light rain reported at ${observation!!.nearbyWetStations!!.take(2).joinToString(" and ")} (radar can't see it here)"
+        "light rain reported at ${wet.take(2).joinToString(" and ")} (radar can't see it here)"
     } else if (rainSoon && rh >= damperDrizzleHumidity && c != WeatherCondition.partlyCloudy) {
         "damp air with rain due within the hour (radar can't see drizzle)"
     } else if ((modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare && current.temperature > 1 &&
