@@ -263,7 +263,8 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
-    } else if (wet.size >= widespreadWetReports && current.temperature > 1 &&
+    } else if (wet.size >= widespreadWetReports && (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare &&
+        current.temperature > 1 &&
         rh >= (if (wet.size >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
         c != WeatherCondition.partlyCloudy) {
         "light rain reported at ${wet.take(2).joinToString(" and ")} (radar can't see it here)"

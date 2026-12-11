@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Quick rain probe near Milton for the last few hours: relay nowcast/bundle/reports, Open-Meteo
 15-minute + hourly rain (default model and HRDPS/HRRR), ECCC radar at the spot, METARs."""
-# 11 Dec: false drizzle from RainViewer motion with models and gauges dry (probe also on this branch).
+# 11 Dec: false drizzle (7 am radar motion; 9 am nearby stations Burlington Pier +2).
 import json, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 

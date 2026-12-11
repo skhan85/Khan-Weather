@@ -336,6 +336,33 @@ def main():
         n, w = due[k]
         print(f"  {k:52} {n:7d} {w / max(n, 1):6.0%}")
 
+    # 11 Dec, 9:05 am in Milton: Burlington Pier (24 km) and two more stations reported rain, 4 of
+    # 10 models had rain now, RH ~90%, and the card said Drizzle; it wasn't raining. How often is it
+    # wet here by number of wet neighbours (within 40 km) and the share of models with rain now?
+    grid = defaultdict(lambda: [0, 0])
+    for cname, ids in CLUSTERS.items():
+        for icao in ids:
+            if icao not in obs:
+                continue
+            nb40 = [n for n in ids if n != icao and n in obs and km(pos[icao], pos[n]) <= NEAR_KM]
+            for hour, o in obs[icao].items():
+                if not (1 < o["t"] < 15) or not o["cloudy"] or o["rh"] < 86:
+                    continue
+                nw = sum(bool(obs[n].get(hour, {}).get("wet")) for n in nb40)
+                if nw == 0:
+                    continue
+                mp = models[icao].get(hour, {})
+                share = (sum(v >= WET_MM for v in mp.values()) / len(mp)) if len(mp) >= 3 else 0
+                sb = ">=.50" if share >= 0.5 else ".25-.49" if share >= 0.25 else "<.25"
+                for rhk in ("RH>=86", "RH>=90") if o["rh"] >= 90 else ("RH>=86",):
+                    for nk in (f"{min(nw, 3)}{'+' if nw >= 3 else ''} wet nbr", "any wet nbr"):
+                        g = grid[(rhk, nk, sb)]
+                        g[0] += 1; g[1] += o["wet"]
+    print("\nWet neighbours within 40 km, >1 °C cloudy: wet here, by models with rain now")
+    for k in sorted(grid):
+        n, w = grid[k]
+        print(f"  {k[0]:7} {k[1]:12} models {k[2]:8} {n:7d} {w / max(n, 1):6.0%}")
+
     report = {}
     for rh in RH_LEVELS:
         n, w, dz = base[rh]

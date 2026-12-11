@@ -17,9 +17,18 @@ final class LightRainTests: XCTestCase {
         return f
     }
 
+    /// The hour holding now, with `wet` of `count` models raining.
+    func modelsWet(_ f: inout Forecast, _ wet: Int, of count: Int = 10) {
+        var h = HourlyForecast(time: f.current.time.addingTimeInterval(-900), temperature: f.current.temperature, condition: .overcast)
+        h.modelCount = count
+        h.modelsWet = wet
+        f.hourly = [h]
+    }
+
     func testTwoNearbyRainReportsUnderADryRadarMeanDrizzle() {
         let now = Date()
         var f = forecast(temperature: 5, humidity: 92)
+        modelsWet(&f, 6)
         var o = Observation(stationName: "3 Netatmo stations", observedAt: now, temperature: 5, distanceKm: 2)
         o.noteDrizzle(station: "Hamilton Airport", km: 26, condition: .rain, observedAt: now)
         f.observation = o
@@ -133,6 +142,7 @@ final class LightRainTests: XCTestCase {
         XCTAssertEqual(forecast(temperature: 7, humidity: 86).applyingRadar(moderateLight).current.condition, .rain)
 
         var f = forecast(temperature: 7, humidity: 86)
+        modelsWet(&f, 6)
         var o = Observation(stationName: "3 Netatmo stations", observedAt: now, temperature: 7, distanceKm: 3)
         o.noteDrizzle(station: "Hamilton Airport", km: 34, condition: .rain, observedAt: now)
         o.noteDrizzle(station: "Waterloo Airport", km: 37, condition: .rain, observedAt: now)
@@ -168,6 +178,24 @@ final class LightRainTests: XCTestCase {
         o.noteDrizzle(station: "Hamilton Airport", km: 26, condition: .drizzle, observedAt: now)
         wet.observation = o
         XCTAssertEqual(wet.applyingRadarNowcast(relay).minutely[0].precipitation, 0.1, accuracy: 0.001)
+    }
+
+    /// 11 Dec, 9:05 am in Milton: Burlington Pier (24 km) and two more stations reported rain, 4 of
+    /// 10 models had rain now, home gauges dry, and the card said "Drizzle". It wasn't raining.
+    func testFarStationRainNeedsMostModels() {
+        let now = Date()
+        var f = forecast(temperature: 3, humidity: 90)
+        var o = Observation(stationName: "3 home weather stations", observedAt: now, temperature: 3, distanceKm: 3)
+        o.noteDrizzle(station: "Burlington Pier", km: 24, condition: .rain, observedAt: now)
+        o.noteDrizzle(station: "Hamilton RBG", km: 25, condition: .rain, observedAt: now)
+        o.noteDrizzle(station: "Hamilton Airport", km: 30, condition: .rain, observedAt: now)
+        f.observation = o
+        modelsWet(&f, 4)
+        let shown = f.agreeingNowWithNowcast(at: now)
+        XCTAssertEqual(shown.current.condition, .overcast)
+        XCTAssertNil(shown.nowcast(at: now), "Next 2 hours doesn't say rain is stopping under a dry card")
+        modelsWet(&f, 6)
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
     }
 
     /// 11 Dec, 7:03 am in Milton: RainViewer's radar motion said light rain in 10 min, the models and
