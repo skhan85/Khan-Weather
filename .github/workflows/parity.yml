@@ -1,0 +1,25 @@
+name: Parity
+
+# Keeps the iPhone and Android apps in step: flags a pull request that changes a feature on one
+# platform only, or a PARITY.md row whose files are gone. See PARITY.md.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check both platforms change together
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 .github/scripts/parity_check.py "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"

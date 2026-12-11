@@ -103,9 +103,15 @@ object Prefs {
     var rainNotifications: Boolean
         get() = sp.getBoolean("rainNotifications", false)
         set(v) = sp.edit().putBoolean("rainNotifications", v).apply()
+    /** Until it's switched either way, storm heads-ups follow the alert or rain switch, as on iPhone. */
     var stormNotifications: Boolean
-        get() = sp.getBoolean("stormNotifications", true)
+        get() = if (sp.contains("stormNotifications")) sp.getBoolean("stormNotifications", true)
+            else alertNotifications || rainNotifications
         set(v) = sp.edit().putBoolean("stormNotifications", v).apply()
+    /** The lock-screen rain countdown (an ongoing notification with a running timer). Same key as iPhone. */
+    var rainCountdown: Boolean
+        get() = sp.getBoolean("rainLiveActivity", true)
+        set(v) = sp.edit().putBoolean("rainLiveActivity", v).apply()
     var notificationFrequency: String
         get() = sp.getString("notificationFrequency", "frequent")!!
         set(v) = sp.edit().putString("notificationFrequency", v).apply()
@@ -127,8 +133,6 @@ object Prefs {
         showDetails = true
         showAirQuality = true
         hyperlocal = ObservationSource.hyperlocalDefault
-        stormNotifications = true
-        notificationFrequency = "frequent"
     }
     var lastBackgroundCheck: Double?
         get() = sp.getString("lastBackgroundCheck", null)?.toDoubleOrNull()

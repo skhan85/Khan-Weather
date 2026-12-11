@@ -275,8 +275,17 @@ object RainHeadsUp {
     /** How long a Now card that said rain, drizzle or snow keeps "starting soon" heads-ups away. */
     const val shownWetHolds = 45.0 * 60
 
-    /** [shownWet]: the app showed rain, drizzle or snow falling here within [shownWetHolds]. */
-    fun shouldNotify(nowcast: Nowcast?, lastNotified: Epoch?, now: Epoch = nowEpoch(), shownWet: Boolean = false): Nowcast? {
+    /**
+     * [shownWet]: the app showed rain, drizzle or snow falling here within [shownWetHolds].
+     * [quietPeriod]: the cooldown from the "Rain & storm frequency" setting.
+     */
+    fun shouldNotify(
+        nowcast: Nowcast?,
+        lastNotified: Epoch?,
+        now: Epoch = nowEpoch(),
+        shownWet: Boolean = false,
+        quietPeriod: Double = RainHeadsUp.quietPeriod,
+    ): Nowcast? {
         if (shownWet) return null
         val c = nowcast?.change as? Nowcast.Change.Starting ?: return null
         if (c.minutes > lookAhead) return null

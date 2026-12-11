@@ -32,14 +32,18 @@ import java.net.URL
  * The app's own notifications, no third-party service: every 30 minutes or so WorkManager runs
  * [CheckWorker], which refreshes the widgets and asks the official alert services about the
  * current location and saved places, then posts anything new. Rain and frost heads-ups follow
- * the same rules as the iPhone app.
+ * the same rules as the iPhone app: storm heads-ups, the frequency setting's cooldown, rain
+ * spells scheduled up to 24 hours ahead, the 7:30 AM briefing and the lock-screen rain countdown.
  */
 object Notifier {
     private const val ALERTS = "alerts"
     private const val RAIN = "rain"
     private const val FROST = "frost"
     private const val MORNING = "morning"
+    private const val STORM = "storm"
+    private const val COUNTDOWN = "countdown"
     private const val UPDATES = "updates"
+    private const val COUNTDOWN_ID = 5
     private val json = Json
 
     fun createChannels(context: Context) {
@@ -49,6 +53,12 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(RAIN, "Rain and snow starting", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(FROST, "Frost tonight", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(MORNING, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(STORM, "Storm heading your way", NotificationManager.IMPORTANCE_HIGH))
+        // Silent, and shown in full on the lock screen, like the iPhone's Live Activity.
+        nm.createNotificationChannel(NotificationChannel(COUNTDOWN, "Rain countdown on the lock screen", NotificationManager.IMPORTANCE_LOW).apply {
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+        })
         nm.createNotificationChannel(NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
@@ -86,14 +96,14 @@ object Notifier {
         if (forecast.current.condition.isWetOrStorm) Prefs.prefs.edit().putString("lastShownWet", nowEpoch().toString()).apply()
     }
 
-    fun markRainSeen(nowcast: Nowcast?) {
-        if (nowcast?.change is Nowcast.Change.Starting) Prefs.prefs.edit().putString("lastRainNotification", nowEpoch().toString()).apply()
-    }
+    /** Kept for callers; as on iPhone, glancing at the app no longer locks out upcoming rain reminders. */
+    @Suppress("UNUSED_PARAMETER")
+    fun markRainSeen(nowcast: Nowcast?) {}
 
     private fun canPost(context: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun post(context: Context, channel: String, id: Int, title: String, body: String) {
+    internal fun post(context: Context, channel: String, id: Int, title: String, body: String) {
         if (!canPost(context)) return
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -129,11 +139,153 @@ object Notifier {
         }
         Widgets.updateAll(context)
         if (Prefs.alertNotifications) checkAlerts(context, here, alertsHere.await())
-        if (forecast != null && here != null) {
-            if (Prefs.rainNotifications) checkRain(context, forecast)
-            if (Prefs.frostNotifications) checkFrost(context, forecast)
-            if (Prefs.morningBriefing) checkMorningBriefing(context, forecast)
+        if (Prefs.stormNotifications && here != null) runCatching { checkStorm(context, here) }
+        if (forecast != null && here != null) planHeadsUps(context, forecast)
+        else {
+            val wm = WorkManager.getInstance(context)
+            if (!Prefs.rainNotifications) wm.cancelAllWorkByTag(RAIN_AHEAD)
+            if (!Prefs.frostNotifications) wm.cancelAllWorkByTag(FROST_AHEAD)
+            if (!Prefs.morningBriefing) wm.cancelAllWorkByTag(MORNING_AHEAD)
         }
+    }
+
+    // MARK: Heads-ups planned ahead, like the iPhone's scheduled notifications.
+
+    private const val RAIN_AHEAD = "rain-ahead"
+    private const val FROST_AHEAD = "frost-ahead"
+    private const val MORNING_AHEAD = "morning-briefing"
+    private val quietPeriod get() = Prefs.quietPeriodSeconds
+    private fun epochPref(key: String) = Prefs.prefs.getString(key, null)?.toDoubleOrNull()
+    private fun setEpochPref(key: String, v: Epoch) = Prefs.prefs.edit().putString(key, v.toString()).apply()
+
+    // Heads-ups waiting to fire: unique work name → when.
+    private var scheduled: Map<String, Double>
+        get() = Prefs.prefs.getString("scheduledHeadsUps", null)?.let {
+            runCatching { json.decodeFromString(MapSerializer(String.serializer(), Double.serializer()), it) }.getOrNull()
+        } ?: emptyMap()
+        set(v) = Prefs.prefs.edit().putString("scheduledHeadsUps", json.encodeToString(MapSerializer(String.serializer(), Double.serializer()), v)).apply()
+
+    /**
+     * Rain, frost, morning briefing and the countdown from one forecast for where you are. The
+     * open app calls it too ([foreground]), so the countdown appears as soon as rain shows up.
+     */
+    fun planHeadsUps(context: Context, forecast: Forecast, foreground: Boolean = false, now: Epoch = nowEpoch()) {
+        updateRainCountdown(context, forecast, now)
+        if (foreground) return
+        settleScheduled(context, now)
+        val wm = WorkManager.getInstance(context)
+        if (Prefs.rainNotifications) checkRain(context, forecast, now) else wm.cancelAllWorkByTag(RAIN_AHEAD)
+        if (Prefs.frostNotifications) checkFrost(context, forecast, now) else wm.cancelAllWorkByTag(FROST_AHEAD)
+        if (Prefs.morningBriefing) checkMorningBriefing(context, forecast, now) else wm.cancelAllWorkByTag(MORNING_AHEAD)
+    }
+
+    /**
+     * Heads-ups still in the future are replaced with the newer forecast below. One whose time
+     * has come is left to fire; it marks itself as sent, so nothing is posted twice.
+     */
+    private fun settleScheduled(context: Context, now: Epoch) {
+        val wm = WorkManager.getInstance(context)
+        val keep = mutableMapOf<String, Double>()
+        for ((name, at) in scheduled) {
+            if (at > now + 60) wm.cancelUniqueWork(name) else if (at > now - 6 * 3600) keep[name] = at
+        }
+        scheduled = keep
+    }
+
+    private fun planAt(
+        context: Context, name: String, tag: String, at: Epoch, channel: String, id: Int, title: String, body: String,
+        markKey: String, markValue: String?, now: Epoch,
+    ) {
+        val data = workDataOf(
+            "channel" to channel, "id" to id, "title" to title, "body" to body,
+            "markKey" to markKey, "markValue" to markValue,
+        )
+        val request = OneTimeWorkRequestBuilder<HeadsUpWorker>()
+            .setInitialDelay(((at - now) * 1000).toLong().coerceAtLeast(0), TimeUnit.MILLISECONDS)
+            .setInputData(data)
+            .addTag(tag)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, request)
+        scheduled = scheduled + (name to at)
+    }
+
+    /** A planned heads-up's time came: post it unless one like it already went out. */
+    internal fun firePlanned(context: Context, data: Data, now: Epoch = nowEpoch()) {
+        val markKey = data.getString("markKey") ?: return
+        val markValue = data.getString("markValue")
+        if (markValue == null) {
+            // Rain: the cooldown counts heads-ups from either path.
+            val last = epochPref(markKey)
+            if (last != null && now - last < quietPeriod) return
+            setEpochPref(markKey, now)
+        } else {
+            if (Prefs.prefs.getString(markKey, null) == markValue) return
+            Prefs.prefs.edit().putString(markKey, markValue).apply()
+        }
+        post(context, data.getString("channel") ?: RAIN, data.getInt("id", 2), data.getString("title") ?: return, data.getString("body") ?: return)
+    }
+
+    // MARK: Storm heading your way
+
+    /**
+     * A thunderstorm, downpour or snow squall on radar upwind of you and due within the hour or so
+     * (or thunder forecast right here where there's no radar). Once per cooldown, and it also
+     * counts as the rain heads-up so the two don't both fire.
+     */
+    private suspend fun checkStorm(context: Context, here: Coordinate, now: Epoch = nowEpoch()) {
+        val last = epochPref("lastStormNotification")
+        val storm = StormWatch.shouldNotify(StormWatchProvider().check(here, now), lastNotified = last,
+            quietPeriod = quietPeriod, now = now) ?: return
+        setEpochPref("lastStormNotification", now)
+        setEpochPref("lastRainNotification", now)
+        val first = scheduled.keys.filter { it.startsWith(RAIN_AHEAD) }.minByOrNull { scheduled[it] ?: 0.0 }
+        if (first != null && (scheduled[first] ?: 0.0) > now + 60) {
+            WorkManager.getInstance(context).cancelUniqueWork(first)
+            scheduled = scheduled - first
+        }
+        val body = storm.body(now, java.util.TimeZone.getDefault().id,
+            distance = { WeatherFormat.distance(it) ?: "${it.toInt()} km" }, speed = { WeatherFormat.wind(it) })
+        post(context, STORM, 6, storm.title, body)
+    }
+
+    // MARK: Rain countdown on the lock screen
+
+    /**
+     * Keeps the lock-screen rain countdown in step with the nowcast where you are: it appears when
+     * rain is due within the hour, follows it through to the end and goes once it's dry. Between
+     * checks the timer runs on its own.
+     */
+    fun updateRainCountdown(context: Context, forecast: Forecast, now: Epoch = nowEpoch()) {
+        val nm = NotificationManagerCompat.from(context)
+        val countdown = if (Prefs.rainCountdown) RainCountdown.from(forecast.nowcast(now), now) else null
+        val showing = runCatching {
+            context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == COUNTDOWN_ID }
+        }.getOrDefault(false)
+        if (countdown == null || (!showing && !countdown.startsCountdown) || !canPost(context)) {
+            nm.cancel(COUNTDOWN_ID)
+            return
+        }
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = NotificationCompat.Builder(context, COUNTDOWN)
+            .setSmallIcon(R.drawable.ic_weather_notif)
+            .setContentTitle(countdown.title)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(((countdown.staleAfter - now) * 1000).toLong().coerceAtLeast(60_000))
+        countdown.subtitle?.let { b.setContentText(it) }
+        val at = countdown.at
+        if (at != null) {
+            b.setWhen((at * 1000).toLong()).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            if (countdown.subtitle == null) b.setContentText("Around ${TimeText.time(at, forecast.timeZoneIdentifier)}")
+        } else {
+            b.setShowWhen(false)
+        }
+        try { nm.notify(COUNTDOWN_ID, b.build()) } catch (_: SecurityException) {}
     }
 
     private suspend fun checkAlerts(context: Context, here: Coordinate?, hereAlerts: List<WeatherAlert>?) {
@@ -152,19 +304,35 @@ object Notifier {
         notified = seen
     }
 
-    private fun checkRain(context: Context, forecast: Forecast) {
-        val now = nowEpoch()
-        val last = Prefs.prefs.getString("lastRainNotification", null)?.toDoubleOrNull()
-        if (last != null && now - last < RainHeadsUp.quietPeriod) return
+    private fun checkRain(context: Context, forecast: Forecast, now: Epoch) {
+        val last = epochPref("lastRainNotification")
         val nowcast = forecast.nowcast(now)
         // The app showed rain or drizzle here lately, or this forecast does: no "starting" heads-up under it.
-        val shownAt = Prefs.prefs.getString("lastShownWet", null)?.toDoubleOrNull()
+        val shownAt = epochPref("lastShownWet")
         val shownWet = forecast.current.condition.isWetOrStorm ||
             (shownAt != null && now - shownAt in -60.0..RainHeadsUp.shownWetHolds)
-        val soon = RainHeadsUp.shouldNotify(nowcast, last, now, shownWet)
+        var skipFirstHour = false
+        // Starting within the hour: post now (respecting the cooldown).
+        val soon = RainHeadsUp.shouldNotify(nowcast, last, now, shownWet, quietPeriod)
         if (soon != null && ModelAgreement.wetAgrees(forecast.hourly, now)) {
-            Prefs.prefs.edit().putString("lastRainNotification", now.toString()).apply()
+            skipFirstHour = true
+            setEpochPref("lastRainNotification", now)
             post(context, RAIN, 2, if (soon.kind == Nowcast.Kind.snow) "Snow on the way" else "Rain on the way", rainBody(soon, now, forecast.timeZoneIdentifier))
+        }
+        // Also plan up to 3 separate wet spells over the next 24 hours, 20 minutes ahead of each,
+        // so heads-ups still come on time if a background check runs late.
+        val lastNow = epochPref("lastRainNotification")
+        val windows = RainHeadsUp.upcomingWetWindows(forecast.hourly, now,
+            from = if (skipFirstHour || shownWet) 3600.0 else 0.0, within = 24,
+            gap = maxOf(quietPeriod, 2.0 * 3600), maxCount = 3)
+        for ((time, snow) in windows) {
+            val fireAt = time - 20 * 60
+            if (fireAt <= now + 60) continue
+            if (lastNow != null && fireAt - lastNow < quietPeriod) continue
+            val what = if (snow) "Snow" else "Rain"
+            planAt(context, "$RAIN_AHEAD-${time.toLong()}", RAIN_AHEAD, fireAt, RAIN, 2, "$what on the way",
+                "$what expected to start around ${TimeText.time(time, forecast.timeZoneIdentifier)}. Open the app for the latest.",
+                "lastRainNotification", null, now)
         }
     }
 
@@ -173,32 +341,34 @@ object Notifier {
         return "${n.text}, around ${TimeText.time(now + c.minutes * 60.0, zone)}."
     }
 
-    /** "Frost likely tonight", once a day, from 2 PM to 10 PM, when most models agree. */
-    private fun checkFrost(context: Context, forecast: Forecast) {
-        val now = nowEpoch()
+    /**
+     * "Frost likely tonight", once a day, delivered in the afternoon or evening, when most models
+     * agree. Found in the morning, it's planned for 2 PM.
+     */
+    private fun checkFrost(context: Context, forecast: Forecast, now: Epoch) {
         val cal = forecast.cal
         val hour = cal.hour(now)
-        val today = cal.localDate(now).toString()
-        if (hour < 14 || hour > 22 || Prefs.prefs.getString("lastFrostNotificationDay", null) == today) return
+        val today = AccuracyLog.dayString(now, cal.zone)
+        if (hour > 22 || Prefs.prefs.getString("lastFrostNotificationDay", null) == today) return
         val frost = ModelAgreement.frost(forecast, now) ?: return
-        Prefs.prefs.edit().putString("lastFrostNotificationDay", today).apply()
-        post(context, FROST, 3, "Frost likely tonight",
-            "${frost.agreeing} of ${frost.total} forecast models drop to ${WeatherFormat.temperature(0.0)} or below by about ${TimeText.hour(frost.time, forecast.timeZoneIdentifier)}. Cover plants and watch for icy spots.")
+        val title = "Frost likely tonight"
+        val body = "${frost.agreeing} of ${frost.total} forecast models drop to ${WeatherFormat.temperature(0.0)} or below by about ${TimeText.hour(frost.time, forecast.timeZoneIdentifier)}. Cover plants and watch for icy spots."
+        if (hour >= 14) {
+            Prefs.prefs.edit().putString("lastFrostNotificationDay", today).apply()
+            post(context, FROST, 3, title, body)
+        } else {
+            planAt(context, "$FROST_AHEAD-$today", FROST_AHEAD, cal.settingHour(now, 14), FROST, 3, title, body,
+                "lastFrostNotificationDay", today, now)
+        }
     }
 
-    /** Morning weather summary once per day around 7–9 AM local time. */
-    private fun checkMorningBriefing(context: Context, forecast: Forecast) {
-        val now = nowEpoch()
-        val cal = forecast.cal
-        val hour = cal.hour(now)
-        val today = cal.localDate(now).toString()
-        if (hour < 7 || hour > 9 || Prefs.prefs.getString("lastMorningBriefingDay", null) == today) return
-        val day = forecast.displayDay(now) ?: return
-        Prefs.prefs.edit().putString("lastMorningBriefingDay", today).apply()
-        val hiLo = "High ${WeatherFormat.temperature(day.high)}, low ${WeatherFormat.temperature(day.low)}"
-        val cond = day.summary ?: day.condition.description
-        val chance = day.precipitationProbability?.takeIf { it >= 20 }?.let { " · ${WeatherFormat.percent(it)} chance of ${day.precipitationKind.noun}" } ?: ""
-        post(context, MORNING, 4, "Today's forecast", "$cond. $hiLo$chance.")
+    /** The 7:30 AM briefing, planned ahead with the same title and lines as on iPhone. */
+    private fun checkMorningBriefing(context: Context, forecast: Forecast, now: Epoch) {
+        val msg = MorningBriefing.next(forecast, now = now) ?: return
+        if (Prefs.prefs.getString("lastMorningBriefingDay", null) == msg.dayKey) return
+        if (msg.fireAt - now <= 60) return
+        planAt(context, "$MORNING_AHEAD-${msg.dayKey}", MORNING_AHEAD, msg.fireAt, MORNING, 4, msg.title, msg.body,
+            "lastMorningBriefingDay", msg.dayKey, now)
     }
 
     /** Checks GitHub's fixed `android-latest` release at most once every 6 hours and notifies when a newer build is posted. */
@@ -250,6 +420,15 @@ object Notifier {
             .build()
         NotificationManagerCompat.from(context).notify(9001, notif)
         Prefs.prefs.edit().putInt("notifiedUpdateBuild", remoteBuild).apply()
+    }
+}
+
+/** Posts one heads-up planned ahead (rain spell, 2 PM frost, 7:30 briefing) when its time comes. */
+class HeadsUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Prefs.init(applicationContext)
+        runCatching { Notifier.firePlanned(applicationContext, inputData) }
+        return Result.success()
     }
 }
 
