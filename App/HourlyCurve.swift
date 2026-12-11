@@ -218,7 +218,7 @@ struct HourlyCurve: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text(g.map { "Gust \(WeatherFormat.windNumber($0))" } ?? " ")
+                    Text(g.map { "Gust \(WeatherFormat.wind($0))" } ?? " ")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(gustColor)
                         .lineLimit(1)

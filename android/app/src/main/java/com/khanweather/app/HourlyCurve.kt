@@ -152,8 +152,9 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                                 Column(Modifier.width(col).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                                     Text(WeatherFormat.wind(w), style = style(10.sp, FontWeight.Bold), maxLines = 1)
                                     Spacer(Modifier.height(2.dp))
-                                    Text(g?.let { "Gust ${WeatherFormat.windNumber(it)}" } ?: " ",
-                                        style = style(10.sp, FontWeight.SemiBold, gustColor), maxLines = 1)
+                                    // 9sp so "Gust 100 km/h" still fits the 58dp column (Compose here has no auto-shrink).
+                                    Text(g?.let { "Gust ${WeatherFormat.wind(it)}" } ?: " ",
+                                        style = style(9.sp, FontWeight.SemiBold, gustColor), maxLines = 1, softWrap = false)
                                     Spacer(Modifier.height(4.dp))
                                     Box(contentAlignment = Alignment.BottomCenter) {
                                         if (g != null) {
