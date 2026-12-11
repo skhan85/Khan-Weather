@@ -251,7 +251,7 @@ class HyperlocalObservationProvider(
                 condition = base?.condition, conditionText = base?.conditionText,
                 skyStationName = base?.stationName, skyDataProvider = base?.dataProvider, skyDistanceKm = base?.distanceKm,
                 nearbyDrizzleStation = base?.nearbyDrizzleStation, nearbyDrizzleKm = base?.nearbyDrizzleKm,
-                nearbyWetStations = base?.nearbyWetStations,
+                nearbyWetStations = base?.nearbyWetStations, nearbyWetKm = base?.nearbyWetKm,
                 nearbySnowStations = base?.nearbySnowStations,
             )
             if (base != null && base.isLocal && base.windSpeed != null) {

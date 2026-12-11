@@ -141,8 +141,9 @@ public extension Forecast {
                 add(.stations, "Drizzle", [name, o.nearbyDrizzleKm.map { WeatherFormat.roughDistance($0) }].compactMap { $0 }.joined(separator: ", "), wet: true)
             } else if let snow = o.nearbySnowStations, let name = snow.first, snowAirNow {
                 add(.stations, "Snow", snow.count > 1 ? "\(name) +\(snow.count - 1)" : name, wet: true)
-            } else if let wet = o.nearbyWetStations, let name = wet.first {
-                add(.stations, "Rain", wet.count > 1 ? "\(name) +\(wet.count - 1)" : name, wet: true)
+            } else if let name = rainReportsHere.first {
+                let more = rainReportsHere.count - 1
+                add(.stations, "Rain", more > 0 ? "\(name) +\(more)" : name, wet: true)
             } else if let mm = o.rainLastHourMm, mm >= 0.1, (o.rainGauges ?? 0) > 0 {
                 add(.stations, "Rain", "\(WeatherFormat.precipitationAmount(mm)) last hour", wet: true)
             } else if o.condition?.isPrecipitation == true, o.skyIsLocal {

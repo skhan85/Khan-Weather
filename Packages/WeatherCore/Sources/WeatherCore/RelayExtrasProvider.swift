@@ -325,7 +325,7 @@ public extension Forecast {
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
             let end = start + 900
-            if dryVeto, start < startEpoch + 2700, slot.snowfall == 0, slot.precipitation < 0.5 {
+            if dryVeto, start < startEpoch + 2700, slot.isMostlyRain, slot.precipitation < 0.5 {
                 return PrecipitationSlot(time: slot.time, precipitation: 0, rain: 0, snowfall: 0)
             }
             let matching = nc.slots.filter { $0.epoch >= start && $0.epoch < end }
