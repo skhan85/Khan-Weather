@@ -3,9 +3,9 @@ name: Android APK
 on:
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml", "Packages/WeatherCore/blend-regions.json", "Packages/WeatherCore/mos-stations.json"]
+    paths: ["android/**", ".github/workflows/android.yml", "Packages/WeatherCore/blend-regions.json", "Packages/WeatherCore/mos-stations.json", "Packages/WeatherCore/parity-cases.json"]
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml", "Packages/WeatherCore/blend-regions.json", "Packages/WeatherCore/mos-stations.json"]
+    paths: ["android/**", ".github/workflows/android.yml", "Packages/WeatherCore/blend-regions.json", "Packages/WeatherCore/mos-stations.json", "Packages/WeatherCore/parity-cases.json"]
   workflow_dispatch:
 
 concurrency:

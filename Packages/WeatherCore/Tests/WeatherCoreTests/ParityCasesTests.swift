@@ -1,0 +1,63 @@
+import XCTest
+@testable import WeatherCore
+
+/// Runs the cases in Packages/WeatherCore/parity-cases.json, which the Android tests
+/// (ParityCasesTest.kt) run too, so both apps keep giving the same answers.
+final class ParityCasesTests: XCTestCase {
+    private struct Cases: Decodable {
+        struct Wmo: Decodable { let code: Int?; let condition: String }
+        struct Text: Decodable { let text: String; let condition: String? }
+        struct Feels: Decodable {
+            let temperature: Double; let windKmh: Double?; let dewPoint: Double?
+            let value: Double?; let kind: String?
+        }
+        struct Dew: Decodable { let temperature: Double; let humidity: Double; let dewPoint: Double }
+        let wmoCode: [Wmo]
+        let environmentCanadaText: [Text]
+        let feelsLike: [Feels]
+        let dewPoint: [Dew]
+    }
+
+    private func load() throws -> Cases {
+        // Tests/WeatherCoreTests/ParityCasesTests.swift -> Packages/WeatherCore/parity-cases.json
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("parity-cases.json")
+        return try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url))
+    }
+
+    func testWmoCodes() throws {
+        let cases = try load().wmoCode
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(WeatherCondition(wmoCode: c.code).rawValue, c.condition, "WMO code \(String(describing: c.code))")
+        }
+    }
+
+    func testEnvironmentCanadaText() throws {
+        for c in try load().environmentCanadaText {
+            XCTAssertEqual(EnvironmentCanadaProvider.condition(fromText: c.text)?.rawValue, c.condition, "\"\(c.text)\"")
+        }
+    }
+
+    func testFeelsLike() throws {
+        for c in try load().feelsLike {
+            let label = "t=\(c.temperature) wind=\(String(describing: c.windKmh)) dew=\(String(describing: c.dewPoint))"
+            let result = FeelsLike.value(temperature: c.temperature, windKmh: c.windKmh, dewPoint: c.dewPoint)
+            guard let expected = c.value else {
+                XCTAssertNil(result, label)
+                continue
+            }
+            guard let result else { return XCTFail("no value for \(label)") }
+            XCTAssertEqual(result.value, expected, accuracy: 0.001, label)
+            XCTAssertEqual(result.kind.rawValue, c.kind, label)
+        }
+    }
+
+    func testDewPoint() throws {
+        for c in try load().dewPoint {
+            let d = try XCTUnwrap(FeelsLike.dewPoint(temperature: c.temperature, humidity: c.humidity))
+            XCTAssertEqual(d, c.dewPoint, accuracy: 0.001, "t=\(c.temperature) rh=\(c.humidity)")
+        }
+    }
+}
