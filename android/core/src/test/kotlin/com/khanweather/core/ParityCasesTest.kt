@@ -1,0 +1,75 @@
+package com.khanweather.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * Runs the cases in Packages/WeatherCore/parity-cases.json, which the iPhone tests
+ * (ParityCasesTests.swift) run too, so both apps keep giving the same answers.
+ */
+class ParityCasesTest {
+    private val cases: JsonObject by lazy {
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null && !File(dir, "Packages/WeatherCore/parity-cases.json").exists()) dir = dir.parentFile
+        val file = File(requireNotNull(dir) { "parity-cases.json not found above ${System.getProperty("user.dir")}" },
+            "Packages/WeatherCore/parity-cases.json")
+        Json.parseToJsonElement(file.readText()).jsonObject
+    }
+
+    private fun rows(name: String): List<JsonObject> = cases.getValue(name).jsonArray.map { it.jsonObject }
+    private fun JsonObject.str(key: String): String? = this[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.num(key: String): Double? = this[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.doubleOrNull
+
+    @Test fun wmoCodes() {
+        val list = rows("wmoCode")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val code = row["code"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.intOrNull
+            assertEquals(row.str("condition"), WeatherCondition.fromWmo(code).name, "WMO code $code")
+        }
+    }
+
+    @Test fun environmentCanadaText() {
+        for (row in rows("environmentCanadaText")) {
+            val text = row.str("text")!!
+            assertEquals(row.str("condition"), ECCC.condition(text)?.name, "\"$text\"")
+        }
+    }
+
+    @Test fun feelsLike() {
+        for (row in rows("feelsLike")) {
+            val t = row.num("temperature")!!
+            val wind = row.num("windKmh")
+            val dew = row.num("dewPoint")
+            val label = "t=$t wind=$wind dew=$dew"
+            val result = FeelsLike.value(t, wind, dew)
+            val expected = row.num("value")
+            if (expected == null) {
+                assertNull(result, label)
+            } else {
+                close(expected, result?.first, 0.001, label)
+                assertEquals(row.str("kind"), result?.second?.name, label)
+            }
+        }
+    }
+
+    @Test fun dewPoint() {
+        for (row in rows("dewPoint")) {
+            val t = row.num("temperature")!!
+            val rh = row.num("humidity")!!
+            close(row.num("dewPoint")!!, FeelsLike.dewPoint(t, rh), 0.001, "t=$t rh=$rh")
+        }
+    }
+}

@@ -1,0 +1,411 @@
+{
+  "_comment": "Shared test cases for the iPhone (WeatherCore) and Android (core) apps. Both test suites read this file, so a change to either app's weather rules must keep both passing. Numbers are rounded to 4 decimals; compare within 0.001.",
+  "wmoCode": [
+    {
+      "code": 0,
+      "condition": "clear"
+    },
+    {
+      "code": 1,
+      "condition": "mainlyClear"
+    },
+    {
+      "code": 2,
+      "condition": "partlyCloudy"
+    },
+    {
+      "code": 3,
+      "condition": "overcast"
+    },
+    {
+      "code": 45,
+      "condition": "fog"
+    },
+    {
+      "code": 48,
+      "condition": "fog"
+    },
+    {
+      "code": 51,
+      "condition": "drizzle"
+    },
+    {
+      "code": 53,
+      "condition": "drizzle"
+    },
+    {
+      "code": 55,
+      "condition": "drizzle"
+    },
+    {
+      "code": 56,
+      "condition": "freezingDrizzle"
+    },
+    {
+      "code": 57,
+      "condition": "freezingDrizzle"
+    },
+    {
+      "code": 61,
+      "condition": "rain"
+    },
+    {
+      "code": 63,
+      "condition": "rain"
+    },
+    {
+      "code": 65,
+      "condition": "rain"
+    },
+    {
+      "code": 66,
+      "condition": "freezingRain"
+    },
+    {
+      "code": 67,
+      "condition": "freezingRain"
+    },
+    {
+      "code": 71,
+      "condition": "snow"
+    },
+    {
+      "code": 73,
+      "condition": "snow"
+    },
+    {
+      "code": 75,
+      "condition": "snow"
+    },
+    {
+      "code": 77,
+      "condition": "snowGrains"
+    },
+    {
+      "code": 80,
+      "condition": "rainShowers"
+    },
+    {
+      "code": 81,
+      "condition": "rainShowers"
+    },
+    {
+      "code": 82,
+      "condition": "rainShowers"
+    },
+    {
+      "code": 85,
+      "condition": "snowShowers"
+    },
+    {
+      "code": 86,
+      "condition": "snowShowers"
+    },
+    {
+      "code": 95,
+      "condition": "thunderstorm"
+    },
+    {
+      "code": 96,
+      "condition": "thunderstormHail"
+    },
+    {
+      "code": 99,
+      "condition": "thunderstormHail"
+    },
+    {
+      "code": 4,
+      "condition": "unknown"
+    },
+    {
+      "code": 100,
+      "condition": "unknown"
+    },
+    {
+      "code": null,
+      "condition": "unknown"
+    }
+  ],
+  "environmentCanadaText": [
+    {
+      "text": "Light Rain",
+      "condition": "rain"
+    },
+    {
+      "text": "Rain",
+      "condition": "rain"
+    },
+    {
+      "text": "Light Rainshower",
+      "condition": "rainShowers"
+    },
+    {
+      "text": "Rain Showers",
+      "condition": "rainShowers"
+    },
+    {
+      "text": "Light Drizzle",
+      "condition": "drizzle"
+    },
+    {
+      "text": "Freezing Rain",
+      "condition": "freezingRain"
+    },
+    {
+      "text": "Freezing Drizzle",
+      "condition": "freezingDrizzle"
+    },
+    {
+      "text": "Light Snow",
+      "condition": "snow"
+    },
+    {
+      "text": "Blowing Snow",
+      "condition": "snow"
+    },
+    {
+      "text": "Light Flurries",
+      "condition": "snowShowers"
+    },
+    {
+      "text": "Snow Shower",
+      "condition": "snowShowers"
+    },
+    {
+      "text": "Snow Grains",
+      "condition": "snowGrains"
+    },
+    {
+      "text": "Ice Crystals",
+      "condition": "snowGrains"
+    },
+    {
+      "text": "Ice Pellets",
+      "condition": "thunderstormHail"
+    },
+    {
+      "text": "Thunderstorm",
+      "condition": "thunderstorm"
+    },
+    {
+      "text": "Thunderstorm with Hail",
+      "condition": "thunderstormHail"
+    },
+    {
+      "text": "Fog",
+      "condition": "fog"
+    },
+    {
+      "text": "Mist",
+      "condition": "fog"
+    },
+    {
+      "text": "Haze",
+      "condition": "fog"
+    },
+    {
+      "text": "Smoke",
+      "condition": "fog"
+    },
+    {
+      "text": "Sunny",
+      "condition": "clear"
+    },
+    {
+      "text": "Clear",
+      "condition": "clear"
+    },
+    {
+      "text": "Mainly Sunny",
+      "condition": "mainlyClear"
+    },
+    {
+      "text": "Mainly Clear",
+      "condition": "mainlyClear"
+    },
+    {
+      "text": "Mostly Cloudy",
+      "condition": "mostlyCloudy"
+    },
+    {
+      "text": "Cloudy Periods",
+      "condition": "mostlyCloudy"
+    },
+    {
+      "text": "Partly Cloudy",
+      "condition": "partlyCloudy"
+    },
+    {
+      "text": "A few clouds",
+      "condition": "partlyCloudy"
+    },
+    {
+      "text": "Cloudy",
+      "condition": "overcast"
+    },
+    {
+      "text": "Overcast",
+      "condition": "overcast"
+    },
+    {
+      "text": "Precipitation",
+      "condition": "rain"
+    },
+    {
+      "text": "Not observed",
+      "condition": null
+    },
+    {
+      "text": "",
+      "condition": null
+    },
+    {
+      "text": "Windy",
+      "condition": null
+    }
+  ],
+  "feelsLike": [
+    {
+      "temperature": -10,
+      "windKmh": 20,
+      "dewPoint": null,
+      "value": -17.8606,
+      "kind": "windChill"
+    },
+    {
+      "temperature": -20,
+      "windKmh": 40,
+      "dewPoint": -25,
+      "value": -34.1347,
+      "kind": "windChill"
+    },
+    {
+      "temperature": 0,
+      "windKmh": 5,
+      "dewPoint": -5,
+      "value": -1.5894,
+      "kind": "windChill"
+    },
+    {
+      "temperature": 5,
+      "windKmh": 30,
+      "dewPoint": 0,
+      "value": 0.0508,
+      "kind": "windChill"
+    },
+    {
+      "temperature": 10,
+      "windKmh": 10,
+      "dewPoint": 5,
+      "value": 8.6315,
+      "kind": "windChill"
+    },
+    {
+      "temperature": 10,
+      "windKmh": 4,
+      "dewPoint": 5,
+      "value": 10,
+      "kind": "apparent"
+    },
+    {
+      "temperature": 11,
+      "windKmh": 30,
+      "dewPoint": 5,
+      "value": 11,
+      "kind": "apparent"
+    },
+    {
+      "temperature": 15,
+      "windKmh": 20,
+      "dewPoint": 10,
+      "value": 15,
+      "kind": "apparent"
+    },
+    {
+      "temperature": 25,
+      "windKmh": 10,
+      "dewPoint": 20,
+      "value": 32.5698,
+      "kind": "humidex"
+    },
+    {
+      "temperature": 30,
+      "windKmh": 15,
+      "dewPoint": 24,
+      "value": 41.277,
+      "kind": "humidex"
+    },
+    {
+      "temperature": 20,
+      "windKmh": 10,
+      "dewPoint": 10,
+      "value": 21.2783,
+      "kind": "humidex"
+    },
+    {
+      "temperature": 22,
+      "windKmh": 0,
+      "dewPoint": 8,
+      "value": 22,
+      "kind": "apparent"
+    },
+    {
+      "temperature": 25,
+      "windKmh": null,
+      "dewPoint": null,
+      "value": null,
+      "kind": null
+    },
+    {
+      "temperature": -5,
+      "windKmh": null,
+      "dewPoint": -8,
+      "value": -5,
+      "kind": "apparent"
+    },
+    {
+      "temperature": 28,
+      "windKmh": null,
+      "dewPoint": 10,
+      "value": 29.2783,
+      "kind": "humidex"
+    }
+  ],
+  "dewPoint": [
+    {
+      "temperature": 25,
+      "humidity": 60,
+      "dewPoint": 16.6977
+    },
+    {
+      "temperature": 0,
+      "humidity": 80,
+      "dewPoint": -3.0386
+    },
+    {
+      "temperature": -10,
+      "humidity": 70,
+      "dewPoint": -14.4359
+    },
+    {
+      "temperature": 30,
+      "humidity": 100,
+      "dewPoint": 30
+    },
+    {
+      "temperature": 15,
+      "humidity": 0.5,
+      "dewPoint": -41.0379
+    },
+    {
+      "temperature": 20,
+      "humidity": 150,
+      "dewPoint": 20
+    },
+    {
+      "temperature": 35,
+      "humidity": 40,
+      "dewPoint": 19.3919
+    }
+  ]
+}
