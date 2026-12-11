@@ -131,6 +131,90 @@ def test_relay_nowcast_rate_rejects_non_radar_forecast_and_lookup_preserves_disk
     assert after[cell].get("pinned") is True and after[cell].get("name") == "Milton", after
 
 
+def synth_models(cell, days=30, seed=5, calm_bias=0.0):
+    """Truth plus three models: 'good' close to it, 'bad' 2.5° noisy, 'mid' in between; rain calls
+    where 'good' is right 95% of hours and 'bad' guesses. Calm, clear hours run calm_bias warm."""
+    rnd = random.Random(seed)
+    key = cell.replace(",", "_")
+    truth = {}
+    for h in range(days * 24 + 1):
+        t = NOW - days * 86400 + h * 3600 - 7 * 60
+        wet = 1 if rnd.random() < 0.25 else 0
+        truth[t] = (5 + 4 * math.sin(2 * math.pi * (t % 86400) / 86400) + rnd.gauss(0, 0.5), wet)
+        L.append_jsonl(L.path("obs", key + ".jsonl"),
+                       {"t": t, "temp": round(truth[t][0], 1), "temp_src": "station X 3 km",
+                        "wet": wet, "wet_src": "radar"})
+    for s in range(days * 8):
+        issued = NOW - days * 86400 + s * 10800
+        hours = {}
+        for lead in range(1, 121):
+            v = int(issued - issued % 3600 + lead * 3600)
+            if v not in truth:
+                continue
+            tt, wet = truth[v]
+            calm = (v // 3600) % 4 == 0           # a quarter of hours clear and calm
+            shift = calm_bias if calm else 0.0
+            good = tt + shift + rnd.gauss(0, 0.6)
+            mid = tt + shift + rnd.gauss(0, 1.3)
+            bad = tt + shift + rnd.gauss(0, 2.5)
+            gw = wet if rnd.random() < 0.95 else 1 - wet
+            bw = 1 if rnd.random() < 0.5 else 0
+            mw = wet if rnd.random() < 0.8 else 1 - wet
+            models = {"good": [round(good, 2), 0.33, 1.0 * gw], "mid": [round(mid, 2), 0.33, 1.0 * mw],
+                      "bad": [round(bad, 2), 0.33, 1.0 * bw]}
+            blend = (good + mid + bad) / 3
+            share = round((gw + mw + bw) / 3, 2)
+            hours[str(v)] = [round(blend, 2), share, 0.3, models, 10.0 if calm else 80.0, 5.0 if calm else 20.0]
+        L.append_jsonl(L.path("fc", key + ".jsonl"), {"t": issued, "region": "na_east", "hours": hours})
+
+
+def test_models_with_a_better_track_record_get_more_weight():
+    cell = L.cell_of(44.0, -79.0)
+    synth_models(cell)
+    out = L.learn(cell, NOW)
+    m = out["models"]
+    assert m["enabled"], m
+    assert m["short"]["good"] > 1.2 and m["short"]["bad"] < 0.8, m
+    assert m["long"]["good"] > m["long"]["mid"] > m["long"]["bad"], m
+    assert m["mae_learned"] < 0.97 * m["mae_raw"], m
+    assert m["rain_enabled"], m
+    assert m["rain"]["good"] > 1 > m["rain"]["bad"], m
+    assert m["brier_learned"] < m["brier_raw"], m
+    assert out["status"] == "correcting"
+
+
+def test_calm_clear_hours_get_their_own_bias():
+    cell = L.cell_of(44.5, -79.5)
+    synth_models(cell, seed=6, calm_bias=2.0)
+    t = L.learn(cell, NOW)["temperature"]
+    assert t["enabled"], t
+    assert t["calm_enabled"], t
+    assert sum(t["bias_3h_calm"]) / 8 > 0.7, t["bias_3h_calm"]     # shrunk: fewer calm hours
+    assert max(abs(x) for x in t["bias_3h_other"]) < 0.5, t["bias_3h_other"]
+    assert t["mae_calm_split"] < t["mae_single"], t
+
+
+def test_no_calm_difference_keeps_one_set():
+    cell = L.cell_of(45.0, -80.0)
+    synth_models(cell, seed=7, calm_bias=0.0)
+    t = L.learn(cell, NOW)["temperature"]
+    assert not t["calm_enabled"] and t["bias_3h_calm"] is None, t
+
+
+def test_old_rows_without_models_learn_no_weights():
+    cell = L.cell_of(43.51, -79.88)
+    out = L.learn(cell, NOW)       # written by test_warm_nights_are_learned_and_proven (3-field rows)
+    assert not out["models"]["enabled"] and out["models"]["short"] == {}, out["models"]
+    assert not out["temperature"]["calm_enabled"]
+
+
+def test_band_ramp_matches_app():
+    assert L.band_share(6) == 1 and L.band_share(18) == 1 and L.band_share(30) == 0
+    assert abs(L.band_share(24) - 0.5) < 1e-9
+    f = {"short": {"a": 2.0}, "long": {"a": 1.0}}
+    assert abs(L.factor_at(f, "a", 24) - 1.5) < 1e-9 and L.factor_at(f, "b", 3) == 1.0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

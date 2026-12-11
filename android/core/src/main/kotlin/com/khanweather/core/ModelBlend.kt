@@ -90,6 +90,55 @@ object ModelBlend {
         return if (r.enabled && f.isFinite()) f.coerceIn(0.5, 1.6) else 1.0
     }
 
+    /** Bounds on a model's learned weight multiplier (tools/learn/learner.py MODEL_RANGE). */
+    const val learnedModelMin = 0.4
+    const val learnedModelMax = 2.5
+
+    /** How much of a model's next-day multiplier applies at `leadHours`; the rest is its days 2-5
+     * one. All next-day to 18 h, all days 2-5 from 30 h (learner.py band_share). */
+    fun learnedBandShare(leadHours: Double): Double = max(0.0, min(1.0, (30 - leadHours) / 12))
+
+    private fun clampFactor(v: Double?): Double =
+        if (v == null || !v.isFinite()) 1.0 else v.coerceIn(learnedModelMin, learnedModelMax)
+
+    /** The learned multiplier on `model`'s temperature weight here, from its track record against
+     * this place's stations (LearnedCorrections.Models); 1 when nothing is proven. */
+    fun learnedModelFactor(model: WeatherModel, leadHours: Double, coordinate: Coordinate): Double {
+        val m = learned(coordinate)?.models ?: return 1.0
+        if (!m.enabled) return 1.0
+        val key = reverseModelKeyMap[model] ?: return 1.0
+        val s = learnedBandShare(leadHours)
+        return s * clampFactor(m.short?.get(key)) + (1 - s) * clampFactor(m.long?.get(key))
+    }
+
+    /** The share of models calling rain this hour, each counted by how often its rain calls were
+     * right here (LearnedCorrections.Models.rain); null when nothing is proven or under 3 models.
+     * Fitted on the next 48 hours, so used there only. */
+    fun learnedWetShare(precipitation: Map<WeatherModel, Double>, leadHours: Double, coordinate: Coordinate?): Double? {
+        if (leadHours > 48 || coordinate == null || precipitation.size < 3) return null
+        val m = learned(coordinate)?.models ?: return null
+        if (m.rain_enabled != true) return null
+        val factors = m.rain?.takeIf { it.isNotEmpty() } ?: return null
+        var num = 0.0
+        var den = 0.0
+        for ((model, mm) in precipitation) {
+            val f = clampFactor(reverseModelKeyMap[model]?.let { factors[it] })
+            num += f * (if (mm >= wetHourMm) 1.0 else 0.0)
+            den += f
+        }
+        return if (den > 0) num / den else null
+    }
+
+    /** An hour counts as clear and calm under this much cloud (%) and wind (km/h): where a valley or
+     * a field can run colder than the models (learner.py CALM_CLOUD, CALM_WIND). */
+    const val calmCloud = 30.0
+    const val calmWind = 10.0
+
+    fun isCalm(cloudCover: Double?, windSpeed: Double?): Boolean? {
+        if (cloudCover == null || windSpeed == null) return null
+        return cloudCover < calmCloud && windSpeed < calmWind
+    }
+
     private val synopticModels = setOf(
         WeatherModel.europeAI, WeatherModel.europe, WeatherModel.germany,
         WeatherModel.canada, WeatherModel.us, WeatherModel.uk,
@@ -171,16 +220,27 @@ object ModelBlend {
     }
 
     /** Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`,
-     * attenuated under windy/overcast regimes where clear-sky radiative biases wash out. */
+     * attenuated under windy/overcast regimes where clear-sky radiative biases wash out. Where this
+     * place has proven calm/other sets, `regimeCloud` (the blend's cloud cover) and `windSpeed` pick
+     * the set for the hour instead, and no attenuation is needed. */
     fun diurnalBias(
         epoch: Double,
         leadHours: Double,
         coordinate: Coordinate? = null,
         cloudCover: Double? = null,
         windSpeed: Double? = null,
+        regimeCloud: Double? = null,
     ): Double {
         val map = diurnalBiasMap
-        val learnedBins = coordinate?.let { learnedMap[spotKey(it)]?.temperature?.provenBins }
+        val learnedTemp = coordinate?.let { learnedMap[spotKey(it)]?.temperature }
+        var learnedBins = learnedTemp?.provenBins
+        var regimeChosen = false
+        val sets = learnedTemp?.provenRegimes
+        val calm = isCalm(regimeCloud, windSpeed)
+        if (sets != null && calm != null) {
+            learnedBins = if (calm) sets.first else sets.second
+            regimeChosen = true
+        }
         val bins = learnedBins ?: coordinate?.let { map[spotKey(it)] } ?: map["default"] ?: return 0.0
         if (bins.size != 8) return 0.0
         val secOfDay = ((epoch % 86400.0) + 86400.0) % 86400.0
@@ -192,7 +252,7 @@ object ModelBlend {
         val raw = bins[i0] * (1 - frac) + bins[i1] * frac
         val leadScale = if (leadHours <= 120) 1.0 else max(0.6, 1.0 - 0.4 * (leadHours - 120) / 96.0)
         val windyOrOvercast = (windSpeed ?: 0.0) >= 22.0 || ((cloudCover ?: 0.0) >= 85.0 && (windSpeed ?: 0.0) >= 12.0)
-        val regimeScale = if (windyOrOvercast) 0.5 else 1.0
+        val regimeScale = if (windyOrOvercast && !regimeChosen) 0.5 else 1.0
         return raw * leadScale * regimeScale
     }
 
@@ -221,8 +281,17 @@ object ModelBlend {
         return (byDay[i][model] ?: 0.0) * (1 - f) + (byDay[j][model] ?: 0.0) * f
     }
 
+    /** `learned`: also apply the model's learned track-record multiplier here (temperatures only:
+     * that's what it was measured on). */
     fun weight(model: WeatherModel, leadHours: Double, region: BlendRegion = BlendRegion.home,
-               coordinate: Coordinate? = null): Double {
+               coordinate: Coordinate? = null, learned: Boolean = false): Double {
+        val w = baseWeight(model, leadHours, region, coordinate)
+        if (!learned || coordinate == null) return w
+        return w * learnedModelFactor(model, leadHours, coordinate)
+    }
+
+    private fun baseWeight(model: WeatherModel, leadHours: Double, region: BlendRegion,
+                           coordinate: Coordinate?): Double {
         val byDay = region.byDay
         if (byDay.isEmpty()) return 1.0
         val prior = tablePrior(model, leadHours, region)
@@ -263,13 +332,15 @@ object ModelBlend {
     /**
      * Weighted average of the models that have a value; null if none do. For lead hours 0...6,
      * with a live station temperature and each model's temperature at that minute, the weights
-     * lean toward the models that match the station.
+     * lean toward the models that match the station. `learned`: weight models by their proven track
+     * record here too (temperatures).
      */
     fun blend(values: Map<WeatherModel, Double>, leadHours: Double,
               region: BlendRegion = BlendRegion.home,
               observedTemperature: Double? = null,
               currentModelTemps: Map<WeatherModel, Double>? = null,
-              coordinate: Coordinate? = null): Double? {
+              coordinate: Coordinate? = null,
+              learned: Boolean = false): Double? {
         val present = values.filterKeys { it in region.models }
         if (present.isEmpty()) return null
 
@@ -279,7 +350,7 @@ object ModelBlend {
         if (liveShare > 0 && observedTemperature != null && currentModelTemps != null) {
             var invTotal = 0.0
             for (model in present.keys) {
-                val priorFloor = max(weight(model, leadHours, region, coordinate), 0.04)
+                val priorFloor = max(weight(model, leadHours, region, coordinate, learned), 0.04)
                 val nowTemp = currentModelTemps[model] ?: continue
                 val err = abs(nowTemp - observedTemperature)
                 val invSq = priorFloor / (err * err + errorSoftening)
@@ -292,7 +363,7 @@ object ModelBlend {
         var sum = 0.0
         var total = 0.0
         for ((model, value) in present) {
-            val prior = weight(model, leadHours, region, coordinate)
+            val prior = weight(model, leadHours, region, coordinate, learned)
             val dyn = errorWeights[model]
             val w = if (liveShare > 0 && dyn != null) prior * (1 - liveShare) + dyn * liveShare else prior
             sum += value * w
@@ -417,10 +488,11 @@ object ModelBlend {
     const val wetDayMm = 0.5
     const val minModelsForChance = 4
 
-    /** Open-Meteo's hourly chance averaged with the share of blend models that are wet. */
-    fun hourlyChance(openMeteo: Double?, wet: Int, count: Int): Double? {
+    /** Open-Meteo's hourly chance averaged with the share of blend models that are wet.
+     * `learnedShare` (0..1, `learnedWetShare`) takes the place of the plain share where proven. */
+    fun hourlyChance(openMeteo: Double?, wet: Int, count: Int, learnedShare: Double? = null): Double? {
         if (count < minModelsForChance) return openMeteo
-        val share = 100.0 * wet / count
+        val share = 100.0 * (learnedShare ?: (wet.toDouble() / count))
         if (openMeteo == null) return share.rnd()
         return (0.5 * openMeteo + 0.5 * share).rnd()
     }

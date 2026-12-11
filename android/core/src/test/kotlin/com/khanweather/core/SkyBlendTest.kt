@@ -11,10 +11,12 @@ class SkyBlendTest {
     private val lahore = Coordinate(31.55, 74.34)
     private val milton = Coordinate(43.51, -79.88)
 
-    @Test fun onlySouthAsiaAsksForCloudCover() {
+    /** Every region asks for cloud cover (it tells calm, clear hours apart); only South Asia's sky uses it. */
+    @Test fun everyRegionAsksForCloudCover() {
         assertEquals("sw_asia", BlendRegion.at(lahore).id)
         assertTrue(OpenMeteoProvider().blendURL(lahore).contains("cloud_cover"))
-        assertFalse(OpenMeteoProvider().blendURL(milton).contains("cloud_cover"))
+        assertTrue(OpenMeteoProvider().blendURL(milton).contains("cloud_cover"))
+        assertFalse(BlendRegion.at(milton).id in ModelBlend.skyBlendRegions)
     }
 
     @Test fun skyClassEdges() {

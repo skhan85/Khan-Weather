@@ -6,10 +6,12 @@ final class SkyBlendTests: XCTestCase {
     let lahore = Coordinate(latitude: 31.55, longitude: 74.34)
     let milton = Coordinate(latitude: 43.51, longitude: -79.88)
 
-    func testOnlySouthAsiaAsksForCloudCover() {
+    /// Every region asks for cloud cover (it tells calm, clear hours apart); only South Asia's sky uses it.
+    func testEveryRegionAsksForCloudCover() {
         XCTAssertEqual(BlendRegion.at(lahore).id, "sw_asia")
         XCTAssertTrue(OpenMeteoProvider().blendURL(for: lahore).absoluteString.contains("cloud_cover"))
-        XCTAssertFalse(OpenMeteoProvider().blendURL(for: milton).absoluteString.contains("cloud_cover"))
+        XCTAssertTrue(OpenMeteoProvider().blendURL(for: milton).absoluteString.contains("cloud_cover"))
+        XCTAssertFalse(ModelBlend.skyBlendRegions.contains(BlendRegion.at(milton).id))
     }
 
     func testSkyClassEdges() {

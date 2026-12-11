@@ -92,7 +92,7 @@ class OpenMeteoProvider(
         return buildUrl(baseURL,
             "latitude" to dstr(c.latitude), "longitude" to dstr(c.longitude),
             "hourly" to "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m" +
-                (if (region.id in ModelBlend.skyBlendRegions) ",cloud_cover" else ""),
+                ",cloud_cover",
             "models" to region.models.joinToString(",") { it.raw },
             "timezone" to "auto", "timeformat" to "unixtime", "forecast_days" to forecastDays.toString())
     }
@@ -132,6 +132,8 @@ class OpenMeteoProvider(
             val modelTemperatures: Map<WeatherModel, Double> = emptyMap(),
             /** Blended cloud cover (%), only where ModelBlend.skyBlendRegions uses it. */
             val cloudCover: Double? = null,
+            /** The share of models calling rain weighted by their track record here, where proven. */
+            val learnedWetShare: Double? = null,
         )
 
         val hourly = mutableMapOf<Long, Hour>()
@@ -205,7 +207,8 @@ class OpenMeteoProvider(
             val gusts = series("wind_gusts_10m")
             val dews = series("dew_point_2m")
             val blendSky = region.id in ModelBlend.skyBlendRegions
-            val clouds = if (blendSky) series("cloud_cover") else emptyMap()
+            // Cloud cover: the sky where `skyBlendRegions` uses it, and everywhere for clear, calm hours.
+            val clouds = series("cloud_cover")
             val modelElev = root["elevation"].numOnly
 
             var observedTemperature = anchor?.temperature
@@ -234,14 +237,16 @@ class OpenMeteoProvider(
                 }
                 val hourTemps = at(temps)
                 val hourWind = ModelBlend.blend(at(winds), lead, region, coordinate = coordinate)
-                val hourCloud = at(clouds).takeIf { blendSky && it.size >= 3 }
+                val blendedCloud = at(clouds).takeIf { it.size >= 3 }
                     ?.let { ModelBlend.blend(it, lead, region, coordinate = coordinate) }?.coerceIn(0.0, 100.0)
+                val hourCloud = if (blendSky) blendedCloud else null
                 val liveShare = ModelBlend.liveShare(lead, observedTemperature, currentModelTemps)
-                val mos = ModelBlend.diurnalBias(t, lead, coordinate, hourCloud, hourWind) * (1 - liveShare)
+                val mos = ModelBlend.diurnalBias(t, lead, coordinate, hourCloud, hourWind, blendedCloud) * (1 - liveShare)
                 val elevShift = ModelBlend.elevationAdjustment(modelElev, coordinate, hourWind)
                 val tempAdjust = elevShift - mos
                 val correctedTemps = if (tempAdjust == 0.0) hourTemps else hourTemps.mapValues { it.value + tempAdjust }
-                val temp = ModelBlend.blend(correctedTemps, lead, region, observedTemperature, currentModelTemps, coordinate) ?: continue
+                val temp = ModelBlend.blend(correctedTemps, lead, region, observedTemperature, currentModelTemps, coordinate,
+                    learned = true) ?: continue
                 val values = correctedTemps.values.toList()
                 val hourPrecip = at(precip).filterKeys { correctedTemps.containsKey(it) }
                 val hourSnow = at(snow).filterKeys { correctedTemps.containsKey(it) }
@@ -250,7 +255,8 @@ class OpenMeteoProvider(
                 val snowShare = ModelBlend.precipitationSnowShare(temp, hourPrecip, hourSnow, hourDew)
                 out.hourly[t.toLong()] = ModelTemperatures.Hour(
                     temperature = temp,
-                    feelsLike = ModelBlend.blend(at(feels), lead, region, observedTemperature, currentModelTemps, coordinate),
+                    feelsLike = ModelBlend.blend(at(feels), lead, region, observedTemperature, currentModelTemps, coordinate,
+                        learned = true),
                     low = values.min(), high = values.max(), count = values.size,
                     wet = wet, freezing = values.count { it <= 0 },
                     precipitation = hourPrecip,
@@ -263,6 +269,7 @@ class OpenMeteoProvider(
                     dewPoint = hourDew,
                     modelTemperatures = correctedTemps,
                     cloudCover = hourCloud,
+                    learnedWetShare = ModelBlend.learnedWetShare(hourPrecip, lead, coordinate),
                 )
             }
             return out
@@ -412,7 +419,8 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
             h.modelsWet = t.wet
             h.modelsFreezing = t.freezing
             if (t.precipitation.isNotEmpty()) h.modelPrecipitation = t.precipitation.mapKeys { it.key.raw }
-            h.precipitationProbability = ModelBlend.hourlyChance(h.precipitationProbability, t.wet, t.count)
+            h.precipitationProbability = ModelBlend.hourlyChance(h.precipitationProbability, t.wet, t.count,
+                t.learnedWetShare)
             t.windSpeed?.let { h.windSpeed = max(0.0, it) }
             t.windGusts?.let { h.windGusts = max(h.windSpeed ?: 0.0, it) }
             t.dewPoint?.let { h.dewPoint = min(h.temperature, it) }
@@ -464,8 +472,10 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
         val coord = temps.coordinate ?: location
         val region = temps.region ?: BlendRegion.at(coord)
         val midLead = (hours[hours.size / 2].time - (temps.now ?: current.time)) / 3600.0
-        val modelMax = ModelBlend.blend(fullModels.mapValues { it.value.max() }, midLead, region, coordinate = coord)
-        val modelMin = ModelBlend.blend(fullModels.mapValues { it.value.min() }, midLead, region, coordinate = coord)
+        val modelMax = ModelBlend.blend(fullModels.mapValues { it.value.max() }, midLead, region, coordinate = coord,
+            learned = true)
+        val modelMin = ModelBlend.blend(fullModels.mapValues { it.value.min() }, midLead, region, coordinate = coord,
+            learned = true)
         val highLift = modelMax?.let { max(0.0, it - rawHi) } ?: 0.0
         val lowDrop = modelMin?.let { 0.5 * max(0.0, rawLo - it) } ?: 0.0
         d.phaseHighLift = if (highLift > 0.0) highLift else null

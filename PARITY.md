@@ -26,6 +26,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Radar map: lightning, key, rings, stations, storm line | `App/RadarMapView.swift` | `android/app/src/main/java/com/khanweather/app/RadarScreen.kt` | Same |
 | Air quality and pollen | `App/AirQualityView.swift` | `android/app/src/main/java/com/khanweather/app/AirQualityCard.kt` | Same |
 | Model comparison and grid | `App/ModelComparisonView.swift` | `android/app/src/main/java/com/khanweather/app/ModelScreens.kt` | Same |
+| Learned corrections per place: diurnal bias, calm and clear nights, model weights by track record, weighted rain votes | `Packages/WeatherCore/Sources/WeatherCore/ModelBlend.swift`, `OpenMeteoProvider.swift` | `android/core/src/main/kotlin/com/khanweather/core/ModelBlend.kt`, `Learned.kt`, `OpenMeteoProvider.kt` | Same |
 | Forecast accuracy tracking | `App/AccuracyTracker.swift` | `android/app/src/main/java/com/khanweather/app/AccuracyTracker.kt` | Same |
 | Places: search, postal codes, rename, reorder, delete | `App/PlacesView.swift` | `android/app/src/main/java/com/khanweather/app/PlacesScreen.kt` | Same; iPhone uses Apple's geocoder, Android the phone's |
 | Units welcome and presets | `App/UnitsWelcomeView.swift` | `android/app/src/main/java/com/khanweather/app/UnitsWelcome.kt` | Same |
