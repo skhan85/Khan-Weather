@@ -507,8 +507,12 @@ private struct ForecastList: View {
         let dry = nowcast == nil ? forecast.dryHeadline() : nil
         if nowcast != nil || dry != nil {
             Section {
+                let tz = forecast.timeZone
                 NextTwoHoursView(nowcast: nowcast, slots: forecast.nowcastSlots(), dryText: dry,
-                                 chips: forecast.nowcastChips(), timeZone: forecast.timeZone)
+                                 chips: forecast.nowcastChips(),
+                                 modelList: forecast.nowcastModelList(time: { TimeText.time($0, tz) }),
+                                 stationList: forecast.nowcastStationList(time: { TimeText.time($0, tz) }),
+                                 timeZone: tz)
             } header: {
                 SkySectionHeader(title: "Next 2 hours", systemImage: "umbrella")
             }

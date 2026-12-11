@@ -64,6 +64,8 @@ data class HourlyForecast(
     var modelCount: Int? = null,
     var modelsWet: Int? = null,
     var modelsFreezing: Int? = null,
+    /** Each model's rain or snow this hour, mm, keyed by `WeatherModel.raw` (the Models list). */
+    var modelPrecipitation: Map<String, Double>? = null,
 ) {
     /** What a precipitation chance for this hour would be. */
     val precipitationKind: PrecipitationKind

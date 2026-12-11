@@ -149,9 +149,21 @@ struct NextTwoHoursView: View {
     var dryText: String? = nil
     /// What radar, the models, stations and reports each say.
     var chips: [NowcastChip] = []
+    /// The lists behind the Models and Stations boxes, opened with a tap.
+    var modelList: NowcastSourceList? = nil
+    var stationList: NowcastSourceList? = nil
     var timeZone: TimeZone = .current
     /// Fixed time for previews.
     var now: Date = Date()
+    @State private var openList: NowcastSourceList?
+
+    private func list(for source: NowcastChip.Source) -> NowcastSourceList? {
+        switch source {
+        case .models: return modelList
+        case .stations: return stationList
+        default: return nil
+        }
+    }
 
     private var headline: String { nowcast?.text ?? dryText ?? "Dry for at least the next 2 hours" }
 
@@ -203,13 +215,20 @@ struct NextTwoHoursView: View {
                 Image(systemName: symbol)
                     .foregroundStyle(Brand.gold)
             }
-            if !chips.isEmpty { SourceChips(chips: chips) }
+            if !chips.isEmpty {
+                SourceChips(chips: chips, opens: { list(for: $0) != nil }) { openList = list(for: $0) }
+            }
             if nowcast != nil { bars }
         }
         .foregroundStyle(.white)
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([headline, clockLine].compactMap { $0 } + chips.map { "\($0.source.rawValue): \($0.value)" }).joined(separator: ". "))
+        .accessibilityActions {
+            if let modelList { Button("Show each model") { openList = modelList } }
+            if let stationList { Button("Show each station") { openList = stationList } }
+        }
+        .sheet(item: $openList) { NowcastSourceSheet(list: $0) }
     }
 
     @ViewBuilder private var bars: some View {
@@ -298,42 +317,135 @@ struct NextTwoHoursView: View {
 /// A gold dot marks the ones that agree with the line above; the others are dimmed.
 struct SourceChips: View {
     let chips: [NowcastChip]
+    /// Whether a box has a list behind it (Models, Stations); those get a chevron and open on tap.
+    var opens: (NowcastChip.Source) -> Bool = { _ in false }
+    var onTap: (NowcastChip.Source) -> Void = { _ in }
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
             ForEach(chips) { chip in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(chip.agrees ? Brand.gold : Color.white.opacity(0.35))
-                            .frame(width: 6, height: 6)
-                        Text(chip.source.rawValue)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
-                    Text(chip.value)
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    if let detail = chip.detail {
-                        Text(detail)
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
+                if opens(chip.source) {
+                    Button { onTap(chip.source) } label: { box(chip, chevron: true) }
+                        .buttonStyle(.plain)
+                } else {
+                    box(chip, chevron: false)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(chip.agrees ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(chip.agrees ? Brand.gold.opacity(0.45) : Color.white.opacity(0.12), lineWidth: 1)
-                )
-                .opacity(chip.agrees ? 1 : 0.8)
             }
         }
+    }
+
+    private func box(_ chip: NowcastChip, chevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(chip.agrees ? Brand.gold : Color.white.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                Text(chip.source.rawValue)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+                if chevron {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            Text(chip.value)
+                .font(.subheadline.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            if let detail = chip.detail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(chip.agrees ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(chip.agrees ? Brand.gold.opacity(0.45) : Color.white.opacity(0.12), lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .opacity(chip.agrees ? 1 : 0.8)
+    }
+}
+
+/// The list behind the Models or Stations box: each model's call for the next 2 hours, or each
+/// rain gauge and station report, with the ones that differ or don't count marked.
+struct NowcastSourceSheet: View {
+    let list: NowcastSourceList
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(list.summary)
+                        .font(.headline)
+                    VStack(spacing: 0) {
+                        ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 { Divider().overlay(Color.white.opacity(0.12)) }
+                            rowView(row)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let footnote = list.footnote {
+                        Text(footnote)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                .padding(16)
+            }
+            .foregroundStyle(.white)
+            .background(Color(red: 0.06, green: 0.08, blue: 0.13).ignoresSafeArea())
+            .navigationTitle(list.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func rowView(_ row: NowcastSourceRow) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle()
+                .fill(row.agrees ? Brand.gold : Color.white.opacity(0.35))
+                .frame(width: 7, height: 7)
+                .padding(.top, 6)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(row.title)
+                        .font(.body.weight(.semibold))
+                    Spacer(minLength: 8)
+                    Text(row.value)
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(row.wet ? Color(red: 0.55, green: 0.8, blue: 1) : .white)
+                        .multilineTextAlignment(.trailing)
+                }
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                if let note = row.note {
+                    Text(note)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(row.counted ? Brand.gold.opacity(0.9) : .white.opacity(0.6))
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .opacity(row.counted ? 1 : 0.6)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -40,6 +40,8 @@ public struct Observation: Equatable, Codable, Sendable {
     }
     public var rainGauges: Int?
     public var rainLastHourMm: Double?
+    /// Each home rain gauge behind `rainGauges`, nearest first, for the Stations list.
+    public var rainGaugeReadings: [GaugeReading]?
     /// Home stations only: each nearby station's reading, nearest first, so a sun-heated one can
     /// be set aside against the forecast (see `Forecast.applying(_:)`).
     public var stationTemperatures: [Double]?
@@ -95,6 +97,10 @@ public struct Observation: Equatable, Codable, Sendable {
     /// radar over one spot to be sure of; a nearby report says the showers are snow.
     public var nearbySnowStations: [String]?
 
+    /// Every report behind `nearbyWetStations`, `nearbySnowStations` and `nearbyDrizzleStation`, with
+    /// its distance and time, for the Stations list.
+    public var stationReports: [StationReport]?
+
     public static let drizzleReachKm: Double = 40
 
     /// Notes another report's drizzle or rain when it is close enough to count.
@@ -107,8 +113,12 @@ public struct Observation: Equatable, Codable, Sendable {
             nearbyWetStations = (nearbyWetStations ?? []) + [name]
         }
         if condition.isRainLike { nearbyWetKm = min(nearbyWetKm ?? km, km) }
-        if [.snow, .snowShowers, .snowGrains].contains(condition), !(nearbySnowStations ?? []).contains(name) {
+        let snowy = [.snow, .snowShowers, .snowGrains].contains(condition)
+        if snowy, !(nearbySnowStations ?? []).contains(name) {
             nearbySnowStations = (nearbySnowStations ?? []) + [name]
+        }
+        if condition.isRainLike || snowy, !(stationReports ?? []).contains(where: { $0.name == name }) {
+            stationReports = (stationReports ?? []) + [StationReport(name: name, distanceKm: km, condition: condition, observedAt: observedAt)]
         }
         guard nearbyDrizzleStation == nil, condition == .drizzle || condition == .freezingDrizzle else { return }
         nearbyDrizzleStation = name
@@ -128,6 +138,9 @@ public struct Observation: Equatable, Codable, Sendable {
         if let km = other.nearbyWetKm { nearbyWetKm = min(nearbyWetKm ?? km, km) }
         for name in other.nearbySnowStations ?? [] where !(nearbySnowStations ?? []).contains(name) {
             nearbySnowStations = (nearbySnowStations ?? []) + [name]
+        }
+        for r in other.stationReports ?? [] where !(stationReports ?? []).contains(where: { $0.name == r.name }) {
+            stationReports = (stationReports ?? []) + [r]
         }
     }
 
