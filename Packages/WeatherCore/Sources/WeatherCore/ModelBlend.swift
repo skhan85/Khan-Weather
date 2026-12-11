@@ -210,6 +210,58 @@ public enum ModelBlend {
         return min(max(f, 0.5), 1.6)
     }
 
+    /// Bounds on a model's learned weight multiplier (tools/learn/learner.py MODEL_RANGE).
+    static let learnedModelRange: ClosedRange<Double> = 0.4...2.5
+
+    /// How much of a model's next-day multiplier applies at `leadHours`; the rest is its days 2-5
+    /// one. All next-day to 18 h, all days 2-5 from 30 h (learner.py band_share).
+    static func learnedBandShare(leadHours: Double) -> Double {
+        max(0, min(1, (30 - leadHours) / 12))
+    }
+
+    /// The learned multiplier on `model`'s temperature weight here, from its track record against
+    /// this place's stations (LearnedCorrections.Models); 1 when nothing is proven.
+    static func learnedModelFactor(_ model: WeatherModel, leadHours: Double, coordinate: Coordinate) -> Double {
+        guard let m = learned(for: coordinate)?.models, m.enabled,
+              let key = modelKeyMap.first(where: { $0.value == model })?.key else { return 1 }
+        func clamp(_ v: Double?) -> Double {
+            guard let v, v.isFinite else { return 1 }
+            return min(max(v, learnedModelRange.lowerBound), learnedModelRange.upperBound)
+        }
+        let s = learnedBandShare(leadHours: leadHours)
+        return s * clamp(m.short?[key]) + (1 - s) * clamp(m.long?[key])
+    }
+
+    /// The share of models calling rain this hour, each counted by how often its rain calls were
+    /// right here (LearnedCorrections.Models.rain); nil when nothing is proven or under 3 models.
+    /// Fitted on the next 48 hours, so used there only.
+    static func learnedWetShare(_ precipitation: [WeatherModel: Double], leadHours: Double,
+                                coordinate: Coordinate?) -> Double? {
+        guard leadHours <= 48, let coordinate, let m = learned(for: coordinate)?.models,
+              m.rain_enabled == true, let factors = m.rain, !factors.isEmpty,
+              precipitation.count >= 3 else { return nil }
+        var num = 0.0, den = 0.0
+        for (model, mm) in precipitation {
+            let key = modelKeyMap.first(where: { $0.value == model })?.key
+            var f = key.flatMap { factors[$0] } ?? 1
+            if !f.isFinite { f = 1 }
+            f = min(max(f, learnedModelRange.lowerBound), learnedModelRange.upperBound)
+            num += f * (mm >= wetHourMm ? 1 : 0)
+            den += f
+        }
+        return den > 0 ? num / den : nil
+    }
+
+    /// An hour counts as clear and calm under this much cloud (%) and wind (km/h): where a valley or
+    /// a field can run colder than the models (learner.py CALM_CLOUD, CALM_WIND).
+    static let calmCloud: Double = 30
+    static let calmWind: Double = 10
+
+    static func isCalm(cloudCover: Double?, windSpeed: Double?) -> Bool? {
+        guard let c = cloudCover, let w = windSpeed else { return nil }
+        return c < calmCloud && w < calmWind
+    }
+
     static func liveShare(leadHours: Double,
                           observedTemperature: Double?,
                           currentModelTemps: [WeatherModel: Double]?) -> Double {
@@ -219,14 +271,23 @@ public enum ModelBlend {
     }
 
     /// Smoothly interpolated local diurnal bias (°C to subtract from model temperatures) at `epoch`,
-    /// attenuated under windy/overcast regimes where clear-sky radiative biases wash out.
+    /// attenuated under windy/overcast regimes where clear-sky radiative biases wash out. Where this
+    /// place has proven calm/other sets, `regimeCloud` (the blend's cloud cover) and `windSpeed` pick
+    /// the set for the hour instead, and no attenuation is needed.
     static func diurnalBias(at epoch: Double,
                             leadHours: Double,
                             coordinate: Coordinate? = nil,
                             cloudCover: Double? = nil,
-                            windSpeed: Double? = nil) -> Double {
+                            windSpeed: Double? = nil,
+                            regimeCloud: Double? = nil) -> Double {
         lock.lock()
-        let learnedBins = coordinate.flatMap { _learned[spotKey($0)]?.temperature?.provenBins }
+        let learnedTemp = coordinate.flatMap { _learned[spotKey($0)]?.temperature }
+        var learnedBins = learnedTemp?.provenBins
+        var regimeChosen = false
+        if let sets = learnedTemp?.provenRegimes, let calm = isCalm(cloudCover: regimeCloud, windSpeed: windSpeed) {
+            learnedBins = calm ? sets.calm : sets.other
+            regimeChosen = true
+        }
         let bins = learnedBins ?? coordinate.flatMap { _diurnalBias[spotKey($0)] } ?? _diurnalBias["default"]
         lock.unlock()
         guard let bins, bins.count == 8 else { return 0 }
@@ -239,7 +300,7 @@ public enum ModelBlend {
         let raw = bins[i0] * (1 - frac) + bins[i1] * frac
         let leadScale = leadHours <= 120 ? 1.0 : max(0.6, 1.0 - 0.4 * (leadHours - 120) / 96)
         let windyOrOvercast = (windSpeed ?? 0) >= 22.0 || ((cloudCover ?? 0) >= 85.0 && (windSpeed ?? 0) >= 12.0)
-        let regimeScale = windyOrOvercast ? 0.5 : 1.0
+        let regimeScale = windyOrOvercast && !regimeChosen ? 0.5 : 1.0
         return raw * leadScale * regimeScale
     }
 
@@ -267,8 +328,17 @@ public enum ModelBlend {
         return (byDay[i][model] ?? 0) * (1 - f) + (byDay[j][model] ?? 0) * f
     }
 
+    /// `learned`: also apply the model's learned track-record multiplier here (temperatures only:
+    /// that's what it was measured on).
     static func weight(_ model: WeatherModel, leadHours: Double, region: BlendRegion = .home,
-                       coordinate: Coordinate? = nil) -> Double {
+                       coordinate: Coordinate? = nil, learned: Bool = false) -> Double {
+        let w = baseWeight(model, leadHours: leadHours, region: region, coordinate: coordinate)
+        guard learned, let coordinate else { return w }
+        return w * learnedModelFactor(model, leadHours: leadHours, coordinate: coordinate)
+    }
+
+    private static func baseWeight(_ model: WeatherModel, leadHours: Double, region: BlendRegion,
+                                   coordinate: Coordinate?) -> Double {
         let byDay = region.byDay
         guard !byDay.isEmpty else { return 1 }
         let prior = tablePrior(model, leadHours: leadHours, region: region)
@@ -312,12 +382,14 @@ public enum ModelBlend {
     /// zero at this range have a value (say only GEM came back today), their plain average is used.
     /// For lead hours 0...6, when a live PWS temperature and current model temperatures are supplied,
     /// combines the static `byDay` prior with an inverse-squared-error weight against the PWS.
+    /// `learned`: weight models by their proven track record here too (temperatures).
     public static func blend(_ values: [WeatherModel: Double],
                              leadHours: Double,
                              region: BlendRegion = .home,
                              observedTemperature: Double? = nil,
                              currentModelTemps: [WeatherModel: Double]? = nil,
-                             coordinate: Coordinate? = nil) -> Double? {
+                             coordinate: Coordinate? = nil,
+                             learned: Bool = false) -> Double? {
         let present = values.filter { region.models.contains($0.key) }
         guard !present.isEmpty else { return nil }
 
@@ -329,7 +401,8 @@ public enum ModelBlend {
         if liveShare > 0, let obs = observedTemperature, let currentModelTemps {
             var invTotal = 0.0
             for model in present.keys {
-                let priorFloor = max(weight(model, leadHours: leadHours, region: region, coordinate: coordinate), 0.04)
+                let priorFloor = max(weight(model, leadHours: leadHours, region: region, coordinate: coordinate,
+                                            learned: learned), 0.04)
                 if let nowTemp = currentModelTemps[model] {
                     let err = abs(nowTemp - obs)
                     let invSq = priorFloor / (err * err + errorSoftening)
@@ -344,7 +417,7 @@ public enum ModelBlend {
 
         var sum = 0.0, total = 0.0
         for (model, value) in present {
-            let prior = weight(model, leadHours: leadHours, region: region, coordinate: coordinate)
+            let prior = weight(model, leadHours: leadHours, region: region, coordinate: coordinate, learned: learned)
             let w: Double
             if liveShare > 0, let dyn = errorWeights[model] {
                 w = prior * (1 - liveShare) + dyn * liveShare
@@ -536,9 +609,10 @@ public enum ModelBlend {
     /// Scored over Nov 2025-Oct 2026 against the hourly gauges at Hamilton RBG and Guelph
     /// (tools/score_precip.py, 17,000 hours per lead day), the half-and-half mix had a lower
     /// Brier score than Open-Meteo's chance at every lead: 4% better today, 12% on days 3-4.
-    public static func hourlyChance(openMeteo: Double?, wet: Int, of count: Int) -> Double? {
+    /// `learnedShare` (0...1, `learnedWetShare`) takes the place of the plain share where proven.
+    public static func hourlyChance(openMeteo: Double?, wet: Int, of count: Int, learnedShare: Double? = nil) -> Double? {
         guard count >= minModelsForChance else { return openMeteo }
-        let share = 100 * Double(wet) / Double(count)
+        let share = 100 * (learnedShare ?? Double(wet) / Double(count))
         guard let openMeteo else { return share.rounded() }
         return (0.5 * openMeteo + 0.5 * share).rounded()
     }
@@ -572,9 +646,46 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
         public var checked_days: Int?
         public var truth: String?
 
+        /// Calm, clear hours' own set and the other hours' set, used instead of `bias_3h` when proven.
+        public var calm_enabled: Bool?
+        public var bias_3h_calm: [Double]?
+        public var bias_3h_other: [Double]?
+        public var mae_single: Double?
+        public var mae_calm_split: Double?
+
         var provenBins: [Double]? {
-            guard enabled, let b = bias_3h, b.count == 8, b.allSatisfy({ $0.isFinite && abs($0) <= 3 }) else { return nil }
+            guard enabled, let b = bias_3h, Self.valid(b) else { return nil }
             return b
+        }
+
+        var provenRegimes: (calm: [Double], other: [Double])? {
+            guard enabled, calm_enabled == true, let c = bias_3h_calm, let o = bias_3h_other,
+                  Self.valid(c), Self.valid(o) else { return nil }
+            return (c, o)
+        }
+
+        static func valid(_ b: [Double]) -> Bool { b.count == 8 && b.allSatisfy { $0.isFinite && abs($0) <= 3 } }
+    }
+    /// Each model's track record here: multipliers on its temperature weight for the next day
+    /// (`short`) and days 2-5 (`long`), and on its vote in the share of models calling rain (`rain`),
+    /// keyed by the blend's model names ("canadaHighRes", ...). Used only when `enabled` / `rain_enabled`.
+    public struct Models: Codable, Equatable, Sendable {
+        public var enabled: Bool
+        public var short: [String: Double]?
+        public var long: [String: Double]?
+        public var mae_raw: Double?
+        public var mae_learned: Double?
+        public var rain_enabled: Bool?
+        public var rain: [String: Double]?
+        public var brier_raw: Double?
+        public var brier_learned: Double?
+
+        public init(enabled: Bool, short: [String: Double]? = nil, long: [String: Double]? = nil,
+                    mae_raw: Double? = nil, mae_learned: Double? = nil, rain_enabled: Bool? = nil,
+                    rain: [String: Double]? = nil) {
+            self.enabled = enabled; self.short = short; self.long = long
+            self.mae_raw = mae_raw; self.mae_learned = mae_learned
+            self.rain_enabled = rain_enabled; self.rain = rain
         }
     }
     public struct Rain: Codable, Equatable, Sendable {
@@ -594,9 +705,12 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
     public var days: Int?
     public var temperature: Temperature?
     public var rain: Rain?
+    public var models: Models?
 
-    public init(status: String? = nil, days: Int? = nil, temperature: Temperature? = nil, rain: Rain? = nil) {
+    public init(status: String? = nil, days: Int? = nil, temperature: Temperature? = nil, rain: Rain? = nil,
+                models: Models? = nil) {
         self.status = status; self.days = days; self.temperature = temperature; self.rain = rain
+        self.models = models
     }
 
     /// One or two plain sentences for the compare screen, e.g. "Learned here over 21 days: forecasts
@@ -610,6 +724,17 @@ public struct LearnedCorrections: Codable, Equatable, Sendable {
             let k = UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1.0   // a difference, not a reading
             parts.append(String(format: "temperatures here ran up to %.1f° %@ at some hours, now corrected (checked error %.1f° → %.1f°)",
                                 abs(worst) * k, way, raw * k, new * k))
+        }
+        if let t = temperature, t.provenRegimes != nil {
+            parts.append("clear, calm nights get their own correction")
+        }
+        if let m = models, m.enabled, let raw = m.mae_raw, let new = m.mae_learned {
+            let k = UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1.0
+            parts.append(String(format: "models that have been closer here count for more (checked error %.1f° → %.1f°)",
+                                raw * k, new * k))
+        }
+        if let m = models, m.rain_enabled == true {
+            parts.append("models whose rain calls were right here more often count for more in the chance of rain")
         }
         if let r = rain, r.enabled, let f = r.pop_factor {
             parts.append(f < 1 ? "rain came less often than the chance said, so chances here are scaled down"

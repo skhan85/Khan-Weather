@@ -124,7 +124,7 @@ public struct OpenMeteoProvider: ForecastProvider {
             URLQueryItem(name: "latitude", value: String(c.latitude)),
             URLQueryItem(name: "longitude", value: String(c.longitude)),
             URLQueryItem(name: "hourly", value: "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m"
-                         + (ModelBlend.skyBlendRegions.contains(region.id) ? ",cloud_cover" : "")),
+                         + ",cloud_cover"),
             URLQueryItem(name: "models", value: region.models.map(\.rawValue).joined(separator: ",")),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "timeformat", value: "unixtime"),
@@ -157,6 +157,8 @@ public struct OpenMeteoProvider: ForecastProvider {
             var modelTemperatures: [WeatherModel: Double] = [:]
             /// Blended cloud cover (%), only where `ModelBlend.skyBlendRegions` uses it.
             var cloudCover: Double? = nil
+            /// The share of models calling rain weighted by their track record here, where proven.
+            var learnedWetShare: Double? = nil
         }
         var hourly: [Int: Hour] = [:]
         var region: BlendRegion? = nil
@@ -201,7 +203,8 @@ public struct OpenMeteoProvider: ForecastProvider {
         let gusts = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("wind_gusts_10m", $0)) })
         let dews = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("dew_point_2m", $0)) })
         let blendSky = ModelBlend.skyBlendRegions.contains(region.id)
-        let clouds = blendSky ? Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("cloud_cover", $0)) }) : [:]
+        // Cloud cover: the sky where `skyBlendRegions` uses it, and everywhere for clear, calm hours.
+        let clouds = Dictionary(uniqueKeysWithValues: region.models.map { ($0, series("cloud_cover", $0)) })
         let modelElev = (root["elevation"] as? NSNumber)?.doubleValue
 
         let nowEpoch = now.timeIntervalSince1970
@@ -234,14 +237,16 @@ public struct OpenMeteoProvider: ForecastProvider {
             }
             let hourTemps = at(temps)
             let hourWind = ModelBlend.blend(at(winds), leadHours: lead, region: region, coordinate: coordinate)
-            let hourCloud = blendSky && at(clouds).count >= 3
+            let blendedCloud = at(clouds).count >= 3
                 ? ModelBlend.blend(at(clouds), leadHours: lead, region: region, coordinate: coordinate).map { min(100, max(0, $0)) }
                 : nil
+            let hourCloud = blendSky ? blendedCloud : nil
             let liveShare = ModelBlend.liveShare(leadHours: lead,
                                                  observedTemperature: observedTemperature,
                                                  currentModelTemps: currentModelTemps)
             let mos = ModelBlend.diurnalBias(at: t.doubleValue, leadHours: lead, coordinate: coordinate,
-                                             cloudCover: hourCloud, windSpeed: hourWind) * (1 - liveShare)
+                                             cloudCover: hourCloud, windSpeed: hourWind,
+                                             regimeCloud: blendedCloud) * (1 - liveShare)
             let elevShift = ModelBlend.elevationAdjustment(modelElevation: modelElev, coordinate: coordinate, windSpeed: hourWind)
             let tempAdjust = elevShift - mos
             let correctedTemps = tempAdjust == 0 ? hourTemps : hourTemps.mapValues { $0 + tempAdjust }
@@ -250,7 +255,8 @@ public struct OpenMeteoProvider: ForecastProvider {
                                               region: region,
                                               observedTemperature: observedTemperature,
                                               currentModelTemps: currentModelTemps,
-                                              coordinate: coordinate) else { continue }
+                                              coordinate: coordinate,
+                                              learned: true) else { continue }
             let values = Array(correctedTemps.values)
             let hourPrecip = at(precip).filter { correctedTemps[$0.key] != nil }
             let hourSnow = at(snow).filter { correctedTemps[$0.key] != nil }
@@ -264,7 +270,8 @@ public struct OpenMeteoProvider: ForecastProvider {
                                                                        region: region,
                                                                        observedTemperature: observedTemperature,
                                                                        currentModelTemps: currentModelTemps,
-                                                                       coordinate: coordinate),
+                                                                       coordinate: coordinate,
+                                                                       learned: true),
                                            low: values.min()!, high: values.max()!, count: values.count,
                                            wet: wet, freezing: values.filter { $0 <= 0 }.count,
                                            precipitation: hourPrecip,
@@ -278,7 +285,9 @@ public struct OpenMeteoProvider: ForecastProvider {
                                            windGusts: ModelBlend.blend(at(gusts), leadHours: lead, region: region, coordinate: coordinate),
                                            dewPoint: hourDew,
                                            modelTemperatures: correctedTemps,
-                                           cloudCover: hourCloud)
+                                           cloudCover: hourCloud,
+                                           learnedWetShare: ModelBlend.learnedWetShare(hourPrecip, leadHours: lead,
+                                                                                       coordinate: coordinate))
         }
         return out
     }
@@ -621,7 +630,8 @@ public extension Forecast {
                 h.modelsWet = t.wet
                 h.modelsFreezing = t.freezing
                 h.precipitationProbability = ModelBlend.hourlyChance(openMeteo: h.precipitationProbability,
-                                                                     wet: t.wet, of: t.count)
+                                                                     wet: t.wet, of: t.count,
+                                                                     learnedShare: t.learnedWetShare)
                 if let w = t.windSpeed { h.windSpeed = max(0, w) }
                 if let g = t.windGusts { h.windGusts = max(h.windSpeed ?? 0, g) }
                 if let dp = t.dewPoint { h.dewPoint = min(h.temperature, dp) }
@@ -679,9 +689,9 @@ public extension Forecast {
             let region = temps.region ?? BlendRegion.at(coord)
             let midLead = hours[hours.count / 2].time.timeIntervalSince(temps.now ?? current.time) / 3600
             let modelMax = ModelBlend.blend(fullModels.compactMapValues { $0.max() },
-                                            leadHours: midLead, region: region, coordinate: coord)
+                                            leadHours: midLead, region: region, coordinate: coord, learned: true)
             let modelMin = ModelBlend.blend(fullModels.compactMapValues { $0.min() },
-                                            leadHours: midLead, region: region, coordinate: coord)
+                                            leadHours: midLead, region: region, coordinate: coord, learned: true)
             let highLift = modelMax.map { max(0, $0 - rawHi) } ?? 0
             let lowDrop = modelMin.map { 0.5 * max(0, rawLo - $0) } ?? 0
             d.phaseHighLift = highLift > 0 ? highLift : nil

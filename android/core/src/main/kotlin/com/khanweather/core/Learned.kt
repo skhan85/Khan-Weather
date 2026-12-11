@@ -15,6 +15,7 @@ data class LearnedCorrections(
     val days: Int? = null,
     val temperature: Temperature? = null,
     val rain: Rain? = null,
+    val models: Models? = null,
 ) {
     @Serializable
     data class Temperature(
@@ -25,10 +26,42 @@ data class LearnedCorrections(
         val mae_learned: Double? = null,
         val checked_days: Int? = null,
         val truth: String? = null,
+        /** Calm, clear hours' own set and the other hours' set, used instead of `bias_3h` when proven. */
+        val calm_enabled: Boolean? = null,
+        val bias_3h_calm: List<Double>? = null,
+        val bias_3h_other: List<Double>? = null,
+        val mae_single: Double? = null,
+        val mae_calm_split: Double? = null,
     ) {
         val provenBins: List<Double>?
-            get() = bias_3h?.takeIf { enabled && it.size == 8 && it.all { v -> v.isFinite() && abs(v) <= 3 } }
+            get() = bias_3h?.takeIf { enabled && valid(it) }
+
+        val provenRegimes: Pair<List<Double>, List<Double>>?
+            get() {
+                val c = bias_3h_calm
+                val o = bias_3h_other
+                if (!enabled || calm_enabled != true || c == null || o == null || !valid(c) || !valid(o)) return null
+                return c to o
+            }
+
+        private fun valid(b: List<Double>) = b.size == 8 && b.all { v -> v.isFinite() && abs(v) <= 3 }
     }
+
+    /** Each model's track record here: multipliers on its temperature weight for the next day
+     * (`short`) and days 2-5 (`long`), and on its vote in the share of models calling rain (`rain`),
+     * keyed by the blend's model names ("canadaHighRes", ...). Used only when `enabled` / `rain_enabled`. */
+    @Serializable
+    data class Models(
+        val enabled: Boolean = false,
+        val short: Map<String, Double>? = null,
+        val long: Map<String, Double>? = null,
+        val mae_raw: Double? = null,
+        val mae_learned: Double? = null,
+        val rain_enabled: Boolean? = null,
+        val rain: Map<String, Double>? = null,
+        val brier_raw: Double? = null,
+        val brier_learned: Double? = null,
+    )
 
     @Serializable
     data class Rain(
@@ -59,6 +92,16 @@ data class LearnedCorrections(
                 val k = if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0
                 parts += fmt("temperatures here ran up to %.1f° %s at some hours, now corrected (checked error %.1f° → %.1f°)",
                     abs(worst) * k, way, t.mae_raw * k, t.mae_learned * k)
+            }
+            if (t?.provenRegimes != null) parts += "clear, calm nights get their own correction"
+            val m = models
+            if (m != null && m.enabled && m.mae_raw != null && m.mae_learned != null) {
+                val k = if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0
+                parts += fmt("models that have been closer here count for more (checked error %.1f° → %.1f°)",
+                    m.mae_raw * k, m.mae_learned * k)
+            }
+            if (m?.rain_enabled == true) {
+                parts += "models whose rain calls were right here more often count for more in the chance of rain"
             }
             val r = rain
             if (r != null && r.enabled && r.pop_factor != null) {
