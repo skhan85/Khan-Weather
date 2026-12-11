@@ -25,6 +25,14 @@ Learning, per place, from the last 45 days (recent days count more, half-weight 
   * Rain: how often it really rained here when the chance said p (one multiplier on the chance).
   * Timing: whether rain here tends to come early or late (reported only; storms differ too much
     for one shift to hold).
+  * Models (track record): each model's own temperature error here, for the next day and for days
+    2-5, turns into a multiplier on its blend weight (a model that has been closer here gets more
+    say). The same for rain: how often each model's wet/dry call was right here reweights the share
+    of models calling rain in the chance. Bias and the chance multiplier are then measured on the
+    reweighted blend, the one the app will show.
+  * Calm, clear nights: a second set of 3-hour biases for hours with little cloud and light wind,
+    where a valley or a field can run degrees colder than the models; the rest of the hours keep
+    their own set. Used only when it beats the single set.
 Each correction is switched on only when it proves itself on the last 14 days, fitted each time on
 data from before the forecast was made (as the app would have had it): at least 3% smaller error.
 So it can't make a place worse for long, and nothing is tuned to Milton: each place earns its own.
@@ -57,6 +65,15 @@ HALF_LIFE_DAYS = 7
 TEMP_SHRINK_HOURS = 24    # per 3-hour block; ~8 days of data gives half the measured bias
 TEMP_CAP = 3.0
 POP_PRIOR = 8.0           # wet hours of prior belief that the chance is right
+MODEL_SOFT = 1.0          # °C² added to each model's squared error before comparing (one reading wobbles)
+MODEL_SHRINK_HOURS = 24   # hours of data for half the measured skill difference
+MODEL_RANGE = (0.4, 2.5)  # a model's learned weight multiplier stays inside this
+MODEL_SHORT_H = 24        # lead hours split: the next day, and days 2-5
+RAIN_MODEL_SOFT = 0.05    # added to each model's wet/dry miss rate before comparing
+RAIN_MODEL_SHRINK_HOURS = 72
+CALM_CLOUD = 30.0         # % cloud cover under which an hour counts as clear (ModelBlend.calmCloud)
+CALM_WIND = 10.0          # km/h wind under which an hour counts as calm (ModelBlend.calmWind)
+MIN_CALM_CHECKED = 30     # calm hours needed in the check before the calm set can switch on
 POP_RANGE = (0.5, 1.6)
 LOCAL_KM = 10
 NETATMO_KM = 5
@@ -577,7 +594,7 @@ def forecast(lat, lon, now):
     ids = [MODEL_IDS[m] for m in names]
     rw_resp = _relay_weights(lat, lon)
     q = {"latitude": f"{lat:.2f}", "longitude": f"{lon:.2f}", "timezone": "GMT", "forecast_days": FC_DAYS,
-         "hourly": "temperature_2m,precipitation,precipitation_probability",
+         "hourly": "temperature_2m,precipitation,precipitation_probability,cloud_cover,wind_speed_10m",
          "models": ",".join(["best_match"] + ids)}
     d = get_json("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q), timeout=30)
     h = d["hourly"]
@@ -597,9 +614,14 @@ def forecast(lat, lon, now):
             reg_tot = 0.0
         num = den = 0.0
         wet = n = 0
+        models = {}
+        cw = cn = ww = wn = 0.0
         for name, mid in zip(names, ids):
             tv = (h.get(f"temperature_2m_{mid}") or [None] * len(times))[k]
             pv = (h.get(f"precipitation_{mid}") or [None] * len(times))[k]
+            cv = (h.get(f"cloud_cover_{mid}") or [None] * len(times))[k]
+            wv = (h.get(f"wind_speed_10m_{mid}") or [None] * len(times))[k]
+            w = None
             if tv is not None:
                 prior = weight(reg["byDay"], name, lead, reg.get("shortRange"))
                 if reg_tot > 0:
@@ -611,14 +633,25 @@ def forecast(lat, lon, now):
                     w = prior
                 num += w * tv
                 den += w
+                if cv is not None:
+                    cw += w * cv
+                    cn += w
+                if wv is not None:
+                    ww += w * wv
+                    wn += w
             if pv is not None:
                 n += 1
                 wet += pv >= WET_MM
+            if tv is not None or pv is not None:
+                # [temperature, blend weight, precipitation] for the track record (learn_models)
+                models[name] = [None if tv is None else round(tv, 2), None if w is None else round(w, 4),
+                                None if pv is None else round(pv, 2)]
         if den <= 0:
             continue
         pop = (h.get("precipitation_probability_best_match") or [None] * len(times))[k]
         hours[str(int(t))] = [round(num / den, 2), round(wet / n, 2) if n >= 3 else None,
-                              None if pop is None else round(pop / 100, 2)]
+                              None if pop is None else round(pop / 100, 2), models,
+                              round(cw / cn, 1) if cn > 0 else None, round(ww / wn, 1) if wn > 0 else None]
     return {"t": now, "region": reg["id"], "hours": hours}
 
 
@@ -632,17 +665,24 @@ def bin_of(t):
 
 
 def pairs(fcs, obs):
-    """[(issued, valid, lead_h, temp_err, p_wetshare, p_pop, wet)] where there's a truth."""
+    """[(issued, valid, lead_h, temp_err, p_wetshare, p_pop, wet, models, obs_temp, cloud, wind)]
+    where there's a truth. models is {name: [temp, weight, precip]} (None in rows logged before the
+    track record), cloud and wind the blend's at the valid hour (None likewise)."""
     by_t = {r["t"]: r for r in obs}
     out = []
     for f in fcs:
-        for vs, (temp, share, pop) in f["hours"].items():
+        for vs, row in f["hours"].items():
+            temp, share, pop = row[0], row[1], row[2]
+            models = row[3] if len(row) > 3 else None
+            cloud = row[4] if len(row) > 4 else None
+            wind = row[5] if len(row) > 5 else None
             v = int(vs)
             o = by_t.get(v)
             if not o:
                 continue
             err = None if o["temp"] is None else temp - o["temp"]
-            out.append((f["t"], v, (v - f["t"]) / 3600, err, share, pop, o["wet"]))
+            out.append((f["t"], v, (v - f["t"]) / 3600, err, share, pop, o["wet"], models, o["temp"],
+                        cloud, wind))
     return out
 
 
@@ -683,7 +723,7 @@ def _app_pop(share, pop):
 def fit_rain(ps, cutoff):
     """Multiplier on the chance of rain from pairs before `cutoff` (lead 1-48 h)."""
     per_hour = {}
-    for issued, v, lead, err, share, pop, wet in ps:
+    for issued, v, lead, err, share, pop, wet, *_ in ps:
         p = _app_pop(share, pop)
         if wet is None or p is None or v >= cutoff or lead > 48:
             continue
@@ -734,7 +774,7 @@ def temp_score(bins, rows):
 def rain_score(factor, rows):
     r = l = 0.0
     k = 0
-    for issued, v, lead, err, share, pop, wet in rows:
+    for issued, v, lead, err, share, pop, wet, *_ in rows:
         p = _app_pop(share, pop)
         if wet is None or p is None or lead > 48:
             continue
@@ -755,7 +795,7 @@ def timing(ps, now):
     base = None
     for lag in range(-3, 4):
         tot = k = 0
-        for issued, v, lead, err, share, pop, wet in rows:
+        for issued, v, lead, err, share, pop, wet, *_ in rows:
             o = wet_at.get(v + lag * 3600)
             if o is None:
                 continue
@@ -776,6 +816,177 @@ def timing(ps, now):
             "note": "+ means rain here tends to come later than forecast"}
 
 
+# ---------------------------------------------------------------- track record of each model
+def band_share(lead):
+    """How much of the next-day ('short') multiplier applies at `lead` h; the rest is days 2-5.
+    The same ramp as ModelBlend.learnedModelFactor: all short to 18 h, all long from 30 h."""
+    return max(0.0, min(1.0, (30.0 - lead) / 12.0))
+
+
+def factor_at(factors, name, lead):
+    s = band_share(lead)
+    return (s * factors.get("short", {}).get(name, 1.0) + (1 - s) * factors.get("long", {}).get(name, 1.0))
+
+
+def _skill_factors(stats, soft, shrink_hours):
+    """{name: (decayed mean squared error, hours)} -> {name: multiplier}: models below the middle
+    error get more weight ((middle+soft)/(error+soft))², shrunk toward 1 while there's little data."""
+    if len(stats) < 2:
+        return {}
+    mid = statistics.median(e for e, _ in stats.values())
+    out = {}
+    for name, (e, n) in stats.items():
+        f = ((mid + soft) / (e + soft)) ** 2
+        f = 1 + (f - 1) * n / (n + shrink_hours)
+        out[name] = round(max(MODEL_RANGE[0], min(MODEL_RANGE[1], f)), 3)
+    return out
+
+
+def fit_models(ps, cutoff):
+    """Temperature weight multipliers {"short": {name: f}, "long": {...}} from pairs before `cutoff`."""
+    acc = {"short": {}, "long": {}}
+    for issued, v, lead, err, share, pop, wet, models, obs_t, *_ in ps:
+        if not models or obs_t is None or v >= cutoff or lead < 1 or lead > 120:
+            continue
+        b = "short" if lead < MODEL_SHORT_H else "long"
+        wt = decay(cutoff - v)
+        for name, (tv, w, pv) in models.items():
+            if tv is None:
+                continue
+            a = acc[b].setdefault(name, [0.0, 0.0, set()])
+            a[0] += wt * (tv - obs_t) ** 2
+            a[1] += wt
+            a[2].add(v)
+    return {b: _skill_factors({n: (a[0] / a[1], len(a[2])) for n, a in d.items() if a[1] > 0},
+                              MODEL_SOFT, MODEL_SHRINK_HOURS) for b, d in acc.items()}
+
+
+def reblend(models, factors, lead):
+    """The blend's temperature with each model's weight times its learned multiplier."""
+    num = den = 0.0
+    for name, (tv, w, pv) in models.items():
+        if tv is None or w is None:
+            continue
+        x = w * factor_at(factors, name, lead)
+        num += x * tv
+        den += x
+    return num / den if den > 0 else None
+
+
+def models_score(factors, rows):
+    r = l = 0.0
+    k = 0
+    for issued, v, lead, err, share, pop, wet, models, obs_t, *_ in rows:
+        if err is None or not models or lead < 1 or lead > 120:
+            continue
+        t = reblend(models, factors, lead)
+        if t is None:
+            continue
+        r += abs(err)
+        l += abs(t - obs_t)
+        k += 1
+    return r, l, k
+
+
+def fit_rain_models(ps, cutoff):
+    """Rain-call weight multipliers {name: f} from each model's wet/dry calls (lead <= 48 h)."""
+    acc = {}
+    for issued, v, lead, err, share, pop, wet, models, *_ in ps:
+        if not models or wet is None or v >= cutoff or lead > 48:
+            continue
+        wt = decay(cutoff - v)
+        for name, (tv, w, pv) in models.items():
+            if pv is None:
+                continue
+            a = acc.setdefault(name, [0.0, 0.0, set()])
+            a[0] += wt * ((1 if pv >= WET_MM else 0) - wet) ** 2
+            a[1] += wt
+            a[2].add(v)
+    return _skill_factors({n: (a[0] / a[1], len(a[2])) for n, a in acc.items() if a[1] > 0},
+                          RAIN_MODEL_SOFT, RAIN_MODEL_SHRINK_HOURS)
+
+
+def weighted_share(models, factors):
+    """Share of models calling rain, each counted by its learned multiplier (ModelBlend.learnedWetShare)."""
+    num = den = 0.0
+    n = 0
+    for name, (tv, w, pv) in models.items():
+        if pv is None:
+            continue
+        f = factors.get(name, 1.0)
+        num += f * (1 if pv >= WET_MM else 0)
+        den += f
+        n += 1
+    return round(num / den, 3) if n >= 3 and den > 0 else None
+
+
+def rain_models_score(factors, rows):
+    r = l = 0.0
+    k = 0
+    for issued, v, lead, err, share, pop, wet, models, *_ in rows:
+        if wet is None or pop is None or not models or lead > 48:
+            continue
+        p0 = _app_pop(share, pop)
+        p1 = _app_pop(weighted_share(models, factors), pop)
+        if p0 is None or p1 is None:
+            continue
+        r += (p0 - wet) ** 2
+        l += (p1 - wet) ** 2
+        k += 1
+    return r, l, k
+
+
+def with_models(ps, temp_factors, rain_factors):
+    """The pairs as the app will see them once the learned model weights are in: the temperature
+    error and the share of models calling rain recomputed with the multipliers."""
+    out = []
+    for p in ps:
+        issued, v, lead, err, share, pop, wet, models, obs_t, cloud, wind = p
+        if models:
+            if temp_factors and obs_t is not None:
+                t = reblend(models, temp_factors, lead)
+                if t is not None:
+                    err = t - obs_t
+            if rain_factors:
+                s = weighted_share(models, rain_factors)
+                if s is not None:
+                    share = s
+        out.append((issued, v, lead, err, share, pop, wet, models, obs_t, cloud, wind))
+    return out
+
+
+# ---------------------------------------------------------------- calm, clear hours
+def is_calm(cloud, wind):
+    """ModelBlend.isCalm: clear sky and light wind at the hour (None when not known)."""
+    if cloud is None or wind is None:
+        return None
+    return cloud < CALM_CLOUD and wind < CALM_WIND
+
+
+def fit_temperature_regimes(ps, cutoff):
+    """(single 8-bin set, calm set, other set): biases fitted on all hours, on calm hours only and on
+    the rest, each from hours whose regime is known."""
+    single = fit_temperature(ps, cutoff)
+    calm = fit_temperature([p for p in ps if is_calm(p[9], p[10]) is True], cutoff)
+    other = fit_temperature([p for p in ps if is_calm(p[9], p[10]) is False], cutoff)
+    return single, calm, other
+
+
+def regime_score(fit, rows):
+    """Error with the single set (as 'raw') against the calm/other sets, on hours whose regime is known."""
+    single, calm, other = fit
+    r = l = 0.0
+    k = 0
+    for issued, v, lead, err, share, pop, wet, models, obs_t, cloud, wind in rows:
+        c = is_calm(cloud, wind)
+        if err is None or c is None or lead < 6 or lead > 120:
+            continue
+        r += abs(err - bias_at(single, v))
+        l += abs(err - bias_at(calm if c else other, v))
+        k += 1
+    return r, l, k
+
+
 def learn(cell, now):
     key = cell.replace(",", "_")
     since = now - KEEP_DAYS * 86400
@@ -783,6 +994,26 @@ def learn(cell, now):
     obs = read_jsonl(path("obs", key + ".jsonl"), since)
     ps = pairs(fcs, obs)
     days = len({int(r["t"] // 86400) for r in obs if r["temp"] is not None or r["wet"] is not None})
+    # Each model's track record first: the bias and the chance multiplier below are then measured on
+    # the blend the app will show.
+    m_raw, m_lrn, m_n, m_days = check(ps, now, fit_models, models_score)
+    m_fac = fit_models(ps, now)
+    m_ok = days >= MIN_DAYS and m_days >= 7 and m_n > 0 and m_lrn <= GAIN * m_raw
+    rm_raw, rm_lrn, rm_n, rm_days = check(ps, now, fit_rain_models, rain_models_score)
+    rm_fac = fit_rain_models(ps, now)
+    rm_wet = sum(1 for p in ps if p[0] >= now - CHECK_DAYS * 86400 and p[6] == 1 and p[2] <= 48 and p[7])
+    rm_ok = days >= MIN_DAYS and rm_days >= 7 and rm_n > 0 and rm_wet >= 10 and rm_lrn <= GAIN * rm_raw
+    models_out = {
+        "enabled": bool(m_ok), "short": m_fac["short"] if m_ok else {}, "long": m_fac["long"] if m_ok else {},
+        "measured_short": m_fac["short"], "measured_long": m_fac["long"],
+        "mae_raw": round(m_raw / m_n, 2) if m_n else None, "mae_learned": round(m_lrn / m_n, 2) if m_n else None,
+        "checked_pairs": m_n, "checked_days": m_days,
+        "rain_enabled": bool(rm_ok), "rain": rm_fac if rm_ok else {}, "measured_rain": rm_fac,
+        "brier_raw": round(rm_raw / rm_n, 4) if rm_n else None,
+        "brier_learned": round(rm_lrn / rm_n, 4) if rm_n else None,
+    }
+    if m_ok or rm_ok:
+        ps = with_models(ps, m_fac if m_ok else None, rm_fac if rm_ok else None)
     srcs = [r["temp_src"] for r in obs[-72:] if r["temp_src"]]
     wsrcs = [r["wet_src"] for r in obs[-72:] if r["wet_src"]]
     out = {"cell": cell, "updated": int(now), "days": days, "status": "learning",
@@ -797,6 +1028,20 @@ def learn(cell, now):
         "checked_pairs": t_n, "checked_days": t_days,
         "truth": max(set(srcs), key=srcs.count) if srcs else None,
     }
+    # Calm, clear hours get their own set only on top of a proven single set, and only if it beats it.
+    c_single, c_lrn, c_n, c_days = check(ps, now, fit_temperature_regimes, regime_score)
+    _, calm_bins, other_bins = fit_temperature_regimes(ps, now)
+    calm_checked = sum(1 for p in ps if p[0] >= now - CHECK_DAYS * 86400 and p[3] is not None
+                       and 6 <= p[2] <= 120 and is_calm(p[9], p[10]) is True)
+    c_ok = (t_ok and c_days >= 7 and c_n > 0 and calm_checked >= MIN_CALM_CHECKED
+            and c_lrn <= GAIN * c_single)
+    out["temperature"].update({
+        "calm_enabled": bool(c_ok), "bias_3h_calm": calm_bins if c_ok else None,
+        "bias_3h_other": other_bins if c_ok else None,
+        "measured_bias_3h_calm": calm_bins, "measured_bias_3h_other": other_bins,
+        "mae_single": round(c_single / c_n, 2) if c_n else None,
+        "mae_calm_split": round(c_lrn / c_n, 2) if c_n else None, "calm_checked_hours": calm_checked,
+    })
     r_raw, r_lrn, r_n, r_days = check(ps, now, fit_rain, rain_score)
     factor = fit_rain(ps, now)
     wet_checked = sum(1 for p in ps if p[0] >= now - CHECK_DAYS * 86400 and p[6] == 1 and p[2] <= 48)
@@ -813,7 +1058,8 @@ def learn(cell, now):
         "timing": timing(ps, now),
         "truth": max(set(wsrcs), key=wsrcs.count) if wsrcs else None,
     }
-    if t_ok or r_ok:
+    out["models"] = models_out
+    if t_ok or r_ok or m_ok or rm_ok:
         out["status"] = "correcting"
     elif days >= MIN_DAYS:
         out["status"] = "no proven gain"
