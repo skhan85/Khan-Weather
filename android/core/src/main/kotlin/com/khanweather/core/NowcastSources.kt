@@ -117,13 +117,13 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
 
     observation?.let { o ->
         val drizzle = o.nearbyDrizzleStation
-        val wet = o.nearbyWetStations
+        val wet = rainReportsHere
         val snow = o.nearbySnowStations
         val mm = o.rainLastHourMm
         when {
             drizzle != null -> add("Stations", "Drizzle", listOfNotNull(drizzle, o.nearbyDrizzleKm?.let { WeatherFormat.roughDistance(it) }).joinToString(", "), true)
             !snow.isNullOrEmpty() && snowAirNow -> add("Stations", "Snow", if (snow.size > 1) "${snow[0]} +${snow.size - 1}" else snow[0], true)
-            !wet.isNullOrEmpty() -> add("Stations", "Rain", if (wet.size > 1) "${wet[0]} +${wet.size - 1}" else wet[0], true)
+            wet.isNotEmpty() -> add("Stations", "Rain", if (wet.size > 1) "${wet[0]} +${wet.size - 1}" else wet[0], true)
             mm != null && mm >= 0.1 && (o.rainGauges ?: 0) > 0 -> {
                 val amount = if (UnitSettings.current.precipitation == PrecipitationUnit.inches) String.format(java.util.Locale.US, "%.2f in", mm / 25.4)
                     else String.format(java.util.Locale.US, "%.1f mm", mm)

@@ -256,7 +256,7 @@ object WeatherLoader {
             !groundWet && rh < dampEchoHumidity
         val dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1.0 && nearRadarClean
         val merged = minutely.map { slot ->
-            if (dryVeto && slot.time < startEpoch + 2700.0 && slot.snowfall == 0.0 && slot.precipitation < 0.5) {
+            if (dryVeto && slot.time < startEpoch + 2700.0 && slot.isMostlyRain && slot.precipitation < 0.5) {
                 return@map PrecipitationSlot(slot.time, 0.0, 0.0, 0.0)
             }
             val matching = nc.slots.filter { it.epoch >= slot.time && it.epoch < slot.time + 900.0 }

@@ -171,6 +171,12 @@ data class PrecipitationSlot(
 ) {
     val isWet: Boolean get() = precipitation >= wetThreshold || snowfall >= 0.1
 
+    /**
+     * Rain makes up most of the slot (snow as water, 1 cm to 0.7 mm, no more than the rain). Open-Meteo
+     * puts a trace of snow into wet slots near freezing; that doesn't make it snow that dry home gauges could have missed.
+     */
+    val isMostlyRain: Boolean get() = snowfall * 0.7 <= rain
+
     /** Rain, snow, or both by water share: mixed only when each is at least 30%. */
     val kind: PrecipitationKind get() = kindOf(rain, snowfall)
 

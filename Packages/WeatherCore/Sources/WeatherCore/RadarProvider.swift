@@ -283,7 +283,7 @@ public extension Forecast {
         // are only suppressed in very dry air (< 55% RH) or weak clear-sky clutter, and never when
         // snow is reported nearby (7 Dec, 4 pm in Milton: flurries dropped as evaporating rain).
         let damp = (current.humidity ?? 0) >= Self.dampEchoHumidity
-        let groundConfirmed = !(observation?.nearbyWetStations?.isEmpty ?? true)
+        let groundConfirmed = !rainReportsHere.isEmpty
             || observation?.nearbyDrizzleStation != nil
         if !(groundConfirmed && radar.rainMmPerHour >= 0.2) {
             if !radar.isSnowing, current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
