@@ -3,6 +3,12 @@ name: Retry Runner Allocation Timeout
 # Automatically retries the iOS build job if GitHub Actions hosted macOS runner pool
 # times out before allocating a runner ("The job was not acquired by Runner of type hosted").
 # Retries up to 3 attempts with a 2-minute cooldown.
+#
+# Before retrying it checks that the build still needs it: if the build was already
+# restarted (by hand or by another retry), or a newer build of the same branch has
+# started, there is nothing to do and the job ends green. Re-running an older build
+# while a newer one is in progress would cancel the newer one (build.yml uses
+# cancel-in-progress), so that case is skipped on purpose.
 
 on:
   workflow_run:
@@ -13,6 +19,10 @@ permissions:
   actions: write
   checks: read
 
+concurrency:
+  group: runner-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 jobs:
   auto-retry:
     runs-on: ubuntu-latest
@@ -22,17 +32,61 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RETRY_DELAY: "120"
         run: |
-          set -uo pipefail
-          job_ids="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id' 2>/dev/null || true)"
-          for job_id in ${job_ids}; do
-            msg="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" --jq '.[].message' 2>/dev/null || true)"
-            if echo "${msg}" | grep -qi "not acquired by Runner"; then
-              echo "Job ${job_id} failed due to GitHub hosted runner pool timeout. Waiting 2 minutes before retrying..."
-              sleep 120
-              echo "Retrying failed jobs for run ${RUN_ID}..."
-              gh run rerun "${RUN_ID}" --failed --repo "${GITHUB_REPOSITORY}"
-              exit 0
+          set -euo pipefail
+          api() { gh api "repos/${GITHUB_REPOSITORY}/$1" "${@:2}"; }
+
+          # 1. Only act when a job of this attempt was cancelled because no runner was assigned.
+          timed_out=""
+          for job_id in $(api "actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id'); do
+            if api "check-runs/${job_id}/annotations" --jq '.[].message' | grep -qi "not acquired by Runner"; then
+              timed_out="${job_id}"
+              break
             fi
           done
-          echo "Failure was not due to runner allocation timeout; not retrying automatically."
+          if [ -z "${timed_out}" ]; then
+            echo "Failure was not due to runner allocation timeout; not retrying automatically."
+            exit 0
+          fi
+
+          echo "Job ${timed_out} failed due to GitHub hosted runner pool timeout. Waiting ${RETRY_DELAY}s before retrying..."
+          sleep "${RETRY_DELAY}"
+
+          # 2. Skip if the build was restarted meanwhile.
+          read -r status attempt <<<"$(api "actions/runs/${RUN_ID}" --jq '"\(.status) \(.run_attempt)"')"
+          if [ "${status}" != "completed" ] || [ "${attempt}" != "${RUN_ATTEMPT}" ]; then
+            echo "Run ${RUN_ID} was already restarted (attempt ${attempt}, ${status}); nothing to do."
+            exit 0
+          fi
+
+          # 3. Skip if a newer build of the same branch has started; re-running this one would cancel it.
+          newer="$(api "actions/workflows/${WORKFLOW_ID}/runs" -X GET \
+            -f branch="${HEAD_BRANCH}" -f event="${RUN_EVENT}" -F per_page=20 \
+            --jq "[.workflow_runs[] | select(.id != ${RUN_ID} and .created_at > \"${RUN_CREATED_AT}\") | .id] | first // empty")"
+          if [ -n "${newer}" ]; then
+            echo "A newer build of ${HEAD_BRANCH} (run ${newer}) has started; not retrying the older run ${RUN_ID}."
+            exit 0
+          fi
+
+          # 4. Retry the failed jobs.
+          echo "Retrying failed jobs for run ${RUN_ID}..."
+          if [ -n "${DRY_RUN:-}" ]; then
+            echo "DRY_RUN: would POST actions/runs/${RUN_ID}/rerun-failed-jobs"
+            exit 0
+          fi
+          if out="$(api "actions/runs/${RUN_ID}/rerun-failed-jobs" -X POST 2>&1)"; then
+            echo "Retry started."
+            exit 0
+          fi
+          if grep -qi "already running" <<<"${out}"; then
+            echo "Run ${RUN_ID} was restarted at the same moment; nothing to do."
+            exit 0
+          fi
+          echo "${out}" >&2
+          exit 1
