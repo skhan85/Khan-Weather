@@ -19,7 +19,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Now card: temperature, feels like, condition, alert strip, details, report | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
 | Next 2 hours, rain starting/stopping line | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
 | Today and tonight, weekend, 10-day | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt`, `android/app/src/main/java/com/khanweather/app/WeekendScreen.kt` | Same |
-| Hourly curve with wind, gusts (with units) and chance strips | `App/HourlyCurve.swift` | `android/app/src/main/java/com/khanweather/app/HourlyCurve.kt` | Same |
+| Hourly curve: Temp, Rain, Snow, Wind and Gusts tabs (gusts with units) | `App/HourlyCurve.swift` | `android/app/src/main/java/com/khanweather/app/HourlyCurve.kt` | Same |
 | Day and hour details | `App/DetailViews.swift` | `android/app/src/main/java/com/khanweather/app/DetailScreens.kt` | Same |
 | Home card order, hide and reorder (default order) | `App/HomeLayout.swift` | `android/app/src/main/java/com/khanweather/app/HomeLayout.kt` | Same order; iPhone drags, Android uses arrows |
 | Radar map: lightning, key, rings, stations, storm line | `App/RadarMapView.swift` | `android/app/src/main/java/com/khanweather/app/RadarScreen.kt` | Same |
