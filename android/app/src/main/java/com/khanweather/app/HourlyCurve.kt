@@ -55,12 +55,12 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
     }
 
     // CI screenshots can open a tab with `--es hourlyMode Wind`.
-    var mode by remember { mutableStateOf(Prefs.prefs.getString("hourlyMode", null)?.takeIf { it in listOf("Temp", "Rain", "Snow", "Wind") } ?: "Temp") }
+    var mode by remember { mutableStateOf(Prefs.prefs.getString("hourlyMode", null)?.takeIf { it in listOf("Temp", "Rain", "Snow", "Wind", "Gusts") } ?: "Temp") }
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
     val colPx = with(LocalDensity.current) { col.toPx() }
     Column {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (m in listOf("Temp", "Rain", "Snow", "Wind")) {
+            for (m in listOf("Temp", "Rain", "Snow", "Wind", "Gusts")) {
                 val on = mode == m
                 Text(
                     m,
@@ -142,27 +142,33 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                             }
                         }
                     } else if (mode == "Wind") {
-                        // Steady wind on top, the hour's gusts under it; faint bar = gust, solid = steady.
-                        val maxW = max(hours.maxOf { max(it.windSpeed ?: 0.0, it.windGusts ?: 0.0) }, 30.0)
+                        // Steady wind speed and a bar. Gusts have their own tab, so this stays uncluttered.
+                        val maxW = max(hours.maxOf { it.windSpeed ?: 0.0 }, 30.0)
                         Row(scrubModifier, verticalAlignment = Alignment.Bottom) {
                             for (h in hours) {
                                 val w = h.windSpeed ?: 0.0
-                                val g = h.windGusts?.let { max(it, w) }
-                                val gustColor = if ((g ?: 0.0) >= 50.0) Color(0xFFFF9800) else Gold
                                 Column(Modifier.width(col).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                                    Text(WeatherFormat.wind(w), style = style(10.sp, FontWeight.Bold), maxLines = 1)
-                                    Spacer(Modifier.height(2.dp))
-                                    // 9sp so "Gust 100 km/h" still fits the 58dp column (Compose here has no auto-shrink).
-                                    Text(g?.let { "Gust ${WeatherFormat.wind(it)}" } ?: " ",
-                                        style = style(9.sp, FontWeight.SemiBold, gustColor), maxLines = 1, softWrap = false)
+                                    Text(WeatherFormat.wind(w), style = style(10.sp, FontWeight.Bold), maxLines = 1, softWrap = false)
                                     Spacer(Modifier.height(4.dp))
-                                    Box(contentAlignment = Alignment.BottomCenter) {
-                                        if (g != null) {
-                                            Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, g / maxW) * 34.0).toFloat()).dp)
-                                                .clip(RoundedCornerShape(4.dp)).background(gustColor.copy(alpha = 0.35f)))
-                                        }
-                                        Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, w / maxW) * 34.0).toFloat()).dp)
-                                            .clip(RoundedCornerShape(4.dp)).background(gustColor))
+                                    Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, w / maxW) * 46.0).toFloat()).dp)
+                                        .clip(RoundedCornerShape(4.dp)).background(Gold))
+                                }
+                            }
+                        }
+                    } else if (mode == "Gusts") {
+                        // Each hour's strongest gust, with its unit and a bar. Orange once gusts reach 50 km/h.
+                        val gusts = hours.map { h -> h.windGusts?.let { max(it, h.windSpeed ?: 0.0) } }
+                        val maxG = max(gusts.filterNotNull().maxOrNull() ?: 0.0, 30.0)
+                        Row(scrubModifier, verticalAlignment = Alignment.Bottom) {
+                            for (g in gusts) {
+                                val color = if ((g ?: 0.0) >= 50.0) Color(0xFFFF9800) else Gold
+                                Column(Modifier.width(col).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                                    Text(g?.let { WeatherFormat.wind(it) } ?: "–", maxLines = 1, softWrap = false,
+                                        style = style(10.sp, FontWeight.Bold, if (g == null) Color.White.copy(alpha = 0.6f) else color))
+                                    if (g != null) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, g / maxG) * 46.0).toFloat()).dp)
+                                            .clip(RoundedCornerShape(4.dp)).background(color))
                                     }
                                 }
                             }

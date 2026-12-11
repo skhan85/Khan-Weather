@@ -11,7 +11,7 @@ struct HourlyCurve: View {
     var firstIsNow = true
 
     private let columnWidth: CGFloat = 58
-    private enum CurveMode: String, CaseIterable { case temp = "Temp", rain = "Rain", snow = "Snow", wind = "Wind" }
+    private enum CurveMode: String, CaseIterable { case temp = "Temp", rain = "Rain", snow = "Snow", wind = "Wind", gusts = "Gusts" }
     // CI screenshots can open a tab with `-hourlyMode Wind`; the app never saves it.
     @State private var mode: CurveMode = CurveMode(rawValue: UserDefaults.standard.string(forKey: "hourlyMode") ?? "") ?? .temp
     @State private var selectedIndex: Int?
@@ -67,6 +67,8 @@ struct HourlyCurve: View {
                         precipStrip(snowMode: true)
                     case .wind:
                         windStrip
+                    case .gusts:
+                        gustStrip
                     }
                 }
                 .frame(width: columnWidth * CGFloat(hours.count), height: 74)
@@ -201,16 +203,12 @@ struct HourlyCurve: View {
         }
     }
 
-    /// Steady wind on top, the hour's gusts under it, and a bar for each: the faint bar is
-    /// the gust, the solid one the steady wind. Orange once gusts reach 50 km/h.
+    /// Steady wind speed for each hour, with a bar. Gusts have their own tab, so this stays uncluttered.
     private var windStrip: some View {
-        let maxW = max(hours.map { max($0.windSpeed ?? 0, $0.windGusts ?? 0) }.max() ?? 0, 30.0)
+        let maxW = max(hours.map { $0.windSpeed ?? 0 }.max() ?? 0, 30.0)
         return HStack(alignment: .bottom, spacing: 0) {
             ForEach(hours) { h in
                 let w = h.windSpeed ?? 0
-                let g = h.windGusts.map { max($0, w) }
-                let strong = (g ?? 0) >= 50
-                let gustColor: Color = strong ? .orange : Brand.gold
                 VStack(spacing: 2) {
                     Spacer(minLength: 0)
                     Text(WeatherFormat.wind(w))
@@ -218,22 +216,37 @@ struct HourlyCurve: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text(g.map { "Gust \(WeatherFormat.wind($0))" } ?? " ")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(gustColor)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Brand.gold)
+                        .frame(width: 18, height: max(4, CGFloat(min(1.0, w / maxW)) * 46))
+                        .padding(.top, 2)
+                }
+                .frame(width: columnWidth, height: 74, alignment: .bottom)
+            }
+        }
+    }
+
+    /// Each hour's strongest gust, with its unit and a bar. Orange once gusts reach 50 km/h.
+    private var gustStrip: some View {
+        let gusts = hours.map { h in h.windGusts.map { max($0, h.windSpeed ?? 0) } }
+        let maxG = max(gusts.compactMap { $0 }.max() ?? 0, 30.0)
+        return HStack(alignment: .bottom, spacing: 0) {
+            ForEach(Array(hours.enumerated()), id: \.element.id) { index, _ in
+                let g = gusts[index]
+                let color: Color = (g ?? 0) >= 50 ? .orange : Brand.gold
+                VStack(spacing: 2) {
+                    Spacer(minLength: 0)
+                    Text(g.map { WeatherFormat.wind($0) } ?? "–")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(g == nil ? .white.opacity(0.6) : color)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    ZStack(alignment: .bottom) {
-                        if let g {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(gustColor.opacity(0.35))
-                                .frame(width: 18, height: max(4, CGFloat(min(1.0, g / maxW)) * 34))
-                        }
+                    if let g {
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(gustColor)
-                            .frame(width: 18, height: max(4, CGFloat(min(1.0, w / maxW)) * 34))
+                            .fill(color)
+                            .frame(width: 18, height: max(4, CGFloat(min(1.0, g / maxG)) * 46))
+                            .padding(.top, 2)
                     }
-                    .padding(.top, 2)
                 }
                 .frame(width: columnWidth, height: 74, alignment: .bottom)
             }
