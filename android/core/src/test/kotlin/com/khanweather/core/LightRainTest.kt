@@ -14,10 +14,28 @@ class LightRainTest {
         minutely = (0 until 8).map { PrecipitationSlot(start + it * 900, 0.0) }
     }
 
+    private fun Forecast.modelsWet(wet: Int, count: Int = 10) {
+        hourly = listOf(HourlyForecast(now - 900, current.temperature, condition = WeatherCondition.overcast).apply { modelCount = count; modelsWet = wet })
+    }
+
+    /** 11 Dec, 9:05 am in Milton: Burlington Pier (24 km) +2 reported rain, 4 of 10 models wet, gauges dry; it wasn't raining. */
+    @Test fun farStationRainNeedsMostModels() {
+        val o = Observation("3 home weather stations", now, 3.0, distanceKm = 3.0)
+        o.noteDrizzle("Burlington Pier", 24.0, WeatherCondition.rain, now, now)
+        o.noteDrizzle("Hamilton RBG", 25.0, WeatherCondition.rain, now, now)
+        o.noteDrizzle("Hamilton Airport", 30.0, WeatherCondition.rain, now, now)
+        val f = forecast(3.0, 90.0).apply { observation = o; modelsWet(4) }
+        val shown = f.agreeingNowWithNowcast(now)
+        assertEquals(WeatherCondition.overcast, shown.current.condition)
+        assertNull(shown.nowcast(now))
+        f.modelsWet(6)
+        assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
+    }
+
     @Test fun twoNearbyRainReportsUnderADryRadarMeanDrizzle() {
         val o = Observation("3 Netatmo stations", now, 5.0, distanceKm = 2.0)
         o.noteDrizzle("Hamilton Airport", 26.0, WeatherCondition.rain, now, now)
-        val f = forecast(5.0, 92.0).apply { observation = o }
+        val f = forecast(5.0, 92.0).apply { observation = o; modelsWet(6) }
         assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
         o.noteDrizzle("Toronto Pearson", 30.0, WeatherCondition.rain, now, now)
         o.noteDrizzle("Toronto Pearson", 30.0, WeatherCondition.rain, now, now)
@@ -25,7 +43,7 @@ class LightRainTest {
         val shown = f.agreeingNowWithNowcast(now)
         assertEquals(WeatherCondition.drizzle, shown.current.condition)
         assertEquals(Nowcast.Kind.rain, shown.nowcast(now)?.kind)
-        val drier = forecast(5.0, 84.0).apply { observation = o }
+        val drier = forecast(5.0, 84.0).apply { observation = o; modelsWet(6) }
         assertEquals(WeatherCondition.overcast, drier.agreeingNowWithNowcast(now).current.condition)
         val snow = Observation("x", now, 0.0, distanceKm = 2.0)
         snow.noteDrizzle("A", 20.0, WeatherCondition.snow, now, now)
@@ -91,7 +109,7 @@ class LightRainTest {
         val o = Observation("3 Netatmo stations", now, 7.0, distanceKm = 3.0)
         o.noteDrizzle("Hamilton Airport", 34.0, WeatherCondition.rain, now, now)
         o.noteDrizzle("Waterloo Airport", 37.0, WeatherCondition.rain, now, now)
-        val f = forecast(7.0, 86.0).apply { observation = o }
+        val f = forecast(7.0, 86.0).apply { observation = o; modelsWet(6) }
         assertEquals(WeatherCondition.drizzle, f.agreeingNowWithNowcast(now).current.condition)
         assertEquals(WeatherCondition.drizzle, f.applyingRadar(RadarNow(0.3, 0.0, now)).current.condition)
     }

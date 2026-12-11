@@ -238,7 +238,7 @@ public extension Forecast {
             let km = observation?.nearbyDrizzleKm.map { ", \(WeatherFormat.roughDistance($0)) away" } ?? ""
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
         } else if let wet = observation?.nearbyWetStations, wet.count >= Self.widespreadWetReports,
-                  current.temperature > 1,
+                  (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare, current.temperature > 1,
                   rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
                   current.condition != .partlyCloudy {
             source = "light rain reported at \(wet.prefix(2).joined(separator: " and ")) (radar can't see it here)"
@@ -283,11 +283,11 @@ public extension Forecast {
               let n = h.modelCount, n >= 3, let w = h.modelsWet else { return nil }
         return Double(w) / Double(n)
     }
-    /// Stations or airports within 40 km reporting rain or drizzle that say it drizzles here, in
-    /// damp air under cloud. One is enough: 27 Nov, 8:50 pm in Milton it drizzled with only Pearson
-    /// (30 km) reporting rain and no model wet. Over a year at 20 cities, one station's rain with
-    /// the models dry meant rain here about half the time (13% without it), much the same from
-    /// 0 to 40 km (tools/score_drizzle.py).
+    /// Stations or airports within 40 km reporting rain that say it drizzles here, in damp air under
+    /// cloud, when most models also have rain now. Over a year at 20 cities, a neighbour's rain with
+    /// most models wet meant rain here ~80% of the time at any distance; with fewer than half the
+    /// models wet, only ~50% (tools/score_drizzle.py). 11 Dec, 9:05 am in Milton: Burlington Pier
+    /// (24 km) and two more reported rain, 4 of 10 models wet, home gauges dry: card "Drizzle", dry out.
     static let widespreadWetReports = 1
     /// Share of models wet now that, in damp air under cloud, says it's drizzling.
     static let modelsWetDrizzleShare = 0.5
