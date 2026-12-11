@@ -54,7 +54,8 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
         hours.map { measurer.measure(WeatherFormat.temperature(it.temperature), labelStyle) }
     }
 
-    var mode by remember { mutableStateOf("Temp") }
+    // CI screenshots can open a tab with `--es hourlyMode Wind`.
+    var mode by remember { mutableStateOf(Prefs.prefs.getString("hourlyMode", null)?.takeIf { it in listOf("Temp", "Rain", "Snow", "Wind") } ?: "Temp") }
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
     val colPx = with(LocalDensity.current) { col.toPx() }
     Column {
@@ -141,17 +142,27 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                             }
                         }
                     } else if (mode == "Wind") {
-                        val maxW = max(hours.maxOf { it.windSpeed ?: 0.0 }, 25.0)
+                        // Steady wind on top, the hour's gusts under it; faint bar = gust, solid = steady.
+                        val maxW = max(hours.maxOf { max(it.windSpeed ?: 0.0, it.windGusts ?: 0.0) }, 30.0)
                         Row(scrubModifier, verticalAlignment = Alignment.Bottom) {
                             for (h in hours) {
                                 val w = h.windSpeed ?: 0.0
-                                val g = h.windGusts ?: 0.0
-                                val frac = minOf(1.0, w / maxW)
-                                val barColor = if (g >= 50.0) Color(0xFFFF9800) else Gold
+                                val g = h.windGusts?.let { max(it, w) }
+                                val gustColor = if ((g ?: 0.0) >= 50.0) Color(0xFFFF9800) else Gold
                                 Column(Modifier.width(col).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                                     Text(WeatherFormat.wind(w), style = style(10.sp, FontWeight.Bold), maxLines = 1)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(g?.let { "Gust ${WeatherFormat.windNumber(it)}" } ?: " ",
+                                        style = style(10.sp, FontWeight.SemiBold, gustColor), maxLines = 1)
                                     Spacer(Modifier.height(4.dp))
-                                    Box(Modifier.width(18.dp).height(maxOf(4f, (frac * 44.0).toFloat()).dp).clip(RoundedCornerShape(4.dp)).background(barColor))
+                                    Box(contentAlignment = Alignment.BottomCenter) {
+                                        if (g != null) {
+                                            Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, g / maxW) * 34.0).toFloat()).dp)
+                                                .clip(RoundedCornerShape(4.dp)).background(gustColor.copy(alpha = 0.35f)))
+                                        }
+                                        Box(Modifier.width(18.dp).height(maxOf(4f, (minOf(1.0, w / maxW) * 34.0).toFloat()).dp)
+                                            .clip(RoundedCornerShape(4.dp)).background(gustColor))
+                                    }
                                 }
                             }
                         }
@@ -221,6 +232,9 @@ private fun ScrubBanner(hour: HourlyForecast, zone: String, modifier: Modifier =
         }
         hour.windSpeed?.let {
             Text(WeatherFormat.wind(it), style = style(11.sp, color = Color.White.copy(alpha = 0.8f)))
+        }
+        hour.windGusts?.let {
+            Text("Gust ${WeatherFormat.windNumber(max(it, hour.windSpeed ?: 0.0))}", style = style(11.sp, color = Color.White.copy(alpha = 0.8f)))
         }
         hour.rain?.takeIf { it >= 0.05 }?.let {
             Text(WeatherFormat.rainAmount(it), style = style(11.sp, color = Color.White.copy(alpha = 0.8f)))

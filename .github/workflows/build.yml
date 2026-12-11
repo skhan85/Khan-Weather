@@ -222,6 +222,13 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-custom-layout.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 2
+            # Hourly card moved up under Now, on its Wind tab (steady wind + gusts each hour).
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES \
+              -homeCardOrder hourly -hourlyMode Wind
+            sleep 40
+            xcrun simctl io "$udid" screenshot "shots/${label}-hourly-wind.png"
+            xcrun simctl terminate "$udid" "$BUNDLE" || true
+            sleep 2
             xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES -radarScreen
             sleep 25
             xcrun simctl io "$udid" screenshot "shots/${label}-radar-card.png"

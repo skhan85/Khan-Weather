@@ -66,6 +66,10 @@ shot android-custom-layout
 $A shell input swipe 540 1800 540 700 600
 sleep 4
 shot android-custom-layout-2
+# Hourly card moved up under Now, on its Wind tab (steady wind + gusts each hour).
+$A shell am start -S -n $PKG/.MainActivity --es homeCardOrder hourly --es homeCardsHidden , --es hourlyMode Wind
+sleep 30
+shot android-hourly-wind
 $A shell am start -S -n $PKG/.MainActivity --es homeCardOrder , --es homeCardsHidden ,
 sleep 5
 # The home-screen widgets, drawn in the app from the same saved forecast.
