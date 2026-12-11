@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(DisplaySettings.showDetailsKey) private var showDetails = true
     @AppStorage(AlertNotifier.enabledKey) private var alertNotifications = false
     @AppStorage(AlertNotifier.advisoriesKey) private var alertAdvisories = false
+    @AppStorage(RainLiveActivity.enabledKey) private var rainLiveActivity = true
     @AppStorage(AlertNotifier.rainKey) private var rainNotifications = false
     @AppStorage(AlertNotifier.frostKey) private var frostNotifications = false
     /// Nil until switched, so it follows the alert and rain switches (see AlertNotifier.stormEnabled).
@@ -104,6 +105,10 @@ struct SettingsView: View {
                                 notificationsDenied = !allowed
                                 if allowed { AlertNotifier.schedule(); BackgroundLocation.shared.start() } else { rainNotifications = false }
                             }
+                        }
+                    Toggle("Rain countdown on the Lock Screen", isOn: $rainLiveActivity)
+                        .onChange(of: rainLiveActivity) { _, on in
+                            if !on { Task { await RainLiveActivity.endAll() } }
                         }
                     Toggle("Storm heading your way", isOn: Binding(
                         get: { stormNotifications ?? AlertNotifier.stormEnabled },
