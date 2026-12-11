@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
         Prefs.prefs.edit().putBoolean("customizeScreen", intent?.getBooleanExtra("customizeScreen", false) == true).apply()
         intent?.getStringExtra("homeCardOrder")?.let { Prefs.homeCardOrder = it }
         intent?.getStringExtra("homeCardsHidden")?.let { Prefs.homeCardsHidden = it }
+        Prefs.prefs.edit().putString("hourlyMode", intent?.getStringExtra("hourlyMode")).apply()
         intent?.getStringExtra("units")?.let { name ->
             UnitPreset.entries.firstOrNull { it.name == name }?.let { Prefs.saveUnits(it.settings); Prefs.unitsChosen = true }
         }

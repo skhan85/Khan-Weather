@@ -94,6 +94,12 @@ public enum WeatherFormat {
         return "\(Int(unit.convert(kmh).rounded())) \(unit.label)"
     }
 
+    /// Takes km/h, number only in the user's unit: "45" (for tight spots like "Gust 45").
+    public static func windNumber(_ kmh: Double?, unit: WindUnit = UnitSettings.current.wind) -> String {
+        guard let kmh else { return "--" }
+        return "\(Int(unit.convert(kmh).rounded()))"
+    }
+
     public static func percent(_ value: Double?) -> String {
         guard let value else { return "--" }
         return "\(Int(value.rounded()))%"

@@ -104,6 +104,12 @@ object WeatherFormat {
         return "${unit.convert(kmh).rndInt()} ${unit.label}"
     }
 
+    /** Takes km/h, number only in the user's unit: "45" (for tight spots like "Gust 45"). */
+    fun windNumber(kmh: Double?, unit: WindUnit = UnitSettings.current.wind): String {
+        if (kmh == null) return "--"
+        return "${unit.convert(kmh).rndInt()}"
+    }
+
     fun percent(value: Double?): String = if (value == null) "--" else "${value.rndInt()}%"
 
     /** Wind chill and humidex are both shown as plain "Feels like" (Saad, 2026-11-15). */

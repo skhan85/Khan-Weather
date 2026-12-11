@@ -12,7 +12,8 @@ struct HourlyCurve: View {
 
     private let columnWidth: CGFloat = 58
     private enum CurveMode: String, CaseIterable { case temp = "Temp", rain = "Rain", snow = "Snow", wind = "Wind" }
-    @State private var mode: CurveMode = .temp
+    // CI screenshots can open a tab with `-hourlyMode Wind`; the app never saves it.
+    @State private var mode: CurveMode = CurveMode(rawValue: UserDefaults.standard.string(forKey: "hourlyMode") ?? "") ?? .temp
     @State private var selectedIndex: Int?
 
     private var low: Double { hours.map { min($0.temperature, $0.modelLow ?? $0.temperature) }.min() ?? 0 }
@@ -130,6 +131,11 @@ struct HourlyCurve: View {
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.8))
             }
+            if let gust = hour.windGusts {
+                Text("Gust \(WeatherFormat.windNumber(max(gust, hour.windSpeed ?? 0)))")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
             if let rain = hour.rain, rain >= 0.05 {
                 Text(WeatherFormat.rainAmount(rain))
                     .font(.caption2)
@@ -195,23 +201,39 @@ struct HourlyCurve: View {
         }
     }
 
+    /// Steady wind on top, the hour's gusts under it, and a bar for each: the faint bar is
+    /// the gust, the solid one the steady wind. Orange once gusts reach 50 km/h.
     private var windStrip: some View {
-        let maxW = max(hours.compactMap(\.windSpeed).max() ?? 0, 25.0)
+        let maxW = max(hours.map { max($0.windSpeed ?? 0, $0.windGusts ?? 0) }.max() ?? 0, 30.0)
         return HStack(alignment: .bottom, spacing: 0) {
             ForEach(hours) { h in
                 let w = h.windSpeed ?? 0
-                let g = h.windGusts ?? 0
-                let frac = min(1.0, w / maxW)
-                VStack(spacing: 4) {
+                let g = h.windGusts.map { max($0, w) }
+                let strong = (g ?? 0) >= 50
+                let gustColor: Color = strong ? .orange : Brand.gold
+                VStack(spacing: 2) {
                     Spacer(minLength: 0)
                     Text(WeatherFormat.wind(w))
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(g >= 50 ? Color.orange : Brand.gold)
-                        .frame(width: 18, height: max(4, CGFloat(frac) * 44))
+                    Text(g.map { "Gust \(WeatherFormat.windNumber($0))" } ?? " ")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(gustColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    ZStack(alignment: .bottom) {
+                        if let g {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(gustColor.opacity(0.35))
+                                .frame(width: 18, height: max(4, CGFloat(min(1.0, g / maxW)) * 34))
+                        }
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(gustColor)
+                            .frame(width: 18, height: max(4, CGFloat(min(1.0, w / maxW)) * 34))
+                    }
+                    .padding(.top, 2)
                 }
                 .frame(width: columnWidth, height: 74, alignment: .bottom)
             }
