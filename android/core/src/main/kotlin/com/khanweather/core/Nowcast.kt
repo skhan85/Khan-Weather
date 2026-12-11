@@ -208,7 +208,8 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     if (current.temperature <= -3 || current.temperature >= 15 || radar?.isPrecipitating == true) return this
     val rh = current.humidity?.toDouble() ?: return this
     val nearby = observation?.nearbyDrizzleStation
-    val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain }
+    val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain } &&
+        rainDueIsBacked(slots)
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
@@ -228,6 +229,26 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     copy.observation?.conditionText = if (freezing) "Freezing drizzle" else "Drizzle"
     copy.skySource = source
     return copy
+}
+
+/**
+ * Whether rain "due within the hour" rests on more than a radar guess (iOS `rainDueIsBacked`). 11 Dec,
+ * 7:03 am in Milton: RainViewer's radar motion put light rain 10 minutes away, every model and all 5 rain
+ * gauges were dry, and the card said "Drizzle". It wasn't. Radar motion and Xweather's minutely forecast
+ * move echoes along; they can't tell drizzle is falling here now. The models' own 15-minute rain, a
+ * national radar's extrapolation or a wet family report can back the clue. With no note of the sources,
+ * the slots are the models' own.
+ */
+fun Forecast.rainDueIsBacked(slots: List<PrecipitationSlot>): Boolean {
+    val ev = nowcastEvidence ?: return true
+    val start = slots.firstOrNull()?.time ?: return true
+    val end = start + drizzleLeadSlots * 900
+    val m = ev.modelFirstWet
+    if (m != null && m < end && ev.modelKind != Nowcast.Kind.snow) return true
+    val e = ev.radarFirstEcho
+    if (ev.radarSource in nationalRadarSources && e != null && e < end) return true
+    if (ev.reportWet == true) return true
+    return ev.radarSource == null
 }
 
 /** Below this many mm an hour, rain is drizzle (the Now card's own line). */

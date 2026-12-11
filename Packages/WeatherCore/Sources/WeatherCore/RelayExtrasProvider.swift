@@ -97,7 +97,7 @@ public struct RelayNowcast: Codable, Equatable, Sendable {
     public let slots: [Slot]
 
     /// Sources that are a national weather service's own radar extrapolation.
-    public static let nationalRadarSources: Set<String> = ["ECCC Radar 1km", "MET Norway Radar"]
+    public static let nationalRadarSources: Set<String> = ["ECCC Radar 1km", "MET Norway Radar", "DWD Radar 1km"]
 
     /// Any rain or snow in the slots.
     public var hasEcho: Bool { slots.contains { max($0.rain_mmh, $0.snow_cmh, $0.precip_mmh) > 0 } }

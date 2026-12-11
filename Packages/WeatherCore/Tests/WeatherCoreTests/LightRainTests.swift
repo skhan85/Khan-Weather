@@ -169,4 +169,31 @@ final class LightRainTests: XCTestCase {
         wet.observation = o
         XCTAssertEqual(wet.applyingRadarNowcast(relay).minutely[0].precipitation, 0.1, accuracy: 0.001)
     }
+
+    /// 11 Dec, 7:03 am in Milton: RainViewer's radar motion said light rain in 10 min, the models and
+    /// all rain gauges were dry, and the card said "Drizzle" (damp air, 90%). It wasn't drizzling.
+    func testRadarMotionAloneDoesNotMakeDrizzle() {
+        let now = Date()
+        var f = forecast(temperature: 3, humidity: 90)
+        f.minutely[1] = PrecipitationSlot(time: f.minutely[1].time, precipitation: 0.1, rain: 0.1, snowfall: 0)
+        f.nowcastEvidence = NowcastEvidence(radarSource: "RainViewer radar motion",
+                                            radarFirstEcho: now.addingTimeInterval(600))
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .overcast)
+        // Xweather's minutely forecast is no better at it.
+        f.nowcastEvidence?.radarSource = "Xweather Minutely"
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .overcast)
+        // Next 2 hours still says the rain is coming, and the card doesn't contradict it.
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).nowcast(at: now)?.kind, .rain)
+
+        // Environment Canada's own radar extrapolation backs it (27 Nov rule kept).
+        f.nowcastEvidence?.radarSource = "ECCC Radar 1km"
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
+        // So do the models' own 15-minute data.
+        f.nowcastEvidence = NowcastEvidence(modelFirstWet: f.minutely[1].time, modelKind: .rain,
+                                            radarSource: "RainViewer radar motion", radarFirstEcho: now.addingTimeInterval(600))
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
+        // No radar at all (widget without the relay): the slots are the models' own.
+        f.nowcastEvidence = nil
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
+    }
 }
