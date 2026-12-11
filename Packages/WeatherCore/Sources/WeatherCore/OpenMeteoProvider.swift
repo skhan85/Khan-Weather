@@ -629,6 +629,9 @@ public extension Forecast {
                 h.modelCount = t.count
                 h.modelsWet = t.wet
                 h.modelsFreezing = t.freezing
+                if !t.precipitation.isEmpty {
+                    h.modelPrecipitation = Dictionary(uniqueKeysWithValues: t.precipitation.map { ($0.key.rawValue, $0.value) })
+                }
                 h.precipitationProbability = ModelBlend.hourlyChance(openMeteo: h.precipitationProbability,
                                                                      wet: t.wet, of: t.count,
                                                                      learnedShare: t.learnedWetShare)

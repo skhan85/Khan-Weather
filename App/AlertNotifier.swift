@@ -210,7 +210,7 @@ enum AlertNotifier {
     private static let scheduledRainKey = "scheduledRainNotifications"
     private static let scheduledFrostKey = "scheduledFrostNotification"
     private static let scheduledMorningKey = "scheduledMorningNotification"
-    private static let rainAheadIDs = ["rain-ahead", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"]
+    private static let rainAheadIDs = ["rain-ahead", "rain-ahead-soon", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"]
     private static let frostAheadID = "frost-ahead"
     private static let morningID = "morning-briefing"
 
@@ -312,16 +312,17 @@ enum AlertNotifier {
         let screenWet = await NotificationShare.shownWet(near: forecast.location, now: now)
         let shownWet = forecast.current.condition.isWetOrStorm || screenWet
 
-        // Starting within the hour: fire right away in background (respecting cooldown).
+        // Starting within the hour: fire right away in background (respecting cooldown), when the
+        // models and radar back it (`rainStartBacking`).
         if let soon = RainHeadsUp.shouldNotify(nowcast, lastNotified: last, quietPeriod: rainQuietPeriod, now: now,
                                                shownWet: shownWet),
-           ModelAgreement.wetAgrees(forecast.hourly, now: now) {
+           let backing = forecast.rainStartBacking(soon, now: now) {
             skipFirstHour = true
             if !foreground {
                 defaults.set(now, forKey: lastRainKey)
                 let content = UNMutableNotificationContent()
                 content.title = soon.kind == .snow ? "Snow on the way" : "Rain on the way"
-                content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone)
+                content.body = RainHeadsUp.body(soon, at: now, timeZone: forecast.timeZone, why: backing.text)
                 content.sound = .default
                 content.threadIdentifier = "rain"
                 try? await UNUserNotificationCenter.current().add(
@@ -329,25 +330,45 @@ enum AlertNotifier {
             }
         }
 
-        // Also schedule up to 3 distinct upcoming wet spells over the next 24 hours so heads-ups
-        // still fire reliably even if iOS delays background refresh.
-        let windows = RainHeadsUp.upcomingWetWindows(
-            forecast.hourly,
-            now: now,
-            from: skipFirstHour || shownWet ? 3600 : 0,
-            within: 24,
-            gap: max(rainQuietPeriod, 2 * 3600),
-            maxCount: 3
-        )
         let f = DateFormatter()
         f.timeZone = forecast.timeZone
         f.timeStyle = .short
         f.dateStyle = .none
         var scheduledDates: [Date] = []
+
+        // Rain due later in Next 2 hours (past the hour), backed the same way: planned 20 minutes
+        // before it starts, at the nowcast's own time, in case iOS doesn't wake the app then.
+        if !skipFirstHour, !shownWet, let n = nowcast, let plan = RainHeadsUp.plannedSoon(n, now: now),
+           plan.fireAt > now.addingTimeInterval(60), let backing = forecast.rainStartBacking(n, now: now),
+           last.map({ plan.fireAt.timeIntervalSince($0) >= rainQuietPeriod }) ?? true {
+            let content = UNMutableNotificationContent()
+            content.title = n.kind == .snow ? "Snow on the way" : "Rain on the way"
+            content.body = "\(n.kind.noun) expected to start around \(f.string(from: plan.start))." + (backing.text.map { " " + $0 } ?? "")
+            content.sound = .default
+            content.threadIdentifier = "rain"
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: plan.fireAt.timeIntervalSince(now), repeats: false)
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "rain-ahead-soon", content: content, trigger: trigger))
+            scheduledDates.append(plan.fireAt)
+        }
+
+        // Also schedule up to 3 distinct upcoming wet spells over the next 24 hours so heads-ups
+        // still fire reliably even if iOS delays background refresh. They start where Next 2 hours
+        // ends: within it, the 15-minute nowcast decides, so a planned heads-up can't contradict
+        // "Dry for at least the next 2 hours" on screen.
+        let windows = RainHeadsUp.upcomingWetWindows(
+            forecast.hourly,
+            now: now,
+            from: max(skipFirstHour || shownWet ? 3600 : 0, forecast.nowcastReach(at: now)),
+            within: 24,
+            gap: max(rainQuietPeriod, 2 * 3600),
+            maxCount: 3
+        )
         for (idx, win) in windows.enumerated() {
             let fireAt = win.time.addingTimeInterval(-20 * 60)
             guard fireAt > now.addingTimeInterval(60) else { continue }
             if let last, fireAt.timeIntervalSince(last) < rainQuietPeriod { continue }
+            if let previous = scheduledDates.last, fireAt.timeIntervalSince(previous) < rainQuietPeriod { continue }
             let content = UNMutableNotificationContent()
             content.title = win.snow ? "Snow on the way" : "Rain on the way"
             content.body = "\(win.snow ? "Snow" : "Rain") expected to start around \(f.string(from: win.time)). Open the app for the latest."
@@ -416,7 +437,7 @@ enum AlertNotifier {
                                                   lastNotified: last, quietPeriod: rainQuietPeriod, now: now) else { return }
         defaults.set(now, forKey: lastStormKey)
         defaults.set(now, forKey: lastRainKey)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-0"])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rain-ahead", "rain-ahead-soon", "rain-ahead-0"])
         let content = UNMutableNotificationContent()
         content.title = storm.title
         content.body = storm.body(at: now, timeZone: .current,

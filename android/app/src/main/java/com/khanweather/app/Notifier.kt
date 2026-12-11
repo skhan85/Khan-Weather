@@ -312,33 +312,54 @@ object Notifier {
         val shownWet = forecast.current.condition.isWetOrStorm ||
             (shownAt != null && now - shownAt in -60.0..RainHeadsUp.shownWetHolds)
         var skipFirstHour = false
-        // Starting within the hour: post now (respecting the cooldown).
+        // Starting within the hour: post now (respecting the cooldown), when the models and radar
+        // back it (radar motion alone against most models isn't enough, 11 Dec in Milton).
         val soon = RainHeadsUp.shouldNotify(nowcast, last, now, shownWet, quietPeriod)
-        if (soon != null && ModelAgreement.wetAgrees(forecast.hourly, now)) {
+        val backing = soon?.let { forecast.rainStartBacking(it, now) }
+        if (soon != null && backing != null) {
             skipFirstHour = true
             setEpochPref("lastRainNotification", now)
-            post(context, RAIN, 2, if (soon.kind == Nowcast.Kind.snow) "Snow on the way" else "Rain on the way", rainBody(soon, now, forecast.timeZoneIdentifier))
+            post(context, RAIN, 2, if (soon.kind == Nowcast.Kind.snow) "Snow on the way" else "Rain on the way",
+                rainBody(soon, now, forecast.timeZoneIdentifier, backing.text))
+        }
+        val lastNow = epochPref("lastRainNotification")
+        var planned: Epoch? = null
+        // Rain due later in Next 2 hours, backed: 20 minutes before it, at the nowcast's time.
+        val plan = if (!skipFirstHour && !shownWet) RainHeadsUp.plannedSoon(nowcast, now) else null
+        val planBacking = if (plan != null && nowcast != null) forecast.rainStartBacking(nowcast, now) else null
+        if (plan != null && nowcast != null && planBacking != null && plan.first > now + 60 &&
+            (lastNow == null || plan.first - lastNow >= quietPeriod)) {
+            val what = nowcast.kind.noun
+            planAt(context, "$RAIN_AHEAD-soon-${plan.second.toLong()}", RAIN_AHEAD, plan.first, RAIN, 2,
+                if (nowcast.kind == Nowcast.Kind.snow) "Snow on the way" else "Rain on the way",
+                "$what expected to start around ${TimeText.time(plan.second, forecast.timeZoneIdentifier)}." +
+                    (planBacking.text?.let { " $it" } ?: ""),
+                "lastRainNotification", null, now)
+            planned = plan.first
         }
         // Also plan up to 3 separate wet spells over the next 24 hours, 20 minutes ahead of each,
-        // so heads-ups still come on time if a background check runs late.
-        val lastNow = epochPref("lastRainNotification")
+        // so heads-ups still come on time if a background check runs late. They start where Next 2
+        // hours ends, so they can't contradict "Dry for at least the next 2 hours" on screen.
         val windows = RainHeadsUp.upcomingWetWindows(forecast.hourly, now,
-            from = if (skipFirstHour || shownWet) 3600.0 else 0.0, within = 24,
+            from = maxOf(if (skipFirstHour || shownWet) 3600.0 else 0.0, forecast.nowcastReach(now)), within = 24,
             gap = maxOf(quietPeriod, 2.0 * 3600), maxCount = 3)
         for ((time, snow) in windows) {
             val fireAt = time - 20 * 60
             if (fireAt <= now + 60) continue
             if (lastNow != null && fireAt - lastNow < quietPeriod) continue
+            if (planned != null && fireAt - planned < quietPeriod) continue
             val what = if (snow) "Snow" else "Rain"
             planAt(context, "$RAIN_AHEAD-${time.toLong()}", RAIN_AHEAD, fireAt, RAIN, 2, "$what on the way",
                 "$what expected to start around ${TimeText.time(time, forecast.timeZoneIdentifier)}. Open the app for the latest.",
                 "lastRainNotification", null, now)
+            planned = fireAt
         }
     }
 
-    fun rainBody(n: Nowcast, now: Epoch, zone: String): String {
+    /** "Rain starting in about 25 min, around 3:40 PM." and what backs it ("7 of 10 models agree."). */
+    fun rainBody(n: Nowcast, now: Epoch, zone: String, why: String? = null): String {
         val c = n.change as? Nowcast.Change.Starting ?: return n.text + "."
-        return "${n.text}, around ${TimeText.time(now + c.minutes * 60.0, zone)}."
+        return "${n.text}, around ${TimeText.time(now + c.minutes * 60.0, zone)}." + (why?.let { " $it" } ?: "")
     }
 
     /**

@@ -344,6 +344,17 @@ object RainHeadsUp {
     const val lookAhead = 60
     const val quietPeriod = 3.0 * 3600
 
+    /**
+     * Rain starting later than [lookAhead] but within Next 2 hours: when to send its heads-up (20
+     * minutes before) and when it starts, so it comes on time even if no background check runs then.
+     */
+    fun plannedSoon(nowcast: Nowcast?, now: Epoch = nowEpoch()): Pair<Epoch, Epoch>? {
+        val c = nowcast?.change as? Nowcast.Change.Starting ?: return null
+        if (c.minutes <= lookAhead) return null
+        val start = now + c.minutes * 60.0
+        return (start - 20 * 60) to start
+    }
+
     /** How long a Now card that said rain, drizzle or snow keeps "starting soon" heads-ups away. */
     const val shownWetHolds = 45.0 * 60
 

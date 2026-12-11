@@ -44,6 +44,8 @@ data class Observation(
     var skyDistanceKm: Double? = null,
     var rainGauges: Int? = null,
     var rainLastHourMm: Double? = null,
+    /** Each home rain gauge's last hour, nearest first, for the Stations list. */
+    var rainGaugeReadings: List<GaugeReading>? = null,
     /** Home stations only: each nearby station's reading, nearest first. */
     var stationTemperatures: List<Double>? = null,
     /** Home stations only: the official station they disagree with by more than the tie-break gap. */
@@ -72,6 +74,8 @@ data class Observation(
     var nearbyWetKm: Double? = null,
     /** Stations and airports within `drizzleReachKm` reporting snow now, nearest first (snow showers the radar may not be sure of). */
     var nearbySnowStations: List<String>? = null,
+    /** Each station or airport within `drizzleReachKm` reporting rain, drizzle or snow, for the Stations list. */
+    var stationReports: List<StationReport>? = null,
 ) {
     /** Notes another report's drizzle or rain when it is close enough to count. */
     fun noteDrizzle(station: String, km: Double?, condition: WeatherCondition?, observedAt: Epoch? = null, now: Epoch = nowEpoch()) {
@@ -82,9 +86,12 @@ data class Observation(
             nearbyWetStations = (nearbyWetStations ?: emptyList()) + name
         }
         if (condition.isRainLike) nearbyWetKm = minOf(nearbyWetKm ?: km, km)
-        if ((condition == WeatherCondition.snow || condition == WeatherCondition.snowShowers || condition == WeatherCondition.snowGrains) &&
-            (nearbySnowStations ?: emptyList()).none { it == name }) {
+        val snowy = condition == WeatherCondition.snow || condition == WeatherCondition.snowShowers || condition == WeatherCondition.snowGrains
+        if (snowy && (nearbySnowStations ?: emptyList()).none { it == name }) {
             nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
+        }
+        if ((condition.isRainLike || snowy) && (stationReports ?: emptyList()).none { it.name == name }) {
+            stationReports = (stationReports ?: emptyList()) + StationReport(name, km, condition, observedAt)
         }
         if (nearbyDrizzleStation != null || (condition != WeatherCondition.drizzle && condition != WeatherCondition.freezingDrizzle)) return
         nearbyDrizzleStation = name
@@ -104,6 +111,9 @@ data class Observation(
         other.nearbyWetKm?.let { km -> nearbyWetKm = minOf(nearbyWetKm ?: km, km) }
         for (name in other.nearbySnowStations ?: emptyList()) {
             if ((nearbySnowStations ?: emptyList()).none { it == name }) nearbySnowStations = (nearbySnowStations ?: emptyList()) + name
+        }
+        for (r in other.stationReports ?: emptyList()) {
+            if ((stationReports ?: emptyList()).none { it.name == r.name }) stationReports = (stationReports ?: emptyList()) + r
         }
     }
 

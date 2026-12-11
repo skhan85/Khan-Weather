@@ -96,6 +96,9 @@ public struct HourlyForecast: Equatable, Codable, Sendable, Identifiable {
     public var modelCount: Int?
     public var modelsWet: Int?
     public var modelsFreezing: Int?
+    /// Each blend model's precipitation this hour (mm), by its Open-Meteo name, for the list behind
+    /// the Models box under Next 2 hours.
+    public var modelPrecipitation: [String: Double]?
     public var id: Date { time }
 
     /// What a precipitation chance for this hour would be.
