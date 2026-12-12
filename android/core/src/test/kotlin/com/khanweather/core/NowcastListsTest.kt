@@ -54,17 +54,18 @@ class NowcastListsTest {
         assertEquals("Rain from T", list.rows[1].value, "0.1 mm in the first hour isn't wet")
         val ecmwf = list.rows[2]
         assertEquals("Dry", ecmwf.value)
-        assertEquals("Global, 25 km grid", ecmwf.detail)
+        assertTrue(ecmwf.detail?.startsWith("Global, 25 km grid. Trusted ") == true)
         assertTrue(ecmwf.agrees)
         assertNull(ecmwf.note)
         assertTrue(gem.detail?.startsWith("Local, 2.5 km grid") == true)
     }
 
     /**
-     * 11 Dec, 5:50 pm in Milton: all dry. The local models come first and say so, and the
-     * 15-minute forecast says it isn't one of the 10 counted above it.
+     * 11 Dec, 5:50 pm in Milton: all dry. Each model says how local it is and how much the app
+     * trusts it, the most trusted for rain come first, and the 15-minute forecast says it isn't
+     * one of the 10 counted above it.
      */
-    @Test fun dryModelListPutsLocalModelsFirstAndCountsThemApart() {
+    @Test fun dryModelListShowsLocalAndTrustAndCountsTheMinutelyApart() {
         val f = milton()
         val dry = BlendRegion.at(miltonSpot).models.associate { it.raw to 0.0 }
         f.hourly.forEach { it.modelPrecipitation = dry }
@@ -76,12 +77,27 @@ class NowcastListsTest {
         assertEquals("minutely", list.rows[0].id)
         assertEquals("NOAA's high-res RRFS. What the Models box shows. Not one of the 10 below.", list.rows[0].detail)
         assertEquals(
-            listOf("gem_hrdps_continental", "ncep_nbm_conus", "gem_seamless", "gfs_hrrr", "gfs_seamless"),
-            list.rows.subList(1, 6).map { it.id }, "local models first, finest grid first",
+            setOf("gem_hrdps_continental", "ncep_nbm_conus", "ecmwf_ifs"),
+            list.rows.subList(1, 4).map { it.id }.toSet(), "the three trusted most for rain come first",
         )
-        assertTrue(list.rows.subList(1, 6).all { it.detail?.startsWith("Local") == true })
-        assertTrue(list.rows.drop(6).all { it.detail?.startsWith("Global") == true })
-        assertTrue(list.footnote?.startsWith("These are all the models the app blends here. The 5 local ones") == true)
+        assertEquals("ecmwf_aifs025_single", list.rows.last().id, "trusted least for rain")
+        val hrdps = list.rows.first { it.id == "gem_hrdps_continental" }
+        assertTrue(hrdps.detail?.startsWith("Local, 2.5 km grid. Trusted 14% for rain, ") == true, hrdps.detail)
+        val locals = setOf("gem_hrdps_continental", "ncep_nbm_conus", "gfs_hrrr", "gem_seamless", "gfs_seamless")
+        for (row in list.rows.drop(1)) {
+            assertEquals(locals.contains(row.id), row.detail?.startsWith("Local") == true, row.id)
+            assertTrue(row.detail?.contains("for temperature") == true, row.id)
+        }
+        val shares = nowcastModelTrust(dry.keys.toList(), BlendRegion.at(miltonSpot), miltonSpot)
+        assertEquals(1.0, shares.values.sumOf { it.rain }, 1e-9)
+        assertEquals(1.0, shares.values.mapNotNull { it.temperature }.sum(), 1e-9)
+        assertTrue(list.footnote?.startsWith("These are all the models the app blends here, wet ones first") == true)
+    }
+
+    @Test fun trustText() {
+        assertEquals("Trusted 14% for rain, 13% for temperature", NowcastModelTrust(0.1429, 0.126).text)
+        assertEquals("Trusted 3% for rain, not for temperature", NowcastModelTrust(0.03, 0.0).text)
+        assertEquals("Trusted under 1% for rain", NowcastModelTrust(0.004, null).text)
     }
 
     @Test fun stationListMarksFarRainNotCountedWhileGaugesAreDry() {
