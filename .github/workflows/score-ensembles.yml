@@ -1,0 +1,36 @@
+name: Score ensemble rain chance
+
+# Scores the ensemble log (ensemble-log branch, tools/log_ensembles.py) against what airports
+# reported (IEM METAR archive), with tools/score_ensembles.py. By hand, or on a push that changes it.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_ensembles.py
+      - .github/workflows/score-ensembles.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensemble log
+        run: |
+          git fetch --depth=1 origin ensemble-log
+          git worktree add log origin/ensemble-log
+          ls log | wc -l
+      - name: Score
+        working-directory: tools
+        run: python3 score_ensembles.py ../log | tee ensemble-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ensemble-results
+          path: |
+            tools/ensemble-report.json
+            tools/ensemble-report.txt

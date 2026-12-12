@@ -12,7 +12,10 @@ better), by lead time and region:
   ens_pool         all ensembles' members pooled (each ensemble counted once, equally)
   mix_<w>          w x ens_pool + (1 - w) x best_match, w fitted on the other regions
 
-Daily (any wet hour in the local-ish UTC day) is scored the same way with each chance's peak hour.
+Daily (any wet hour in the UTC day, days 1-4) is scored the same way with each chance's peak hour,
+and a reliability table shows how often it rained when each chance said 0-9 %, 10-19 % and so on.
+
+Run by .github/workflows/score-ensembles.yml.
 
   python3 score_ensembles.py LOG_DIR
 """
@@ -26,7 +29,7 @@ import score_regions as sr  # noqa: E402
 
 WET = ("DZ", "RA", "SN", "SG", "PL", "GR", "GS", "UP", "IC")
 BUCKETS = [(0, 12), (12, 24), (24, 48), (48, 72), (72, 120)]
-WEIGHTS = [0, 0.25, 0.5, 0.75, 1.0]
+WEIGHTS = [i / 10 for i in range(11)]
 
 
 def wet_hours(icao, start, end):
@@ -65,12 +68,15 @@ def main():
     last = min(last, datetime.now(timezone.utc))
     truth = {k: wet_hours(k, first.date(), last.date()) for k in places}
     rows = []     # (region, icao, lead, wet, {name: p})
-    for s in snaps:
+    rows_full = []
+    rows_day0 = {}
+    for si, s in enumerate(snaps):
         for icao, rec in s["stations"].items():
             if icao not in places:
                 continue
             rid = sr.region_of(*places[icao])
             t0 = rec["t0"]
+            rows_day0[(si, icao)] = t0 - t0 % 86400
             for i in range(len(rec.get("bm_pop", []))):
                 h = t0 + 3600 * i
                 if h not in truth[icao] or rec["bm_pop"][i] is None:
@@ -88,6 +94,7 @@ def main():
                 if len(ens) >= 2:
                     p["ens_pool"] = sum(ens) / len(ens)
                 rows.append((rid, icao, i, truth[icao][h], p))
+                rows_full.append((rid, icao, i, truth[icao][h], p, si, h))
     print(f"{len(snaps)} snapshots, {len(rows)} scored hours, base rate wet "
           f"{sum(r[3] for r in rows) / max(1, len(rows)):.3f}\n")
 
@@ -128,6 +135,45 @@ def main():
             print("  held out by region: " + "  ".join(f"{k} {v / cnt:.4f}" for k, v in tot.items()))
             report.setdefault(f"{a}-{b}", {})["heldout"] = {k: v / cnt for k, v in tot.items()}
         print()
+    # Daily: was any hour of the UTC day wet? Each chance's peak hour over the day (the app's
+    # daily chance leans on its hourly peak). Only days with reports in 18+ hours count.
+    days = defaultdict(lambda: [None, {}])   # (snap, icao, day) -> [wet, {name: peak}]
+    hours_seen = defaultdict(int)
+    for (rid, icao, i, wet, p, snap, h) in rows_full:
+        d0 = rows_day0[(snap, icao)]
+        day = (h - d0) // 86400
+        if day < 1 or day > 4:
+            continue
+        k = (rid, snap, icao, day)
+        e = days[k]
+        e[0] = bool(e[0]) or wet
+        hours_seen[k] += 1
+        for name, v in p.items():
+            e[1][name] = max(e[1].get(name, 0.0), v)
+    print("=== daily (any wet hour in the UTC day; Brier on each chance's peak hour)")
+    for day in range(1, 5):
+        sel = [(k, e) for k, e in days.items() if k[3] == day and hours_seen[k] >= 18]
+        if not sel:
+            continue
+        line = f"  day {day} n={len(sel)} wet {sum(e[0] for _, e in sel) / len(sel):.2f}:"
+        for name in ["best_match", "app_today", "blend_share", "ens_pool"] + [n for n in names if n.startswith("ens:")]:
+            xs = [(e[1][name] - e[0]) ** 2 for _, e in sel if name in e[1]]
+            if xs:
+                line += f" {name} {sum(xs) / len(xs):.4f}"
+                report.setdefault(f"day{day}", {})[name] = sum(xs) / len(xs)
+        print(line)
+    print()
+    # Reliability: when a chance said p, how often was it wet? (hours 0-48)
+    print("=== reliability, hours 0-47 (said -> happened, n)")
+    for name in ["best_match", "app_today", "ens_pool"]:
+        bins = defaultdict(lambda: [0, 0])
+        for r in rows:
+            if r[2] < 48 and name in r[4]:
+                b = min(9, int(r[4][name] * 10))
+                bins[b][0] += 1
+                bins[b][1] += r[3]
+        print(f"  {name:12s} " + "  ".join(f"{10*b}-{10*b+9}%: {100*w/n:.0f}% ({n})" for b, (n, w) in sorted(bins.items())))
+    print()
     with open("ensemble-report.json", "w") as f:
         json.dump(report, f, indent=1)
 
