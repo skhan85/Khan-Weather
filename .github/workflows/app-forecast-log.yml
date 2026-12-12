@@ -1,0 +1,76 @@
+name: App forecast log
+
+# Each evening, saves what Khan Weather shows for each family place next to what other weather apps
+# forecast at the same moment (tools/log_apps.py), to app-forecast-log.jsonl on the app-forecast-log
+# branch. tools/score_apps.py scores them all against the same stations. Runs hourly because GitHub
+# often skips scheduled runs; a place is logged at the first run after 5 pm its local time, once a day.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tools/log_apps.py
+      - tools/score_apps.py
+      - Packages/WeatherCore/Sources/AppForecast/**
+      - .github/workflows/app-forecast-log.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-forecast-log
+  cancel-in-progress: false
+
+jobs:
+  log:
+    # Linux: GitHub's Mac runners can't open a connection to api.open-meteo.com.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the log branch
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin app-forecast-log; then
+            git worktree add log origin/app-forecast-log
+            git -C log switch -c app-forecast-log
+          else
+            git worktree add --orphan -b app-forecast-log log
+          fi
+      - name: Log the places that are due
+        if: github.event_name != 'pull_request'
+        env:
+          GOOGLE_WEATHER_KEY: ${{ secrets.GOOGLE_WEATHER_KEY }}
+          ACCUWEATHER_KEY: ${{ secrets.ACCUWEATHER_KEY }}
+        run: python3 tools/log_apps.py log/app-forecast-log.jsonl
+      - name: Save
+        if: github.event_name != 'pull_request'
+        run: |
+          cd log
+          git add app-forecast-log.jsonl 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -q -m "App forecasts $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do git push origin app-forecast-log && break; git pull --rebase -q origin app-forecast-log; done
+      # On a pull request: log Milton once into a scratch file (nothing is saved) and show it.
+      - name: Try one place
+        if: github.event_name == 'pull_request'
+        env:
+          GOOGLE_WEATHER_KEY: ${{ secrets.GOOGLE_WEATHER_KEY }}
+        run: |
+          python3 tools/log_apps.py /tmp/try.jsonl --force --only milton
+          python3 - <<'PY'
+          import json
+          d = json.loads(open("/tmp/try.jsonl").readline())
+          for name, s in d["sources"].items():
+              rows = "; ".join(f"{r['date']} H{r['high']} L{r['low']} P{r['pop']}" for r in s["rows"])
+              print(f"::notice title={name}::{rows}")
+          for name, e in d["errors"].items():
+              print(f"::warning title={name}::{e}")
+          if "khan" not in d["sources"]:
+              raise SystemExit("Khan Weather's own forecast didn't come out")
+          PY
+          python3 tools/score_apps.py /tmp/try.jsonl --self-test
