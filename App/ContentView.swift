@@ -486,6 +486,15 @@ private struct ForecastList: View {
                             .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
                     }
                 }
+                NavigationLink {
+                    MonthCalendarView(forecast: forecast, normals: localNormals)
+                } label: {
+                    Label {
+                        Text("Month at a glance").font(.subheadline.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "calendar").foregroundStyle(Brand.gold)
+                    }
+                }
             } header: {
                 SkySectionHeader(title: "\(forecast.daily.count)-day forecast", systemImage: "calendar")
             }

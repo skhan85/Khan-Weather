@@ -186,6 +186,12 @@ fun ForecastList(
                         }
                         if (i < days.lastIndex) RowDivider()
                     }
+                    RowDivider()
+                    LinkRow({ nav(Screen.Month) }) {
+                        Icon(Icons.Filled.CalendarMonth, null, tint = Gold, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("Month at a glance", style = style(15.sp, FontWeight.SemiBold))
+                    }
                 }
                 }
                 HomeCard.details -> Section("Today", Icons.Filled.WbSunny, PaddingValues(10.dp)) { TodayDetails(forecast) }

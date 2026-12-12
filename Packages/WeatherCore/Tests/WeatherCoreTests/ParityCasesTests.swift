@@ -18,6 +18,8 @@ final class ParityCasesTests: XCTestCase {
         let dewPoint: [Dew]
         struct Scale: Decodable { let kind: String; let value: Double; let band: String }
         let detailScale: [Scale]
+        struct Month: Decodable { let trends: [Int]; let summary: String? }
+        let monthSummary: [Month]
     }
 
     private func load() throws -> Cases {
@@ -70,6 +72,14 @@ final class ParityCasesTests: XCTestCase {
             let kind = try XCTUnwrap(DetailKind(rawValue: c.kind), c.kind)
             let i = try XCTUnwrap(DetailScale.index(kind, value: c.value), "\(c.kind) \(c.value)")
             XCTAssertEqual(DetailScale.bands(kind)[i].label, c.band, "\(c.kind) \(c.value)")
+        }
+    }
+
+    func testMonthSummary() throws {
+        let cases = try load().monthSummary
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(MonthCalendar.summary(trends: c.trends), c.summary, "\(c.trends)")
         }
     }
 }

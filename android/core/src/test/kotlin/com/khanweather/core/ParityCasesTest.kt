@@ -83,4 +83,13 @@ class ParityCasesTest {
             assertEquals(row.str("band"), i?.let { DetailScale.bands(kind)[it].label }, "${kind.name} $v")
         }
     }
+
+    @Test fun monthSummary() {
+        val list = rows("monthSummary")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val trends = row.getValue("trends").jsonArray.map { it.jsonPrimitive.intOrNull!! }
+            assertEquals(row.str("summary"), MonthCalendar.summary(trends), "$trends")
+        }
+    }
 }

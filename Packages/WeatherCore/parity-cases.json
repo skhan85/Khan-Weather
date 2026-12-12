@@ -604,5 +604,44 @@
       "value": 60,
       "band": "Violent"
     }
+  ],
+  "monthSummary": [
+    {
+      "trends": [],
+      "summary": null
+    },
+    {
+      "trends": [
+        0,
+        0,
+        0
+      ],
+      "summary": "Every forecast day this month looks about usual."
+    },
+    {
+      "trends": [
+        1,
+        0,
+        1,
+        1
+      ],
+      "summary": "3 forecast days warmer than usual, none colder."
+    },
+    {
+      "trends": [
+        -1,
+        0
+      ],
+      "summary": "1 forecast day colder than usual, none warmer."
+    },
+    {
+      "trends": [
+        1,
+        -1,
+        -1,
+        0
+      ],
+      "summary": "1 forecast day warmer than usual and 2 colder."
+    }
   ]
 }
