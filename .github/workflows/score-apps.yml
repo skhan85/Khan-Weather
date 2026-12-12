@@ -1,0 +1,42 @@
+name: Score apps
+
+# Scores every app in the app forecast log (tools/log_apps.py) against the same stations
+# (tools/score_apps.py) and saves the table as app-scores.md on the app-forecast-log branch.
+# Weekly, and on demand.
+
+on:
+  schedule:
+    - cron: "47 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-forecast-log
+  cancel-in-progress: false
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the log branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth=1 origin app-forecast-log
+          git worktree add log origin/app-forecast-log
+          git -C log switch -c app-forecast-log
+      - name: Score
+        run: |
+          python3 tools/score_apps.py log/app-forecast-log.jsonl > log/app-scores.md
+          cat log/app-scores.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save
+        run: |
+          cd log
+          git add app-scores.md
+          git diff --cached --quiet && exit 0
+          git commit -q -m "App scores $(date -u +%Y-%m-%d)"
+          for i in 1 2 3; do git push origin app-forecast-log && break; git pull --rebase -q origin app-forecast-log; done

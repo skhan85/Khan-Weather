@@ -15,6 +15,8 @@ let package = Package(
         .target(name: "WeatherCore"),
         // Hourly live-data check of "now" for Milton (see .github/workflows/now-check.yml).
         .executableTarget(name: "NowCheck", dependencies: ["WeatherCore"]),
+        // What the app shows for a place, for the daily comparison with other apps (.github/workflows/app-forecast-log.yml).
+        .executableTarget(name: "AppForecast", dependencies: ["WeatherCore"]),
         .testTarget(name: "WeatherCoreTests", dependencies: ["WeatherCore"]),
     ]
 )
