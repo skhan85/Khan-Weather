@@ -379,7 +379,9 @@ fun NowCard(
                 val zone = forecast.timeZoneIdentifier
                 val caption = when {
                     observation != null && observation.isLocal ->
-                        "Temperature from ${WeatherFormat.readingSource(observation)}, ${TimeText.time(observation.observedAt, zone)}. Sky from ${forecast.skySource ?: "the forecast"}."
+                        "Temperature from ${WeatherFormat.readingSource(observation)}, ${TimeText.time(observation.observedAt, zone)}." +
+                            (WeatherFormat.tieBreakNote(observation)?.let { " $it" } ?: "") +
+                            " Sky from ${forecast.skySource ?: "the forecast"}."
                     observation != null || forecast.skySource != null -> "Sky from ${forecast.skySource ?: "the forecast"}. Temperature is the forecast for your spot."
                     else -> "Model estimate (no nearby station)"
                 }

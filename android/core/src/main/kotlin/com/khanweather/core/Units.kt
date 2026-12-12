@@ -122,6 +122,13 @@ object WeatherFormat {
         return trimmed.ifEmpty { name }
     }
 
+    /** "Home stations nearby read 2°, but the forecast models side with Campbellville.", or null. */
+    fun tieBreakNote(o: Observation): String? {
+        val home = o.setAsideHomeTemperature ?: return null
+        if (o.dataProvider == "NETATMO") return null
+        return "Home stations nearby read ${temperature(home)}, but the forecast models side with ${plainStationName(o.stationName)}."
+    }
+
     /** "3 home weather stations about 3 km away" or "Toronto Pearson, about 25 km away". */
     fun readingSource(o: Observation): String {
         val place = if (o.dataProvider == "NETATMO") {

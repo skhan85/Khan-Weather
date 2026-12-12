@@ -154,9 +154,12 @@ class NetatmoRelayTest {
         assertEquals("CR-27 Campbellville", cold.observation?.stationName)
         assertNull(cold.observation?.farthestKm, "one official station, one distance")
         assertEquals("Campbellville, about 8 km away", WeatherFormat.readingSource(cold.observation!!))
+        assertEquals("Home stations nearby read 5°, but the forecast models side with Campbellville.",
+            WeatherFormat.tieBreakNote(cold.observation!!))
         val mild = forecast(3.5, 5.5).applying(merged)
         assertEquals(5.0, mild.current.temperature)
         assertEquals("NETATMO", mild.observation?.dataProvider)
+        assertNull(WeatherFormat.tieBreakNote(mild.observation!!), "home stations shown: nothing to explain")
     }
 
     @Test fun modelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
