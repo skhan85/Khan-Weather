@@ -407,5 +407,202 @@
       "humidity": 40,
       "dewPoint": 19.3919
     }
+  ],
+  "detailScale": [
+    {
+      "kind": "uv",
+      "value": 0,
+      "band": "Low"
+    },
+    {
+      "kind": "uv",
+      "value": 2.9,
+      "band": "Low"
+    },
+    {
+      "kind": "uv",
+      "value": 3,
+      "band": "Moderate"
+    },
+    {
+      "kind": "uv",
+      "value": 5.5,
+      "band": "Moderate"
+    },
+    {
+      "kind": "uv",
+      "value": 6,
+      "band": "High"
+    },
+    {
+      "kind": "uv",
+      "value": 8,
+      "band": "Very high"
+    },
+    {
+      "kind": "uv",
+      "value": 10.9,
+      "band": "Very high"
+    },
+    {
+      "kind": "uv",
+      "value": 11,
+      "band": "Extreme"
+    },
+    {
+      "kind": "wind",
+      "value": 0,
+      "band": "Calm"
+    },
+    {
+      "kind": "wind",
+      "value": 13,
+      "band": "Light"
+    },
+    {
+      "kind": "wind",
+      "value": 20,
+      "band": "Moderate"
+    },
+    {
+      "kind": "wind",
+      "value": 45,
+      "band": "Strong"
+    },
+    {
+      "kind": "wind",
+      "value": 70,
+      "band": "Gale"
+    },
+    {
+      "kind": "wind",
+      "value": 95,
+      "band": "Storm"
+    },
+    {
+      "kind": "feelsLike",
+      "value": -35,
+      "band": "Extreme cold"
+    },
+    {
+      "kind": "feelsLike",
+      "value": -28,
+      "band": "Very cold"
+    },
+    {
+      "kind": "feelsLike",
+      "value": -12,
+      "band": "Very cold"
+    },
+    {
+      "kind": "feelsLike",
+      "value": 1,
+      "band": "Cold"
+    },
+    {
+      "kind": "feelsLike",
+      "value": 18,
+      "band": "Comfortable"
+    },
+    {
+      "kind": "feelsLike",
+      "value": 30,
+      "band": "Hot"
+    },
+    {
+      "kind": "feelsLike",
+      "value": 38,
+      "band": "Dangerous heat"
+    },
+    {
+      "kind": "humidity",
+      "value": -8,
+      "band": "Very dry"
+    },
+    {
+      "kind": "humidity",
+      "value": 4,
+      "band": "Comfortable"
+    },
+    {
+      "kind": "humidity",
+      "value": 12,
+      "band": "A little humid"
+    },
+    {
+      "kind": "humidity",
+      "value": 18,
+      "band": "Muggy"
+    },
+    {
+      "kind": "humidity",
+      "value": 23,
+      "band": "Oppressive"
+    },
+    {
+      "kind": "pressure",
+      "value": 975,
+      "band": "Very low"
+    },
+    {
+      "kind": "pressure",
+      "value": 995,
+      "band": "Low"
+    },
+    {
+      "kind": "pressure",
+      "value": 1013,
+      "band": "Normal"
+    },
+    {
+      "kind": "pressure",
+      "value": 1021,
+      "band": "High"
+    },
+    {
+      "kind": "pressure",
+      "value": 1040,
+      "band": "Very high"
+    },
+    {
+      "kind": "visibility",
+      "value": 0.4,
+      "band": "Fog"
+    },
+    {
+      "kind": "visibility",
+      "value": 3,
+      "band": "Hazy or misty"
+    },
+    {
+      "kind": "visibility",
+      "value": 8,
+      "band": "A little haze"
+    },
+    {
+      "kind": "visibility",
+      "value": 25,
+      "band": "Clear"
+    },
+    {
+      "kind": "precipitation",
+      "value": 0.5,
+      "band": "Light"
+    },
+    {
+      "kind": "precipitation",
+      "value": 4,
+      "band": "Moderate"
+    },
+    {
+      "kind": "precipitation",
+      "value": 10,
+      "band": "Heavy"
+    },
+    {
+      "kind": "precipitation",
+      "value": 60,
+      "band": "Violent"
+    }
   ]
 }

@@ -521,7 +521,7 @@ private struct ForecastList: View {
     }
 }
 
-/// One day in the 10-day list: weekday, icon, chance of rain or snow, and the low-to-high bar.
+/// One day in the 10-day list: weekday, icon, chance and amount of rain or snow, and the low-to-high bar.
 struct DailyRow: View {
     let day: DailyForecast
     let isToday: Bool
@@ -538,24 +538,27 @@ struct DailyRow: View {
                 Text(isToday ? "Today" : day.date.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.abbreviated)))
                     .font(.body.weight(.bold))
                     .foregroundStyle(isToday ? Brand.gold : .white)
-                if let totals = WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum) {
-                    Text(totals)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
                 if let confidence = day.confidence {
                     ConfidenceMark(confidence: confidence)
                 }
             }
-            .frame(width: 62, alignment: .leading)
+            .frame(width: 56, alignment: .leading)
+            // The chance with the day's amount under it ("58%" over "1 mm"), so a likely but light
+            // day reads as light at a glance (CP24's daily rows, Saad, 2026-12-12).
             VStack(spacing: 1) {
                 IconBadge(condition: day.condition, size: 34, heavy: (day.rainSum ?? 0) >= 12, mixed: day.isMixedPrecipitation)
                 PrecipChance(probability: day.precipitationProbability, kind: day.precipitationKind,
                              font: .caption2.weight(.semibold), showsIcon: false)
+                if let totals = WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum) {
+                    Text(totals.replacingOccurrences(of: ", ", with: "\n"))
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                }
             }
-            .frame(width: 40)
+            .frame(width: 46)
             HStack(spacing: 1) {
                 if let normalTrend, normalTrend != 0 {
                     Image(systemName: normalTrend > 0 ? "arrow.up" : "arrow.down")
@@ -926,7 +929,12 @@ struct AlertsSheet: View {
 struct TodayDetailsView: View {
     let forecast: Forecast
 
+    /// The tile whose page is open.
+    @State private var openTile: Tile?
+
     private struct Tile: Identifiable {
+        /// Which page a tap opens.
+        let kind: DetailKind
         let title: String
         let value: String
         let systemImage: String
@@ -936,7 +944,7 @@ struct TodayDetailsView: View {
         var trendImage: String? = nil
         /// A small trend line under the note, with a dot at now.
         var spark: (values: [Double], nowIndex: Int)? = nil
-        var id: String { title }
+        var id: String { kind.rawValue }
     }
 
     private var tiles: [Tile] {
@@ -945,9 +953,11 @@ struct TodayDetailsView: View {
         let day = forecast.day()
         let tz = forecast.timeZone
         var list: [Tile] = []
-        func add(_ title: String, _ value: String?, _ image: String, note: String = "", trend: String? = nil,
+        func add(_ kind: DetailKind, _ title: String, _ value: String?, _ image: String, note: String = "", trend: String? = nil,
                  spark: (values: [Double], nowIndex: Int)? = nil) {
-            if let value { list.append(Tile(title: title, value: value, systemImage: image, note: note, trendImage: trend, spark: spark)) }
+            if let value {
+                list.append(Tile(kind: kind, title: title, value: value, systemImage: image, note: note, trendImage: trend, spark: spark))
+            }
         }
         // The next 24 hours as the hourly list shows them, starting with the Now card's numbers.
         let shown = forecast.hoursStartingNow(count: 24)
@@ -956,7 +966,7 @@ struct TodayDetailsView: View {
             return values.count >= 3 ? (values, 0) : nil
         }
         // Feels like, the same number as the Now card, and where it goes over the next 12 hours.
-        add("Feels like", WeatherFormat.temperature(now.feelsLike), "thermometer.medium",
+        add(.feelsLike, "Feels like", WeatherFormat.temperature(now.feelsLike), "thermometer.medium",
             note: forecast.feelsLikeNote(hours: shown, hourText: { TimeText.hour($0, tz) }),
             spark: line { $0.feelsLike ?? $0.temperature })
         // The rest of today's hours, for when to wear sunscreen.
@@ -972,27 +982,27 @@ struct TodayDetailsView: View {
                 note = "Gusts \(WeatherFormat.wind(gusts))."
                 if gusts >= 40 { note += " " + DetailNotes.gusts(gusts: gusts, wind: nil).trimmingCharacters(in: .whitespaces) }
             }
-            add("Wind", text, "wind", note: note, spark: line { $0.windGusts ?? $0.windSpeed })
+            add(.wind, "Wind", text, "wind", note: note, spark: line { $0.windGusts ?? $0.windSpeed })
         }
         // Pressure with how much it moved in 3 hours, over the last and next 12 hours.
         let trend = forecast.pressureTrend()
         let change = forecast.pressureChange()
-        add("Pressure", WeatherFormat.pressure(now.pressure ?? hour?.pressure), "gauge.with.dots.needle.33percent",
+        add(.pressure, "Pressure", WeatherFormat.pressure(now.pressure ?? hour?.pressure), "gauge.with.dots.needle.33percent",
             note: change.map { PressureTrend.label(change: $0) + ". " + PressureTrend.from(change: $0).advice } ?? trend?.note ?? "",
             trend: trend?.symbolName,
             spark: forecast.series({ $0.pressure }, back: 12, ahead: 12))
         if let humidity = now.humidity ?? hour?.humidity {
-            add("Humidity", WeatherFormat.percent(humidity), "humidity.fill",
+            add(.humidity, "Humidity", WeatherFormat.percent(humidity), "humidity.fill",
                 note: DetailNotes.humidity(dewPoint: hour?.dewPoint))
         }
-        add("UV index", WeatherFormat.uvLevel(hour?.uvIndex), "sun.max.fill",
+        add(.uv, "UV index", WeatherFormat.uvLevel(hour?.uvIndex), "sun.max.fill",
             note: DetailNotes.uv(hours: restOfToday, hourText: { TimeText.hour($0, tz) }))
         if let km = hour?.visibility.map({ $0 / 1000 }) {
-            add("Visibility", WeatherFormat.distance(km), "eye", note: DetailNotes.visibility(km: km))
+            add(.visibility, "Visibility", WeatherFormat.distance(km), "eye", note: DetailNotes.visibility(km: km))
         }
         if let sunrise = day?.sunrise, let sunset = day?.sunset {
             let mins = Int(sunset.timeIntervalSince(sunrise) / 60)
-            add("Daylight", "\(mins / 60) hr \(mins % 60) min", "sun.max",
+            add(.daylight, "Daylight", "\(mins / 60) hr \(mins % 60) min", "sun.max",
                 note: "Sunset \(TimeText.time(sunset, tz)).")
         }
         if let day, day.rainSum != nil || day.snowfallSum != nil {
@@ -1018,7 +1028,7 @@ struct TodayDetailsView: View {
             } else {
                 icon = "cloud.sleet.fill"
             }
-            add("Rain and snow today", today, icon, note: week.map { "Next 7 days: \($0)." } ?? "")
+            add(.precipitation, "Rain and snow today", today, icon, note: week.map { "Next 7 days: \($0)." } ?? "")
         }
         return list
     }
@@ -1036,40 +1046,55 @@ struct TodayDetailsView: View {
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(tiles) { tile in
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(tile.title, systemImage: tile.systemImage)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                    HStack(spacing: 4) {
-                        Text(tile.value)
-                            .font(.body.weight(.semibold))
-                        if let trend = tile.trendImage {
-                            Image(systemName: trend)
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(Brand.gold)
+                Button { openTile = tile } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Label(tile.title, systemImage: tile.systemImage)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.82))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        HStack(spacing: 4) {
+                            Text(tile.value)
+                                .font(.body.weight(.semibold))
+                            if let trend = tile.trendImage {
+                                Image(systemName: trend)
+                                    .font(.footnote.weight(.bold))
+                                    .foregroundStyle(Brand.gold)
+                            }
+                        }
+                        if !tile.note.isEmpty {
+                            Text(tile.note)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.8))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let spark = tile.spark {
+                            Spacer(minLength: 2)
+                            Sparkline(values: spark.values, nowIndex: spark.nowIndex)
+                                .frame(height: 26)
+                                .padding(.top, 2)
                         }
                     }
-                    if !tile.note.isEmpty {
-                        Text(tile.note)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.8))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let spark = tile.spark {
-                        Spacer(minLength: 2)
-                        Sparkline(values: spark.values, nowIndex: spark.nowIndex)
-                            .frame(height: 26)
-                            .padding(.top, 2)
-                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityElement(children: .combine)
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows the next 24 hours and what the number means")
             }
         }
         .padding(.vertical, 4)
+        .sheet(item: $openTile) { tile in
+            DetailPageSheet(forecast: forecast, kind: tile.kind, title: tile.title, value: tile.value,
+                            systemImage: tile.systemImage, note: tile.note)
+        }
     }
 }
 

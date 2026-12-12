@@ -470,18 +470,21 @@ fun LabelLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text: Strin
 @Composable
 fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double, weekHigh: Double, current: Double?, normalTrend: Int?) {
     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(62.dp)) {
+        Column(Modifier.width(56.dp)) {
             Text(if (isToday) "Today" else TimeText.weekdayShort(day.date, zone),
                 style = style(17.sp, FontWeight.Bold, if (isToday) Gold else Color.White))
-            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
-                Text(it, style = style(11.sp, color = White82), maxLines = 1)
-            }
             day.confidence?.let { Spacer(Modifier.height(2.dp)); ConfidenceMark(it) }
         }
         Spacer(Modifier.width(6.dp))
-        Column(Modifier.width(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // The chance with the day's amount under it ("58%" over "1 mm"), so a likely but light day
+        // reads as light at a glance. Same as iOS DailyRow.
+        Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconBadge(day.condition, true, 34.dp, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
             PrecipChance(day.precipitationProbability, day.precipitationKind, 11.sp, showsIcon = false)
+            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
+                Text(it.replace(", ", "\n"), style = style(10.sp, color = White82).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    maxLines = 2)
+            }
         }
         Spacer(Modifier.width(6.dp))
         Row(Modifier.width(46.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -689,7 +692,7 @@ private fun NextTwoHoursBars(slots: List<PrecipitationSlot>) {
     }
 }
 
-private data class Tile(val title: String, val value: String, val icon: androidx.compose.ui.graphics.vector.ImageVector,
+private data class Tile(val kind: DetailKind, val title: String, val value: String, val icon: androidx.compose.ui.graphics.vector.ImageVector,
                         val note: String = "", val trend: Int? = null,
                         /** A small trend line under the note, and the index of now in it. */
                         val spark: Pair<List<Double>, Int>? = null)
@@ -706,7 +709,7 @@ fun TodayDetails(forecast: Forecast) {
     // The next 24 hours as the hourly list shows them, starting with the Now card's numbers.
     val shown = forecast.hoursStartingNow(count = 24)
     fun line(v: (HourlyForecast) -> Double?): Pair<List<Double>, Int>? = shown.mapNotNull(v).takeIf { it.size >= 3 }?.let { it to 0 }
-    tiles += Tile("Feels like", WeatherFormat.temperature(now.feelsLike), Icons.Filled.Thermostat,
+    tiles += Tile(DetailKind.feelsLike, "Feels like", WeatherFormat.temperature(now.feelsLike), Icons.Filled.Thermostat,
         feelsLikeNote(shown) { t -> TimeText.hour(t, zone) }, spark = line { it.feelsLike ?: it.temperature })
     (now.windSpeed ?: hour?.windSpeed)?.let { wind ->
         var text = WeatherFormat.wind(wind)
@@ -717,29 +720,29 @@ fun TodayDetails(forecast: Forecast) {
             note = "Gusts ${WeatherFormat.wind(gusts)}."
             if (gusts >= 40) note += " " + DetailNotes.gusts(gusts, null).trim()
         }
-        tiles += Tile("Wind", text, Icons.Filled.Air, note, spark = line { it.windGusts ?: it.windSpeed })
+        tiles += Tile(DetailKind.wind, "Wind", text, Icons.Filled.Air, note, spark = line { it.windGusts ?: it.windSpeed })
     }
     val trend = forecast.pressureTrend()
     val change = forecast.pressureChange()
     WeatherFormat.pressure(now.pressure ?: hour?.pressure)?.let {
         val note = change?.let { c -> PressureTrend.label(c) + ". " + PressureTrend.from(c).advice } ?: trend?.note ?: ""
-        tiles += Tile("Pressure", it, Icons.Filled.Speed, note, trend?.direction, forecast.series(back = 12, ahead = 12) { h -> h.pressure })
+        tiles += Tile(DetailKind.pressure, "Pressure", it, Icons.Filled.Speed, note, trend?.direction, forecast.series(back = 12, ahead = 12) { h -> h.pressure })
     }
     (now.humidity ?: hour?.humidity)?.let {
-        tiles += Tile("Humidity", WeatherFormat.percent(it), Icons.Filled.WaterDrop, DetailNotes.humidity(hour?.dewPoint))
+        tiles += Tile(DetailKind.humidity, "Humidity", WeatherFormat.percent(it), Icons.Filled.WaterDrop, DetailNotes.humidity(hour?.dewPoint))
     }
     WeatherFormat.uvLevel(hour?.uvIndex)?.let {
-        tiles += Tile("UV index", it, Icons.Filled.WbSunny, DetailNotes.uv(restOfToday) { t -> TimeText.hour(t, zone) })
+        tiles += Tile(DetailKind.uv, "UV index", it, Icons.Filled.WbSunny, DetailNotes.uv(restOfToday) { t -> TimeText.hour(t, zone) })
     }
     hour?.visibility?.let { m ->
         val km = m / 1000
-        WeatherFormat.distance(km)?.let { tiles += Tile("Visibility", it, Icons.Filled.Visibility, DetailNotes.visibility(km)) }
+        WeatherFormat.distance(km)?.let { tiles += Tile(DetailKind.visibility, "Visibility", it, Icons.Filled.Visibility, DetailNotes.visibility(km)) }
     }
     val rise = day?.sunrise
     val set = day?.sunset
     if (rise != null && set != null) {
         val mins = ((set - rise) / 60).toInt()
-        tiles += Tile("Daylight", "${mins / 60} hr ${mins % 60} min", Icons.Filled.WbTwilight, "Sunset ${TimeText.time(set, zone)}.")
+        tiles += Tile(DetailKind.daylight, "Daylight", "${mins / 60} hr ${mins % 60} min", Icons.Filled.WbTwilight, "Sunset ${TimeText.time(set, zone)}.")
     }
     if (day != null && (day.rainSum != null || day.snowfallSum != null)) {
         val t = WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum) ?: "None"
@@ -756,8 +759,12 @@ fun TodayDetails(forecast: Forecast) {
             weekTotals != null && weekTotals.first > 0 -> Icons.Filled.WaterDrop
             else -> Icons.Filled.Grain
         }
-        tiles += Tile("Rain and snow today", t, icon, week?.let { "Next 7 days: $it." } ?: "")
+        tiles += Tile(DetailKind.precipitation, "Rain and snow today", t, icon, week?.let { "Next 7 days: $it." } ?: "")
     }
+
+    // The tile whose page is open.
+    var open by remember { mutableStateOf<Tile?>(null) }
+    open?.let { t -> DetailPageDialog(forecast, t.kind, t.title, t.value, t.icon, t.note) { open = null } }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (rise != null && set != null) SunArc(rise, set, zone)
@@ -765,12 +772,15 @@ fun TodayDetails(forecast: Forecast) {
         tiles.chunked(2).forEach { row ->
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (t in row) {
-                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f)).padding(10.dp),
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClickLabel = "Show the next 24 hours and what the number means") { open = t }.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(t.icon, null, tint = White82, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(t.title, style = style(13.sp, FontWeight.Medium, White82))
+                            Text(t.title, style = style(13.sp, FontWeight.Medium, White82), modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.size(16.dp))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(t.value, style = style(17.sp, FontWeight.SemiBold))

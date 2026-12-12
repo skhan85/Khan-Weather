@@ -72,4 +72,15 @@ class ParityCasesTest {
             close(row.num("dewPoint")!!, FeelsLike.dewPoint(t, rh), 0.001, "t=$t rh=$rh")
         }
     }
+
+    @Test fun detailScale() {
+        val list = rows("detailScale")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val kind = DetailKind.valueOf(row.str("kind")!!)
+            val v = row.num("value")!!
+            val i = DetailScale.index(kind, v)
+            assertEquals(row.str("band"), i?.let { DetailScale.bands(kind)[it].label }, "${kind.name} $v")
+        }
+    }
 }
