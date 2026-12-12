@@ -616,6 +616,9 @@ public extension Forecast {
         b.temperature = official
         b.stationName = o.officialStationName ?? o.stationName
         b.distanceKm = o.officialDistanceKm
+        // One official station now, so the home stations' farthest distance no longer applies
+        // (11 Dec, 10:32 pm: "Campbellville, 8–5 km away").
+        b.farthestKm = nil
         b.dataProvider = o.officialProvider
         b.stationTemperatures = nil
         b.humidity = nil

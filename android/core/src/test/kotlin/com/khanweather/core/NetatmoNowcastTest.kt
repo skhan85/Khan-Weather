@@ -61,6 +61,10 @@ class NetatmoRelayTest {
         assertEquals("3 home weather stations 5–7 km away", WeatherFormat.readingSource(home.copy(distanceKm = 4.6, farthestKm = 7.2)))
         assertEquals("3 home weather stations about 5 km away", WeatherFormat.readingSource(home.copy(distanceKm = 4.6, farthestKm = 5.1)))
         assertEquals("Toronto Pearson, about 25 km away", WeatherFormat.readingSource(Observation("Toronto Pearson", now, 2.0, distanceKm = 25.2)))
+        // 11 Dec, 10:32 pm: a single named station never shows a range, and a range never runs backwards.
+        assertEquals("Campbellville, about 8 km away", WeatherFormat.readingSource(
+            Observation("CR-27 Campbellville", now, 0.0, distanceKm = 8.3, farthestKm = 5.1, dataProvider = "ON-MTO")))
+        assertEquals("3 home weather stations 5–7 km away", WeatherFormat.readingSource(home.copy(distanceKm = 7.2, farthestKm = 4.6)))
         assertEquals("Campbellville", WeatherFormat.plainStationName("CR-27 Campbellville"))
         assertEquals("Burlington Lift Bridge", WeatherFormat.plainStationName("Burlington Lift Bridge"))
     }
@@ -136,7 +140,7 @@ class NetatmoRelayTest {
     @Test fun modelsBreakTieBetweenWarmClusterAndRoadStation() {
         val road = Observation("CR-27 Campbellville", now, 1.0, distanceKm = 8.0, dataProvider = "ON-MTO")
         val cluster = Observation("3 Netatmo stations in Milton", now, 5.0, distanceKm = 0.5, dataProvider = "NETATMO",
-            stationTemperatures = listOf(4.8, 5.0, 5.3))
+            stationTemperatures = listOf(4.8, 5.0, 5.3), farthestKm = 5.1)
         val merged = HyperlocalObservationProvider.merge(road, cluster)
         assertEquals(5.0, merged.temperature)
         assertEquals(1.0, merged.officialTemperature)
@@ -148,6 +152,8 @@ class NetatmoRelayTest {
         val cold = forecast(0.5, 2.5).applying(merged)
         assertEquals(1.0, cold.current.temperature)
         assertEquals("CR-27 Campbellville", cold.observation?.stationName)
+        assertNull(cold.observation?.farthestKm, "one official station, one distance")
+        assertEquals("Campbellville, about 8 km away", WeatherFormat.readingSource(cold.observation!!))
         val mild = forecast(3.5, 5.5).applying(merged)
         assertEquals(5.0, mild.current.temperature)
         assertEquals("NETATMO", mild.observation?.dataProvider)

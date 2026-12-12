@@ -131,9 +131,11 @@ object WeatherFormat {
             plainStationName(o.stationName) + ","
         }
         val km = o.distanceKm ?: return place.trim(',')
-        val near = roughDistance(km)
-        // Several stations: the nearest and the farthest ("4–7 km away"), not just the nearest.
-        val far = o.farthestKm?.let { roughDistance(it) }
+        // Several home stations: the nearest and the farthest ("4–7 km away"), not just the
+        // nearest. A single named station has one distance, and the range runs nearest first.
+        val other = if (o.dataProvider == "NETATMO") o.farthestKm else null
+        val near = roughDistance(minOf(km, other ?: km))
+        val far = other?.let { roughDistance(maxOf(km, it)) }
         if (far != null && far != near) {
             for (unit in listOf(" km", " miles")) {
                 if (near.endsWith(unit) && far.endsWith(unit)) return place + " " + near.dropLast(unit.length) + "–" + far + " away"

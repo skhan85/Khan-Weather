@@ -351,7 +351,9 @@ fun Forecast.tieBroken(o: Observation): Observation {
     if (abs(official - models) >= abs(o.temperature - models)) return o
     return o.copy(
         temperature = official, stationName = o.officialStationName ?: o.stationName,
-        distanceKm = o.officialDistanceKm, dataProvider = o.officialProvider,
+        // One official station now, so the home stations' farthest distance no longer applies
+        // (11 Dec, 10:32 pm: "Campbellville, 8–5 km away").
+        distanceKm = o.officialDistanceKm, farthestKm = null, dataProvider = o.officialProvider,
         stationTemperatures = null, humidity = null, officialTemperature = null,
     )
 }
