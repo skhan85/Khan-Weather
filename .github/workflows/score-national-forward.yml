@@ -1,0 +1,36 @@
+name: Score national forward log
+
+# Scores the live national forecast log (branch national-log, tools/log_national.py) against
+# airport observations (tools/score_national_forward.py). Run by hand or on a push that changes
+# the scorer.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_national_forward.py
+      - .github/workflows/score-national-forward.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: national-log
+          path: national-log
+      - name: Score
+        working-directory: tools
+        run: python3 score_national_forward.py ../national-log | tee national-forward-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: national-forward-report
+          path: |
+            tools/national-forward-report.json
+            tools/national-forward-report.txt
