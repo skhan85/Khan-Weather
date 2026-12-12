@@ -470,18 +470,21 @@ fun LabelLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text: Strin
 @Composable
 fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double, weekHigh: Double, current: Double?, normalTrend: Int?) {
     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(62.dp)) {
+        Column(Modifier.width(56.dp)) {
             Text(if (isToday) "Today" else TimeText.weekdayShort(day.date, zone),
                 style = style(17.sp, FontWeight.Bold, if (isToday) Gold else Color.White))
-            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
-                Text(it, style = style(11.sp, color = White82), maxLines = 1)
-            }
             day.confidence?.let { Spacer(Modifier.height(2.dp)); ConfidenceMark(it) }
         }
         Spacer(Modifier.width(6.dp))
-        Column(Modifier.width(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // The chance with the day's amount under it ("58%" over "1 mm"), so a likely but light day
+        // reads as light at a glance. Same as iOS DailyRow.
+        Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconBadge(day.condition, true, 34.dp, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
             PrecipChance(day.precipitationProbability, day.precipitationKind, 11.sp, showsIcon = false)
+            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
+                Text(it.replace(", ", "\n"), style = style(10.sp, color = White82).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    maxLines = 2)
+            }
         }
         Spacer(Modifier.width(6.dp))
         Row(Modifier.width(46.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
