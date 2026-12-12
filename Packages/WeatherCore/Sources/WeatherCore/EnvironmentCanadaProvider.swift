@@ -52,6 +52,9 @@ public struct Observation: Equatable, Codable, Sendable {
     public var officialStationName: String?
     public var officialDistanceKm: Double?
     public var officialProvider: String?
+    /// What the home stations read when the models sided with the official station instead
+    /// (`Forecast.tieBroken`), so the card can say why it shows the official station.
+    public var setAsideHomeTemperature: Double?
     /// Where the station is, when the service says.
     public var stationCoordinate: Coordinate?
     /// The model blend's temperature at the station's own spot at `observedAt`, fetched only for a
@@ -620,6 +623,7 @@ public extension Forecast {
         // (11 Dec, 10:32 pm: "Campbellville, 8–5 km away").
         b.farthestKm = nil
         b.dataProvider = o.officialProvider
+        b.setAsideHomeTemperature = o.temperature
         b.stationTemperatures = nil
         b.humidity = nil
         b.officialTemperature = nil

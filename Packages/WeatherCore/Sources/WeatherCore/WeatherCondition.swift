@@ -119,6 +119,13 @@ public enum WeatherFormat {
         return trimmed.isEmpty ? name : trimmed
     }
 
+    /// "Home stations nearby read 2°, but the forecast models side with Campbellville.": why the
+    /// card shows an official station when the home stations read differently (`Forecast.tieBroken`).
+    public static func tieBreakNote(_ o: Observation) -> String? {
+        guard let home = o.setAsideHomeTemperature, o.dataProvider != "NETATMO" else { return nil }
+        return "Home stations nearby read \(temperature(home)), but the forecast models side with \(plainStationName(o.stationName))."
+    }
+
     /// "3 home weather stations about 3 km away" or "Toronto Pearson, 25 km away": where a
     /// reading came from, in plain words.
     public static func readingSource(_ o: Observation) -> String {

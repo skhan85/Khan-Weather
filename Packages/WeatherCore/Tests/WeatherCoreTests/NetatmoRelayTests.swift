@@ -201,10 +201,13 @@ final class NetatmoRelayTests: XCTestCase {
         XCTAssertEqual(cold.observation?.stationName, "CR-27 Campbellville")
         XCTAssertNil(cold.observation?.farthestKm, "one official station, one distance")
         XCTAssertEqual(cold.observation.map { WeatherFormat.readingSource($0) }, "Campbellville, about 8 km away")
+        XCTAssertEqual(cold.observation.flatMap { WeatherFormat.tieBreakNote($0) },
+                       "Home stations nearby read 5°, but the forecast models side with Campbellville.")
         // Models 3.5-5.5° (middle 4.5): the home stations win.
         let mild = forecast(modelsLow: 3.5, modelsHigh: 5.5).applying(merged)
         XCTAssertEqual(mild.current.temperature, 5)
         XCTAssertEqual(mild.observation?.dataProvider, "NETATMO")
+        XCTAssertNil(mild.observation.flatMap { WeatherFormat.tieBreakNote($0) }, "home stations shown: nothing to explain")
     }
 
     func testModelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {

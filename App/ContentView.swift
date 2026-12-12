@@ -888,9 +888,11 @@ struct CurrentConditionsView: View {
         }
     }
 
-    /// "Temperature from 3 home weather stations about 3 km away, 4:55 am."
+    /// "Temperature from 3 home weather stations about 3 km away, 4:55 am.", then why when the
+    /// models sided with an official station over the home stations.
     static func localCaption(_ o: Observation, timeZone: TimeZone) -> String {
-        "Temperature from \(WeatherFormat.readingSource(o)), \(TimeText.time(o.observedAt, timeZone))."
+        let line = "Temperature from \(WeatherFormat.readingSource(o)), \(TimeText.time(o.observedAt, timeZone))."
+        return WeatherFormat.tieBreakNote(o).map { line + " " + $0 } ?? line
     }
 }
 

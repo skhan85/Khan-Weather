@@ -76,6 +76,8 @@ data class Observation(
     var nearbySnowStations: List<String>? = null,
     /** Each station or airport within `drizzleReachKm` reporting rain, drizzle or snow, for the Stations list. */
     var stationReports: List<StationReport>? = null,
+    /** What the home stations read when the models sided with the official station instead (`tieBroken`). */
+    var setAsideHomeTemperature: Double? = null,
 ) {
     /** Notes another report's drizzle or rain when it is close enough to count. */
     fun noteDrizzle(station: String, km: Double?, condition: WeatherCondition?, observedAt: Epoch? = null, now: Epoch = nowEpoch()) {
@@ -355,6 +357,7 @@ fun Forecast.tieBroken(o: Observation): Observation {
         // (11 Dec, 10:32 pm: "Campbellville, 8–5 km away").
         distanceKm = o.officialDistanceKm, farthestKm = null, dataProvider = o.officialProvider,
         stationTemperatures = null, humidity = null, officialTemperature = null,
+        setAsideHomeTemperature = o.temperature,
     )
 }
 
