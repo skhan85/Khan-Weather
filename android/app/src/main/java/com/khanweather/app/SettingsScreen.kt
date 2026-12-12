@@ -147,7 +147,7 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 SettingSwitch("Today's details", Prefs.showDetails) { Prefs.showDetails = it; changed() }
                 RowDivider()
-                SettingSwitch("Air quality and pollen", Prefs.showAirQuality) { Prefs.showAirQuality = it; changed() }
+                SettingSwitch("Outdoor wellbeing (air, pollen and UV)", Prefs.showAirQuality) { Prefs.showAirQuality = it; changed() }
             }
             Section("Observations", Icons.Filled.Sensors, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                 SettingSwitch("Home weather stations", Prefs.hyperlocal) { Prefs.hyperlocal = it; changed(); onReload() }

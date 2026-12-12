@@ -251,6 +251,10 @@ data class Forecast(
     fun upcomingHours(date: Epoch = nowEpoch(), count: Int = 24): List<HourlyForecast> =
         hourly.filter { it.time + 3600 > date }.take(count)
 
+    /** The hours left today in the forecast's time zone, from the current one (for when to wear sunscreen and today's UV peak). */
+    fun restOfTodayHours(date: Epoch = nowEpoch()): List<HourlyForecast> =
+        upcomingHours(date, 24).filter { cal.isSameDay(it.time, date) }
+
     /**
      * The next hours, with the first one showing current conditions (the same numbers as the
      * "now" card) instead of the forecast for that hour.

@@ -38,7 +38,7 @@ enum class HomeCard(val title: String, val icon: ImageVector) {
     // Same default order as the iPhone app.
     radar("Radar", Icons.Filled.Radar),
     details("Today's details", Icons.Filled.WbSunny),
-    airQuality("Air quality", Icons.Filled.Air);
+    airQuality("Outdoor wellbeing", Icons.Filled.Hiking);
 
     companion object {
         /** The saved order, then any card not in it (new since it was saved) in its usual order. */

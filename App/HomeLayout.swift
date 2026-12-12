@@ -17,7 +17,7 @@ enum HomeCard: String, CaseIterable, Identifiable {
         case .daily: return "14-day forecast"
         case .radar: return "Radar"
         case .details: return "Today's details"
-        case .airQuality: return "Air quality"
+        case .airQuality: return "Outdoor wellbeing"
         }
     }
 
@@ -30,7 +30,7 @@ enum HomeCard: String, CaseIterable, Identifiable {
         case .daily: return "calendar"
         case .radar: return "dot.radiowaves.left.and.right"
         case .details: return "sun.horizon"
-        case .airQuality: return "aqi.medium"
+        case .airQuality: return "figure.walk"
         }
     }
 

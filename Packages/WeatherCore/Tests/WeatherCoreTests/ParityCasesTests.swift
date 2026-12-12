@@ -20,6 +20,8 @@ final class ParityCasesTests: XCTestCase {
         let detailScale: [Scale]
         struct Month: Decodable { let trends: [Int]; let summary: String? }
         let monthSummary: [Month]
+        struct Wellbeing: Decodable { let aqhi: Double?; let usAQI: Double?; let uvPeak: Double?; let headline: String? }
+        let outdoorWellbeing: [Wellbeing]
     }
 
     private func load() throws -> Cases {
@@ -80,6 +82,15 @@ final class ParityCasesTests: XCTestCase {
         XCTAssertFalse(cases.isEmpty)
         for c in cases {
             XCTAssertEqual(MonthCalendar.summary(trends: c.trends), c.summary, "\(c.trends)")
+        }
+    }
+
+    func testOutdoorWellbeing() throws {
+        let cases = try load().outdoorWellbeing
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(OutdoorWellbeing.headline(aqhi: c.aqhi, usAQI: c.usAQI, uvPeak: c.uvPeak), c.headline,
+                           "aqhi \(String(describing: c.aqhi)) aqi \(String(describing: c.usAQI)) uv \(String(describing: c.uvPeak))")
         }
     }
 }

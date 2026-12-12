@@ -509,14 +509,25 @@ private struct ForecastList: View {
                 }
                 .glassRow()
         case .airQuality:
-            if showAirQuality, let airQuality, (airQuality.usAQI != nil || airQuality.aqhi != nil) {
-                Section {
-                    AirQualityView(air: airQuality)
-                } header: {
-                    SkySectionHeader(title: "Air quality", systemImage: "aqi.medium")
-                }
-                .glassRow()
+            outdoorWellbeingSection
+        }
+    }
+
+    /// Outdoor wellbeing: air quality and the sun together, shown when either is known.
+    @ViewBuilder private var outdoorWellbeingSection: some View {
+        let tz = forecast.timeZone
+        let rest = forecast.restOfTodayHours()
+        let uvNow = forecast.hour()?.uvIndex
+        let uvPeak = rest.compactMap(\.uvIndex).max()
+        let hasAir = airQuality?.usAQI != nil || airQuality?.aqhi != nil
+        if showAirQuality, hasAir || uvNow != nil || uvPeak != nil {
+            Section {
+                OutdoorWellbeingView(air: airQuality, uvNow: uvNow, uvPeak: uvPeak,
+                                     uvNote: DetailNotes.uv(hours: rest, hourText: { TimeText.hour($0, tz) }))
+            } header: {
+                SkySectionHeader(title: "Outdoor wellbeing", systemImage: "figure.walk")
             }
+            .glassRow()
         }
     }
 
@@ -989,9 +1000,7 @@ struct TodayDetailsView: View {
             note: forecast.feelsLikeNote(hours: shown, hourText: { TimeText.hour($0, tz) }),
             spark: line { $0.feelsLike ?? $0.temperature })
         // The rest of today's hours, for when to wear sunscreen.
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = tz
-        let restOfToday = forecast.upcomingHours(count: 24).filter { calendar.isDate($0.time, inSameDayAs: Date()) }
+        let restOfToday = forecast.restOfTodayHours()
         // Wind with its gusts, and the gusts over the next 24 hours.
         if let wind = now.windSpeed ?? hour?.windSpeed {
             var text = WeatherFormat.wind(wind)

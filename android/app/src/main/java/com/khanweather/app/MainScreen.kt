@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Hiking
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -195,8 +196,17 @@ fun ForecastList(
                 }
                 }
                 HomeCard.details -> Section("Today", Icons.Filled.WbSunny, PaddingValues(10.dp)) { TodayDetails(forecast) }
-                HomeCard.airQuality -> if (airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)) {
-                    Section("Air quality", Icons.Filled.Air) { AirQualityCard(airQuality) }
+                HomeCard.airQuality -> {
+                    val rest = forecast.restOfTodayHours()
+                    val uvNow = forecast.hour()?.uvIndex
+                    val uvPeak = rest.mapNotNull { it.uvIndex }.maxOrNull()
+                    val hasAir = airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)
+                    if (hasAir || uvNow != null || uvPeak != null) {
+                        val zone = forecast.timeZoneIdentifier
+                        Section("Outdoor wellbeing", Icons.Filled.Hiking) {
+                            OutdoorWellbeingCard(airQuality, uvNow, uvPeak, DetailNotes.uv(rest) { t -> TimeText.hour(t, zone) })
+                        }
+                    }
                 }
             }
         }
@@ -720,7 +730,7 @@ fun TodayDetails(forecast: Forecast) {
     val hour = forecast.hour()
     val day = forecast.day()
     val tiles = mutableListOf<Tile>()
-    val restOfToday = forecast.upcomingHours(count = 24).filter { forecast.cal.isSameDay(it.time, nowEpoch()) }
+    val restOfToday = forecast.restOfTodayHours()
     // The next 24 hours as the hourly list shows them, starting with the Now card's numbers.
     val shown = forecast.hoursStartingNow(count = 24)
     fun line(v: (HourlyForecast) -> Double?): Pair<List<Double>, Int>? = shown.mapNotNull(v).takeIf { it.size >= 3 }?.let { it to 0 }

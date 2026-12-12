@@ -1,8 +1,74 @@
 import SwiftUI
 import WeatherCore
 
-/// The main screen's air quality card: AQI in a round badge, a colour scale, advice, and pollen.
-struct AirQualityView: View {
+/// The main screen's outdoor wellbeing card: one line on how it is to be outside, then air quality
+/// (Canada's AQHI or the US AQI, pollutants, pollen) and the sun (UV now, today's peak, when to cover up).
+struct OutdoorWellbeingView: View {
+    let air: AirQuality?
+    let uvNow: Double?
+    let uvPeak: Double?
+    let uvNote: String
+
+    private var hasAir: Bool { air?.aqhi != nil || air?.usAQI != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let headline = OutdoorWellbeing.headline(aqhi: air?.aqhi, usAQI: air?.usAQI, uvPeak: uvPeak) {
+                Label(headline, systemImage: "figure.walk")
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let air, hasAir {
+                AirSection(air: air)
+            }
+            if uvNow != nil || uvPeak != nil {
+                SunSection(uvNow: uvNow, uvPeak: uvPeak, note: uvNote)
+            }
+            Text(footnote)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(.vertical, 4)
+        .fontDesign(.rounded)
+    }
+
+    private var footnote: String {
+        let uv = uvNow != nil || uvPeak != nil ? " UV via Open-Meteo." : ""
+        guard let air, hasAir else { return "UV via Open-Meteo." }
+        if air.aqhi != nil { return "AQHI via Environment Canada. Pollutants via Open-Meteo (Copernicus CAMS), in µg/m³." + uv }
+        if air.hasPollenData { return "US AQI and pollen via Open-Meteo (Copernicus CAMS), in µg/m³." + uv }
+        return "US AQI via Open-Meteo (Copernicus CAMS), in µg/m³." + uv
+            + " Regional pollen data is currently available in Europe."
+    }
+}
+
+/// UV now, today's peak when it's still to come, and when to wear sunscreen.
+private struct SunSection: View {
+    let uvNow: Double?
+    let uvPeak: Double?
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Sun", systemImage: "sun.max.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.82))
+            HStack(spacing: 8) {
+                if let now = WeatherFormat.uvLevel(uvNow) { FactChip(text: "UV now \(now)", systemImage: "sun.max") }
+                if let peak = uvPeak, peak.rounded() > (uvNow ?? -1).rounded(), let text = WeatherFormat.uvLevel(peak) {
+                    FactChip(text: "Peak \(text)", systemImage: "sun.max.fill")
+                }
+            }
+            Text(note)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Air quality: AQHI or AQI in a round badge, a colour scale, advice, pollutants and pollen.
+private struct AirSection: View {
     let air: AirQuality
 
     var body: some View {
@@ -93,16 +159,7 @@ struct AirQualityView: View {
                     .foregroundStyle(.white.opacity(0.82))
             }
 
-            Text(air.aqhi != nil
-                ? "AQHI via Environment Canada. Pollutants via Open-Meteo (Copernicus CAMS), in µg/m³."
-                : (air.hasPollenData
-                    ? "US AQI and pollen via Open-Meteo (Copernicus CAMS), in µg/m³."
-                    : "US AQI via Open-Meteo (Copernicus CAMS), in µg/m³. Regional pollen data is currently available in Europe."))
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.7))
         }
-        .padding(.vertical, 4)
-        .fontDesign(.rounded)
     }
 
     private static func number(_ v: Double) -> String { String(Int(v.rounded())) }
