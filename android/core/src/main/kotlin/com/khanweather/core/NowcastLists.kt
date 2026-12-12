@@ -54,6 +54,41 @@ const val nowcastDiffersNote = "Differs from the line above"
 /** "European (ECMWF)" for "ecmwf_ifs025". */
 fun nowcastModelName(raw: String): String = WeatherModel.entries.firstOrNull { it.raw == raw }?.displayName ?: raw
 
+/** A model's share of the blend here, for the Models list. Same as iOS `Forecast.modelTrust`. */
+data class NowcastModelTrust(val rain: Double, val temperature: Double?) {
+    /** "Trusted 14% for rain, 13% for temperature". */
+    val text: String
+        get() {
+            fun pct(v: Double): String {
+                val p = Math.round(v * 100).toInt()
+                return if (p == 0 && v > 0) "under 1%" else "$p%"
+            }
+            val r = "Trusted ${pct(rain)} for rain"
+            val t = temperature ?: return r
+            return if (t > 0) "$r, ${pct(t)} for temperature" else "$r, not for temperature"
+        }
+}
+
+/**
+ * Each model's share of the blend here: of the rain amount (`ModelBlend.precipitationWeight`), and
+ * of the temperature 6 hours out, the first hour the live station re-weighting no longer touches
+ * (`ModelBlend.weight`, with what it has learned at this place). Temperature is null where the app
+ * keeps best match's temperatures.
+ */
+fun nowcastModelTrust(raws: List<String>, region: BlendRegion, coordinate: Coordinate): Map<String, NowcastModelTrust> {
+    val models = raws.mapNotNull { raw -> WeatherModel.entries.firstOrNull { it.raw == raw }?.let { raw to it } }
+    val rain = models.map { ModelBlend.precipitationWeight(it.second) }
+    val rainTotal = rain.sum()
+    val temp = models.map { ModelBlend.weight(it.second, ModelBlend.liveWeightHours, region, coordinate, learned = true) }
+    val tempTotal = temp.sum()
+    return models.mapIndexed { i, (raw, _) ->
+        raw to NowcastModelTrust(
+            if (rainTotal > 0) rain[i] / rainTotal else 0.0,
+            if (region.useBlend && tempTotal > 0) temp[i] / tempTotal else null,
+        )
+    }.toMap()
+}
+
 /** How fine a model's grid is at a spot, for the Models list. Same as iOS `Forecast.modelGrid`. */
 data class NowcastModelGrid(val local: Boolean, val km: Double, val text: String)
 
@@ -115,13 +150,14 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
         }
     }
     val region = BlendRegion.at(location)
-    // Wet first, then the most rain, then the local models, finest grid first (11 Dec: they sat
-    // among the global ones).
+    val trust = nowcastModelTrust(totals.keys.toList(), region, location)
+    // Wet first, then the most rain, then the ones the app trusts most for rain here (11 Dec:
+    // sorted by grid size, the list read as a ranking with NOAA on top).
     val models = totals.keys.sortedWith(
         compareBy<String> { if (it in firstWet) 0 else 1 }
             .thenByDescending { totals[it] ?: 0.0 }
-            .thenBy { if (nowcastModelGrid(it, region)?.local == true) 0 else 1 }
-            .thenBy { nowcastModelGrid(it, region)?.km ?: Double.MAX_VALUE }
+            .thenByDescending { trust[it]?.rain ?: 0.0 }
+            .thenByDescending { trust[it]?.temperature ?: 0.0 }
             .thenBy { nowcastModelName(it) }
     )
     for (model in models) {
@@ -138,6 +174,7 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
             first?.let { call(it.first, noun) } ?: "Dry",
             listOfNotNull(
                 nowcastModelGrid(model, region)?.text,
+                trust[model]?.text,
                 if (total >= 0.05) "${WeatherFormat.rainAmount(total)} over the 2 hours" else null,
             ).takeIf { it.isNotEmpty() }?.joinToString(". "),
             wet, wet == headlineWet, note = if (wet == headlineWet) null else nowcastDiffersNote,
@@ -172,15 +209,18 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
         else -> "$wetCount of the $n models below ${if (wetCount == 1) "has" else "have"} rain or snow in the next 2 hours."
     }
     val locals = models.count { nowcastModelGrid(it, region)?.local == true }
-    val coverage = if (locals > 0) {
-        "These are all the models the app blends here. The $locals local ${if (locals == 1) "one runs" else "ones run"} on a grid of 3 km or less, fine enough to see a single shower; the global ones blur it over 9 to 25 km. "
-    } else {
-        "These are all the models the app blends here. "
+    val hasTemperature = trust.values.any { it.temperature != null }
+    val footnote = buildString {
+        append("These are all the models the app blends here, wet ones first, then by how much it trusts each for rain. ")
+        if (locals > 0) {
+            append("Local models run on a grid of 3 km or less, fine enough to see a single shower; global ones blur it over 9 to 25 km. ")
+        }
+        if (hasTemperature) {
+            append("Temperature shares are from 6 hours out; sooner than that the app also leans toward the models closest to the stations near you. ")
+        }
+        append("A model counts as wet from ${WeatherFormat.rainAmount(ModelBlend.wetHourMm)} in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models.")
     }
-    return NowcastSourceList(
-        "Models", summary, rows,
-        coverage + "A model counts as wet from ${WeatherFormat.rainAmount(ModelBlend.wetHourMm)} in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models.",
-    )
+    return NowcastSourceList("Models", summary, rows, footnote)
 }
 
 /**

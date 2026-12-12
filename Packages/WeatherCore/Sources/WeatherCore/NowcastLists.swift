@@ -106,14 +106,17 @@ public extension Forecast {
             }
         }
         let region = BlendRegion.at(location)
+        let trust = Self.modelTrust(Array(totals.keys), region: region, coordinate: location)
+        // Wet first, then the most rain, then the ones the app trusts most for rain here (11 Dec:
+        // sorted by grid size, the list read as a ranking with NOAA on top).
         let models = totals.keys.sorted { a, b in
             let wa = firstWet[a] != nil, wb = firstWet[b] != nil
             if wa != wb { return wa }
             if totals[a]! != totals[b]! { return totals[a]! > totals[b]! }
-            // Then the local models, finest grid first (11 Dec: they sat among the global ones).
-            let ga = Self.modelGrid(a, region: region), gb = Self.modelGrid(b, region: region)
-            if (ga?.local ?? false) != (gb?.local ?? false) { return ga?.local ?? false }
-            if let ka = ga?.km, let kb = gb?.km, ka != kb { return ka < kb }
+            let ra = trust[a]?.rain ?? 0, rb = trust[b]?.rain ?? 0
+            if ra != rb { return ra > rb }
+            let ta = trust[a]?.temperature ?? 0, tb = trust[b]?.temperature ?? 0
+            if ta != tb { return ta > tb }
             return Self.modelName(a) < Self.modelName(b)
         }
         for model in models {
@@ -130,6 +133,7 @@ public extension Forecast {
                 id: model, title: Self.modelName(model),
                 value: first.map { call($0.time, noun) } ?? "Dry",
                 detail: Self.joinedDetail([Self.modelGrid(model, region: region)?.text,
+                    trust[model].map(Self.trustText),
                     total >= 0.05 ? "\(WeatherFormat.precipitationAmount(total)) over the 2 hours" : nil]),
                 wet: wet, agrees: wet == headlineWet, note: wet == headlineWet ? nil : Self.differsNote))
         }
@@ -159,10 +163,16 @@ public extension Forecast {
             summary = "\(wetCount) of the \(n) models below \(wetCount == 1 ? "has" : "have") rain or snow in the next 2 hours."
         }
         let locals = models.filter { Self.modelGrid($0, region: region)?.local == true }.count
-        return NowcastSourceList(
-            title: "Models", summary: summary, rows: rows,
-            footnote: (locals > 0 ? "These are all the models the app blends here. The \(locals) local \(locals == 1 ? "one runs" : "ones run") on a grid of 3 km or less, fine enough to see a single shower; the global ones blur it over 9 to 25 km. " : "These are all the models the app blends here. ")
-                + "A model counts as wet from \(WeatherFormat.precipitationAmount(ModelBlend.wetHourMm)) in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models.")
+        let hasTemperature = trust.values.contains { $0.temperature != nil }
+        var footnote = "These are all the models the app blends here, wet ones first, then by how much it trusts each for rain. "
+        if locals > 0 {
+            footnote += "Local models run on a grid of 3 km or less, fine enough to see a single shower; global ones blur it over 9 to 25 km. "
+        }
+        if hasTemperature {
+            footnote += "Temperature shares are from 6 hours out; sooner than that the app also leans toward the models closest to the stations near you. "
+        }
+        footnote += "A model counts as wet from \(WeatherFormat.precipitationAmount(ModelBlend.wetHourMm)) in an hour. Next 2 hours also weighs radar and the rain gauges near you (in Stations), so it can differ from most models."
+        return NowcastSourceList(title: "Models", summary: summary, rows: rows, footnote: footnote)
     }
 
     /// Each rain gauge near you and each station reporting rain, drizzle or snow, for the list behind
@@ -259,6 +269,37 @@ public extension Forecast {
     /// "seamless" runs are the 2.5 km HRDPS and 3 km HRRR/RRFS for the first hours in North America.
     /// `km` orders the list; the seamless runs sort just after the full-time local models.
     typealias ModelGrid = (local: Bool, km: Double, text: String)
+    typealias ModelTrust = (rain: Double, temperature: Double?)
+
+    /// Each model's share of the blend here, for the Models list: of the rain amount
+    /// (`ModelBlend.precipitationWeight`), and of the temperature 6 hours out, the first hour the
+    /// live station re-weighting no longer touches (`ModelBlend.weight`, with what it has learned
+    /// at this place). Temperature is nil where the app keeps best match's temperatures.
+    static func modelTrust(_ raws: [String], region: BlendRegion, coordinate: Coordinate) -> [String: ModelTrust] {
+        let models = raws.compactMap { raw in WeatherModel(rawValue: raw).map { (raw, $0) } }
+        let rain = models.map { ModelBlend.precipitationWeight($0.1) }
+        let rainTotal = rain.reduce(0, +)
+        let temp = models.map { ModelBlend.weight($0.1, leadHours: ModelBlend.liveWeightHours, region: region,
+                                                  coordinate: coordinate, learned: true) }
+        let tempTotal = temp.reduce(0, +)
+        var out: [String: ModelTrust] = [:]
+        for (i, m) in models.enumerated() {
+            out[m.0] = (rainTotal > 0 ? rain[i] / rainTotal : 0,
+                        region.useBlend && tempTotal > 0 ? temp[i] / tempTotal : nil)
+        }
+        return out
+    }
+
+    /// "Trusted 14% for rain, 13% for temperature".
+    static func trustText(_ t: ModelTrust) -> String {
+        func pct(_ v: Double) -> String {
+            let p = Int((v * 100).rounded())
+            return p == 0 && v > 0 ? "under 1%" : "\(p)%"
+        }
+        let rain = "Trusted \(pct(t.rain)) for rain"
+        guard let temp = t.temperature else { return rain }
+        return temp > 0 ? "\(rain), \(pct(temp)) for temperature" : "\(rain), not for temperature"
+    }
 
     static func joinedDetail(_ parts: [String?]) -> String? {
         let p = parts.compactMap { $0 }

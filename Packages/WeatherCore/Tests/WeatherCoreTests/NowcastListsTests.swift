@@ -55,15 +55,16 @@ final class NowcastListsTests: XCTestCase {
         XCTAssertEqual(list.rows[1].value, "Rain from T", "0.1 mm in the first hour isn't wet")
         let ecmwf = list.rows[2]
         XCTAssertEqual(ecmwf.value, "Dry")
-        XCTAssertEqual(ecmwf.detail, "Global, 25 km grid")
+        XCTAssertTrue(ecmwf.detail?.hasPrefix("Global, 25 km grid. Trusted ") == true)
         XCTAssertTrue(ecmwf.agrees)
         XCTAssertNil(ecmwf.note)
         XCTAssertTrue(gem.detail?.hasPrefix("Local, 2.5 km grid") == true)
     }
 
-    /// 11 Dec, 5:50 pm in Milton: all dry. The local models come first and say so, and the
-    /// 15-minute forecast says it isn't one of the 10 counted above it.
-    func testDryModelListPutsLocalModelsFirstAndCountsThemApart() throws {
+    /// 11 Dec, 5:50 pm in Milton: all dry. Each model says how local it is and how much the app
+    /// trusts it, the most trusted for rain come first, and the 15-minute forecast says it isn't
+    /// one of the 10 counted above it.
+    func testDryModelListShowsLocalAndTrustAndCountsTheMinutelyApart() throws {
         var f = milton()
         let dry = Dictionary(uniqueKeysWithValues: BlendRegion.at(Self.milton).models.map { ($0.rawValue, 0.0) })
         for i in f.hourly.indices { f.hourly[i].modelPrecipitation = dry }
@@ -74,12 +75,26 @@ final class NowcastListsTests: XCTestCase {
         XCTAssertEqual(list.rows.count, 11)
         XCTAssertEqual(list.rows[0].id, "minutely")
         XCTAssertEqual(list.rows[0].detail, "NOAA's high-res RRFS. What the Models box shows. Not one of the 10 below.")
-        XCTAssertEqual(Array(list.rows[1...5].map(\.id)),
-                       ["gem_hrdps_continental", "ncep_nbm_conus", "gem_seamless", "gfs_hrrr", "gfs_seamless"],
-                       "local models first, finest grid first")
-        XCTAssertTrue(list.rows[1...5].allSatisfy { $0.detail?.hasPrefix("Local") == true })
-        XCTAssertTrue(list.rows[6...].allSatisfy { $0.detail?.hasPrefix("Global") == true })
-        XCTAssertTrue(list.footnote?.hasPrefix("These are all the models the app blends here. The 5 local ones") == true)
+        XCTAssertEqual(Set(list.rows[1...3].map(\.id)), ["gem_hrdps_continental", "ncep_nbm_conus", "ecmwf_ifs"],
+                       "the three trusted most for rain come first")
+        XCTAssertEqual(list.rows.last?.id, "ecmwf_aifs025_single", "trusted least for rain")
+        let hrdps = try XCTUnwrap(list.rows.first { $0.id == "gem_hrdps_continental" })
+        XCTAssertTrue(hrdps.detail?.hasPrefix("Local, 2.5 km grid. Trusted 14% for rain, ") == true, hrdps.detail ?? "")
+        let locals: Set = ["gem_hrdps_continental", "ncep_nbm_conus", "gfs_hrrr", "gem_seamless", "gfs_seamless"]
+        for row in list.rows.dropFirst() {
+            XCTAssertEqual(row.detail?.hasPrefix("Local") == true, locals.contains(row.id), row.id)
+            XCTAssertTrue(row.detail?.contains("for temperature") == true, row.id)
+        }
+        let shares = Forecast.modelTrust(Array(dry.keys), region: BlendRegion.at(Self.milton), coordinate: Self.milton)
+        XCTAssertEqual(shares.values.map { $0.rain }.reduce(0, +), 1, accuracy: 1e-9)
+        XCTAssertEqual(shares.values.compactMap { $0.temperature }.reduce(0, +), 1, accuracy: 1e-9)
+        XCTAssertTrue(list.footnote?.hasPrefix("These are all the models the app blends here, wet ones first") == true)
+    }
+
+    func testTrustText() {
+        XCTAssertEqual(Forecast.trustText((0.1429, 0.126)), "Trusted 14% for rain, 13% for temperature")
+        XCTAssertEqual(Forecast.trustText((0.03, 0)), "Trusted 3% for rain, not for temperature")
+        XCTAssertEqual(Forecast.trustText((0.004, nil)), "Trusted under 1% for rain")
     }
 
     func testStationListMarksFarRainNotCountedWhileGaugesAreDry() throws {
