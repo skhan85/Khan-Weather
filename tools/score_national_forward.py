@@ -24,7 +24,7 @@ from log_national import AIRPORTS, IDS, REGIONS, region_of  # noqa: E402
 
 TABLE = os.path.join(HERE, "..", "Packages", "WeatherCore", "blend-regions.json")
 MOSMIX_W = 0.12
-WEIGHTS = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5]
+WEIGHTS = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
 SOURCES = ["nws", "metno", "metoffice", "mosmix"]
 DAYS = 6
 MIN_AIRPORTS = 3
@@ -52,7 +52,7 @@ def metars(icao, start, end):
             break
         except Exception as e:
             print(f"  {icao}: {e}", file=sys.stderr, flush=True)
-            time.sleep(5 * (i + 1))
+            time.sleep(10 * (i + 1))
     else:
         return {}
     best = {}
@@ -90,6 +90,7 @@ def main():
     for a in where:
         obs[a] = metars(a, start, end)
         print(f"  {a}: {len(obs[a])} obs hours", flush=True)
+        time.sleep(2)
 
     # err[src][region][day][airport] -> list of (app_err, src_value - truth... ) kept as
     # (app, base_without_mosmix, src, truth) so any weight can be scored later.
@@ -128,6 +129,8 @@ def main():
 
     report = {}
     groups = [(rid, [a for a, la, lo in AIRPORTS if region_of(la, lo) == rid]) for rid, _ in REGIONS]
+    groups.append(("canada", [a for a, _, _ in AIRPORTS if a.startswith("C")]))
+    groups.append(("us", [a for a, _, _ in AIRPORTS if a.startswith("K")]))
     groups.append(("all", [a for a, _, _ in AIRPORTS]))
     for src in SOURCES:
         print(f"\n=== {src} ({'weight vs app without it; app uses ' + str(MOSMIX_W) if src == 'mosmix' else 'added to app'})")
