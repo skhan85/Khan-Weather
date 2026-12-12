@@ -242,6 +242,15 @@ public struct HyperlocalObservationProvider: ObservationProvider {
     static let officialLimit: Double = 2
     /// Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`).
     public static let tieBreakGap: Double = 1.5
+    /// Three or more home stations within this many degrees of each other agree on the reading here.
+    public static let closeGroupSpread: Double = 1.5
+    /// An official station farther than this loses the tie to a close group of home stations.
+    public static let officialFarKm: Double = 5
+
+    public static func isCloseGroup(_ temps: [Double]?) -> Bool {
+        guard let temps, temps.count >= 3, let lo = temps.min(), let hi = temps.max() else { return false }
+        return hi - lo <= closeGroupSpread
+    }
 
     static func merge(official base: Observation?, netatmo local: Observation) -> Observation {
         var local = local
