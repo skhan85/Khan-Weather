@@ -132,7 +132,15 @@ def json_array(text, key, start=0):
 
 
 def what_page_holds(html):
-    """A short description of a page that couldn't be read, for the log."""
+    """A short description of a page that couldn't be read, for the log. With PAGE_DEBUG set
+    (the PR check), also prints where the page carries its forecast, to fix a changed layout."""
+    if os.environ.get("PAGE_DEBUG"):
+        text = unescape(html)
+        if len(html) < 5000:
+            print("PAGE", " ".join(html.split())[:2500], file=sys.stderr)
+        for key in ("dailyForecast", "precipChance"):
+            for m in list(re.finditer(key, text))[:2]:
+                print("PAGE", key, " ".join(text[max(0, m.start() - 300):m.start() + 1500].split()), file=sys.stderr)
     marks = [m for m in ("__NEXT_DATA__", "__data", "self.__next_f", "calendarDayTemperatureMax",
                          "temperatureMax", "precipChance", "dailyForecast", "pop", "°", "captcha",
                          "Access Denied") if m in html]

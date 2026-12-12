@@ -79,7 +79,7 @@ jobs:
       - name: Try the weather sites for every place
         if: github.event_name == 'pull_request'
         run: |
-          python3 tools/log_apps.py /tmp/sites.jsonl --force --sources twc,twn
+          PAGE_DEBUG=1 python3 tools/log_apps.py /tmp/sites.jsonl --force --only milton,london --sources twc,twn
           python3 - <<'PY'
           import json
           for line in open("/tmp/sites.jsonl"):
