@@ -424,12 +424,16 @@ struct KhanWeatherWidgetRoot: View {
 }
 
 /// The widget extension's contents: the Home and Lock Screen widget, and the rain countdown
-/// Live Activity.
+/// Live Activity (with its Apple Watch layout on iOS 18 and later).
 @main
 struct KhanWeatherWidgets: WidgetBundle {
     var body: some Widget {
         KhanWeatherWidget()
-        RainCountdownLiveActivity()
+        if #available(iOS 18.0, *) {
+            RainCountdownWatchLiveActivity()
+        } else {
+            RainCountdownLiveActivity()
+        }
     }
 }
 
