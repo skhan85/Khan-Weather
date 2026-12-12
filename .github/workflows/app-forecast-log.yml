@@ -30,6 +30,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # The Weather Channel's page loads its forecast after opening, so it's read in a headless browser.
+      - name: Install a headless browser
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
       - name: Check out the log branch
         if: github.event_name != 'pull_request'
         run: |
@@ -74,19 +79,19 @@ jobs:
               raise SystemExit("Khan Weather's own forecast didn't come out")
           PY
           python3 tools/score_apps.py /tmp/try.jsonl --self-test
-      # On a pull request: read The Weather Channel's and The Weather Network's pages for every
-      # place and show what came out, so a change in either site's layout is seen here.
-      - name: Try the weather sites for every place
+      # On a pull request: read The Weather Channel's page for every place and show what came out,
+      # so a change in the site shows up here.
+      - name: Try The Weather Channel for every place
         if: github.event_name == 'pull_request'
         run: |
-          PAGE_DEBUG=1 python3 tools/log_apps.py /tmp/sites.jsonl --force --only milton,london --sources twc,twn
+          python3 tools/log_apps.py /tmp/sites.jsonl --force --sources twc
           python3 - <<'PY'
           import json
           for line in open("/tmp/sites.jsonl"):
               d = json.loads(line)
               for name, s in d["sources"].items():
                   rows = "; ".join(f"{r['date']} H{r['high']} L{r['low']} P{r['pop']}" for r in s["rows"])
-                  print(f"::notice title={d['place']} {name}::{rows}")
+                  print(f"::notice title={d['place']} {name} ({s.get('units')})::{rows}")
               for name, e in d["errors"].items():
                   print(f"::warning title={d['place']} {name}::{e}")
           PY
