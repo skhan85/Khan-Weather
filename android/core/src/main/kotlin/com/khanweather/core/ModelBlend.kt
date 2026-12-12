@@ -419,6 +419,35 @@ object ModelBlend {
     /** Regions whose hourly sky comes from the blend's cloud cover (ModelBlend.swift has the scores). */
     val skyBlendRegions = setOf("sw_asia")
 
+    /**
+     * Ensembles behind the hourly chance of rain (Open-Meteo Ensemble API ids); see ModelBlend.swift.
+     * Scored at 70 airports (tools/score_ensembles.py): 4-7% better Brier at every lead in 6 of 7
+     * regions; Europe got worse, so it keeps today's chance.
+     */
+    val ensembleChanceModels = listOf("icon_seamless", "ukmo_global_ensemble_20km", "ecmwf_ifs025", "gem_global")
+    val ensembleChanceSkipRegions = setOf("europe")
+    const val ensembleChanceHours = 120
+
+    /** How much of the hourly chance comes from the ensembles at `leadHours`. */
+    fun ensembleChanceWeight(leadHours: Double): Double = if (leadHours < 48) 0.7 else if (leadHours < 72) 0.8 else 0.9
+
+    /** The hourly chance with the ensembles' wet share (0-100) mixed in. */
+    fun ensembleChance(chance: Double?, share: Double, weight: Double): Double =
+        if (chance == null) Math.round(share).toDouble() else Math.round(weight * share + (1 - weight) * chance).toDouble()
+
+    /**
+     * Mixes each hour's ensemble share into its chance and clears it, so a second pass can't mix it
+     * again. Run after the days' chances are made (calibratingEnsemblePop): days scored worse with it.
+     */
+    fun applyingEnsembleChance(hours: List<HourlyForecast>): List<HourlyForecast> = hours.map { h ->
+        val share = h.ensembleWetShare
+        val w = h.ensembleWeight
+        if (share == null || w == null) h else h.copy(
+            precipitationProbability = ensembleChance(h.precipitationProbability, share, w),
+            ensembleWetShare = null, ensembleWeight = null,
+        ).apply { promoteLikelyPrecipitation() }
+    }
+
     /** The sky for a blended cloud cover (%): under 30 % clear, 30-69 % partly cloudy, 70 %+ cloudy. */
     fun skyCondition(cloudCover: Double): WeatherCondition = when {
         cloudCover < 15 -> WeatherCondition.clear

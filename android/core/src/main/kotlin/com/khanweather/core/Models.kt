@@ -66,6 +66,9 @@ data class HourlyForecast(
     var modelsFreezing: Int? = null,
     /** Each model's rain or snow this hour, mm, keyed by `WeatherModel.raw` (the Models list). */
     var modelPrecipitation: Map<String, Double>? = null,
+    /** Share of ensemble runs wet (0-100) and its weight, used once by ModelBlend.applyingEnsembleChance. */
+    var ensembleWetShare: Double? = null,
+    var ensembleWeight: Double? = null,
 ) {
     /** What a precipitation chance for this hour would be. */
     val precipitationKind: PrecipitationKind
