@@ -189,20 +189,21 @@ QUANT = [("tonight_low", "Tonight's low"), ("tomorrow_high", "Tomorrow's high"),
          ("tomorrow_night_low", "Tomorrow night's low")]
 
 
-def truth_for(snap, temps, wet, tz):
+def truth_for(snap, temps, wet, tz, now=None):
     d = date.fromisoformat(snap["date"])
     wins = {"tonight_low": (window(tz, d, 19, 1, 7), min),
             "tomorrow_high": (window(tz, d + timedelta(days=1), 7, 0, 19), max),
             "tomorrow_night_low": (window(tz, d + timedelta(days=1), 19, 1, 7), min)}
+    now = time.time() if now is None else now
     out = {}
     for q, ((lo, hi), fn) in wins.items():
-        if hi > time.time() - 2 * 3600:
+        if hi > now - 2 * 3600:
             continue
         vals = [v for v in (extreme(s, lo, hi, fn) for s in temps.values()) if v is not None]
         if vals:
             out[q] = vals   # one per station
     lo, hi = window(tz, d + timedelta(days=1), 0, 1, 0)
-    if wet is not None and hi < time.time() - 3 * 3600:
+    if wet is not None and hi < now - 3 * 3600:
         out["tomorrow_pop"] = 1.0 if any(lo <= t < hi for t in wet) else 0.0
     return out
 
@@ -281,7 +282,7 @@ def self_test(path):
     d = date.fromisoformat(snaps[0]["date"])
     lo, hi = window(tz, d, 19, 1, 7)
     fake = {t: 1.0 + (t - lo) / 3600 for t in range(lo, hi + 1, 3600)}
-    t = truth_for(snaps[0], {"x": fake}, [], tz)
+    t = truth_for(snaps[0], {"x": fake}, [], tz, now=hi + 3 * 86400)
     assert t["tonight_low"] == [1.0], t
     assert WET.search("-RA BR") and WET.search("SHSN") and not WET.search("BR HZ")
     print("self-test ok:", json.dumps(q))
