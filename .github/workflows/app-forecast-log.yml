@@ -74,3 +74,19 @@ jobs:
               raise SystemExit("Khan Weather's own forecast didn't come out")
           PY
           python3 tools/score_apps.py /tmp/try.jsonl --self-test
+      # On a pull request: read The Weather Channel's and The Weather Network's pages for every
+      # place and show what came out, so a change in either site's layout is seen here.
+      - name: Try the weather sites for every place
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 tools/log_apps.py /tmp/sites.jsonl --force --sources twc,twn
+          python3 - <<'PY'
+          import json
+          for line in open("/tmp/sites.jsonl"):
+              d = json.loads(line)
+              for name, s in d["sources"].items():
+                  rows = "; ".join(f"{r['date']} H{r['high']} L{r['low']} P{r['pop']}" for r in s["rows"])
+                  print(f"::notice title={d['place']} {name}::{rows}")
+              for name, e in d["errors"].items():
+                  print(f"::warning title={d['place']} {name}::{e}")
+          PY
