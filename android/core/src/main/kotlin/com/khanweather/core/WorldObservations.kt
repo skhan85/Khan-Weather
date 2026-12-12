@@ -215,6 +215,15 @@ class HyperlocalObservationProvider(
         const val officialLimit = 2.0
         /** Past this gap from an official local station, the models decide who is right (`Forecast.tieBroken`). */
         const val tieBreakGap = 1.5
+        /** Three or more home stations within this many degrees of each other agree on the reading here. */
+        const val closeGroupSpread = 1.5
+        /** An official station farther than this loses the tie to a close group of home stations. */
+        const val officialFarKm = 5.0
+
+        fun isCloseGroup(temps: List<Double>?): Boolean {
+            if (temps == null || temps.size < 3) return false
+            return temps.max() - temps.min() <= closeGroupSpread
+        }
         const val homeDeadline = 7.0
 
         fun mergeGauges(base: Observation, gauges: Triple<Int, Double, List<GaugeReading>>): Observation {
