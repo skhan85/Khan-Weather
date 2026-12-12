@@ -6,7 +6,10 @@ GS, UP or a shower/thunderstorm with rain)? Each chance is scored with the Brier
 better), by lead time and region:
 
   best_match       Open-Meteo's chance, what the app starts from
-  app_today        roughly the app's mix: 0.6 x best-match + 0.4 x share of blend models wet
+  app_today        the app's hourly chance (ModelBlend.hourlyChance): half best-match, half the
+                   share of blend models wet
+  fixed_recipe     what the app would ship: FIXED ensembles' mean wet share, w(lead) of it mixed
+                   with app_today
   blend_share      share of the region's blend models with >= 0.2 mm
   ens:<model>      share of that ensemble's members wet
   ens_pool         all ensembles' members pooled (each ensemble counted once, equally)
@@ -28,6 +31,13 @@ sys.path.insert(0, HERE)
 import score_regions as sr  # noqa: E402
 
 WET = ("DZ", "RA", "SN", "SG", "PL", "GR", "GS", "UP", "IC")
+FIXED = ["icon_seamless", "ukmo_global_ensemble_20km", "ecmwf_ifs025", "gem_global"]
+
+
+def fixed_weight(lead):
+    return 0.7 if lead < 48 else 0.8 if lead < 72 else 0.9
+
+
 BUCKETS = [(0, 12), (12, 24), (24, 48), (48, 72), (72, 120)]
 WEIGHTS = [i / 10 for i in range(11)]
 
@@ -88,7 +98,12 @@ def main():
                 bl = [v[i] for v in rec.get("blend", {}).values() if i < len(v) and v[i] is not None]
                 if len(bl) >= 3:
                     p["blend_share"] = sum(x >= 0.2 for x in bl) / len(bl)
-                    p["app_today"] = 0.6 * p["best_match"] + 0.4 * p["blend_share"]
+                    p["app_today"] = 0.5 * p["best_match"] + 0.5 * p["blend_share"]   # ModelBlend.hourlyChance
+                fx = [rec.get("ens", {}).get(m, {}).get("wet", []) for m in FIXED]
+                fx = [v[i] / 100 for v in fx if i < len(v) and v[i] is not None]
+                if len(fx) * 2 >= len(FIXED):
+                    w = fixed_weight(i)
+                    p["fixed_recipe"] = w * sum(fx) / len(fx) + (1 - w) * p.get("app_today", p["best_match"])
                 ens = []
                 for m, e in rec.get("ens", {}).items():
                     if i < len(e["wet"]) and e["wet"][i] is not None:
@@ -159,7 +174,7 @@ def main():
         if not sel:
             continue
         line = f"  day {day} n={len(sel)} wet {sum(e[0] for _, e in sel) / len(sel):.2f}:"
-        for name in ["best_match", "app_today", "blend_share", "ens_pool"] + [n for n in names if n.startswith("ens:")]:
+        for name in ["best_match", "app_today", "fixed_recipe", "blend_share", "ens_pool"]:
             xs = [(e[1][name] - e[0]) ** 2 for _, e in sel if name in e[1]]
             if xs:
                 line += f" {name} {sum(xs) / len(xs):.4f}"
@@ -168,7 +183,7 @@ def main():
     print()
     # Reliability: when a chance said p, how often was it wet? (hours 0-48)
     print("=== reliability, hours 0-47 (said -> happened, n)")
-    for name in ["best_match", "app_today", "ens_pool"]:
+    for name in ["best_match", "app_today", "fixed_recipe", "ens_pool"]:
         bins = defaultdict(lambda: [0, 0])
         for r in rows:
             if r[2] < 48 and name in r[4]:
@@ -176,6 +191,16 @@ def main():
                 bins[b][0] += 1
                 bins[b][1] += r[3]
         print(f"  {name:12s} " + "  ".join(f"{10*b}-{10*b+9}%: {100*w/n:.0f}% ({n})" for b, (n, w) in sorted(bins.items())))
+    print()
+    print("=== fixed recipe by region (Brier: best_match / app_today / fixed_recipe)")
+    for a, b in BUCKETS:
+        parts = []
+        for rid in regions:
+            sel = [r for r in rows if a <= r[2] < b and r[0] == rid and "fixed_recipe" in r[4] and "app_today" in r[4]]
+            if sel:
+                parts.append(rid + " " + "/".join(f"{sum((r[4][n] - r[3]) ** 2 for r in sel) / len(sel):.4f}"
+                                                  for n in ("best_match", "app_today", "fixed_recipe")))
+        print(f"  hours {a}-{b - 1}: " + " | ".join(parts))
     print()
     # The recipe the app would ship: the k ensembles that scored best on the OTHER regions, their
     # wet shares averaged, mixed w : 1 - w with today's app chance (w fitted on the other
