@@ -405,6 +405,17 @@ public extension Forecast {
             }
             return out
         }
+        // Then the ensembles' share goes into the hourly chance (ModelBlend.ensembleChance). It
+        // comes after the days on purpose: the days' chance scored worse with it.
+        copy.hourly = copy.hourly.map { h in
+            guard let share = h.ensembleWetShare, let w = h.ensembleWeight else { return h }
+            var out = h
+            out.precipitationProbability = ModelBlend.ensembleChance(h.precipitationProbability, share: share, weight: w)
+            out.ensembleWetShare = nil
+            out.ensembleWeight = nil
+            out.promoteLikelyPrecipitation()
+            return out
+        }
         return copy
     }
 }

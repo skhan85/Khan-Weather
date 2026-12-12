@@ -55,21 +55,42 @@ class OpenMeteoProvider(
         coordinate: Coordinate,
         regionalWeights: (suspend () -> Map<String, Double>?)? = null,
         anchor: suspend () -> ModelBlend.Anchor? = { null },
-    ): ModelTemperatures? {
+    ): ModelTemperatures? = coroutineScope {
+        val ensembles = async { ensembleShares(coordinate) }
         val region = BlendRegion.at(coordinate)
         val tries = if (region == BlendRegion.fallback) listOf(region) else listOf(region, BlendRegion.fallback)
         for (r in tries) {
             val data = try { loader.fetch(blendURL(coordinate, r)) } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (e is HttpStatusException) continue
-                return null
+                ensembles.cancel()
+                return@coroutineScope null
             }
             val weights = regionalWeights?.invoke()
             if (!weights.isNullOrEmpty()) ModelBlend.setRegionalWeights(weights, coordinate)
             val observed = anchor()
-            return try { parseBlend(data, r, observed, nowEpoch(), coordinate) } catch (e: Exception) { null }
+            val temps = try { parseBlend(data, r, observed, nowEpoch(), coordinate) } catch (e: Exception) { null }
+            temps?.ensembleShares = ensembles.await() ?: emptyMap()
+            if (temps == null) ensembles.cancel()
+            return@coroutineScope temps
         }
-        return null
+        ensembles.cancel()
+        null
+    }
+
+    fun ensembleChanceURL(coordinate: Coordinate): String {
+        val c = coordinate.rounded
+        return buildUrl(ensembleURL,
+            "latitude" to dstr(c.latitude), "longitude" to dstr(c.longitude),
+            "hourly" to "precipitation", "models" to ModelBlend.ensembleChanceModels.joinToString(","),
+            "timeformat" to "unixtime", "forecast_days" to (ModelBlend.ensembleChanceHours / 24 + 1).toString())
+    }
+
+    /** Share of ensemble runs wet by hour; null when the request fails or the spot doesn't use it. */
+    suspend fun ensembleShares(coordinate: Coordinate): Map<Long, Double>? {
+        if (!usesEnsembleChance(coordinate)) return null
+        val data = safely { loader.fetch(ensembleChanceURL(coordinate)) } ?: return null
+        return parseEnsembleShares(data)
     }
 
     /**
@@ -140,9 +161,43 @@ class OpenMeteoProvider(
         var region: BlendRegion? = null
         var coordinate: Coordinate? = null
         var now: Epoch? = null
+        /** Share of ensemble runs wet (0-100) by hour, where ModelBlend.ensembleChanceModels are used. */
+        var ensembleShares: Map<Long, Double> = emptyMap()
     }
 
     companion object {
+        const val ensembleURL = "https://ensemble-api.open-meteo.com/v1/ensemble"
+
+        /** Whether the hourly chance of rain mixes in the ensembles here (not in Europe). */
+        fun usesEnsembleChance(c: Coordinate): Boolean = BlendRegion.at(c).id !in ModelBlend.ensembleChanceSkipRegions
+
+        /**
+         * For each hour, each ensemble's share of runs with >= ModelBlend.wetHourMm, averaged over
+         * the ensembles that report (at least half). Members are `precipitation_member07_<model>`,
+         * the control run `precipitation_<model>`.
+         */
+        fun parseEnsembleShares(data: ByteArray): Map<Long, Double>? {
+            val hourly = try { parseJson(data)["hourly"].obj } catch (e: Exception) { null } ?: return null
+            val times = hourly["time"].arr?.map { it.numOnly ?: 0.0 } ?: return null
+            val models = ModelBlend.ensembleChanceModels
+            val series = mutableMapOf<String, MutableList<List<Double?>>>()
+            for ((key, value) in hourly) {
+                if (!key.startsWith("precipitation")) continue
+                val model = models.firstOrNull { key.endsWith("_$it") } ?: continue
+                val raw = value.arr ?: continue
+                series.getOrPut(model) { mutableListOf() }.add(raw.map { it.numOnly })
+            }
+            if (series.isEmpty()) return null
+            val out = mutableMapOf<Long, Double>()
+            for ((i, t) in times.withIndex()) {
+                val shares = series.values.mapNotNull { runs ->
+                    val vals = runs.mapNotNull { it.getOrNull(i) }
+                    if (vals.size >= 2) 100.0 * vals.count { it >= ModelBlend.wetHourMm } / vals.size else null
+                }
+                if (shares.size * 2 >= models.size) out[t.toLong()] = shares.average()
+            }
+            return out.ifEmpty { null }
+        }
         /** North America, where the high-resolution Canadian and US models cover the spot. */
         /** Whether the spot's region uses the blend (it scored better than best match there). */
         fun usesBlend(c: Coordinate): Boolean = BlendRegion.at(c).useBlend
@@ -429,6 +484,13 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
                 h.precipitation = p
                 h.snowfall = s
                 h.rain = max(0.0, p - s * 0.7)
+            }
+            temps.ensembleShares[hour.time.toLong()]?.let { share ->
+                val lead = max(0.0, (hour.time - (temps.now ?: hour.time)) / 3600.0)
+                if (lead < ModelBlend.ensembleChanceHours) {
+                    h.ensembleWetShare = share
+                    h.ensembleWeight = ModelBlend.ensembleChanceWeight(lead)
+                }
             }
             t.cloudCover?.let { if (h.condition.isDrySky) h.condition = ModelBlend.skyCondition(it) }
             t.type?.let { h.setPrecipitationType(it, t.snowShare) }

@@ -621,7 +621,9 @@ object WeatherLoader {
             val cond = if (downgraded) WeatherCondition.overcast else d.condition
             d.copy(precipitationProbability = pop, condition = cond, summary = if (downgraded) null else d.summary)
         }
-        return copy(hourly = calHours, daily = calDays)
+        // Then the ensembles' share goes into the hourly chance; after the days on purpose (days
+        // scored worse with it). See ModelBlend.ensembleChanceModels.
+        return copy(hourly = ModelBlend.applyingEnsembleChance(calHours), daily = calDays)
     }
 
     @Serializable

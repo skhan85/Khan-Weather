@@ -78,6 +78,7 @@ public struct OpenMeteoProvider: ForecastProvider {
     func blendedTemperatures(for coordinate: Coordinate,
                              anchor: @Sendable () async -> ModelBlend.Anchor? = { nil },
                              regionalWeights: (@Sendable () async -> [String: Double]?)? = nil) async -> ModelTemperatures? {
+        async let ensembles = ensembleShares(for: coordinate)
         let region = BlendRegion.at(coordinate)
         var tries = [region]
         if region != .fallback { tries.append(.fallback) }
@@ -89,7 +90,10 @@ public struct OpenMeteoProvider: ForecastProvider {
             if let weights = await regionalWeights?(), !weights.isEmpty {
                 ModelBlend.setRegionalWeights(weights, for: coordinate)
             }
-            return try? Self.parseBlend(data, region: r, anchor: await observed, now: Date(), coordinate: coordinate)
+            guard var temps = try? Self.parseBlend(data, region: r, anchor: await observed, now: Date(),
+                                                   coordinate: coordinate) else { return nil }
+            temps.ensembleShares = await ensembles ?? [:]
+            return temps
         }
         return nil
     }
@@ -164,6 +168,69 @@ public struct OpenMeteoProvider: ForecastProvider {
         var region: BlendRegion? = nil
         var coordinate: Coordinate? = nil
         var now: Date? = nil
+        /// Share of ensemble runs wet (0-100) by hour, where `ModelBlend.ensembleChanceModels` are used.
+        var ensembleShares: [Int: Double] = [:]
+    }
+
+    static let ensembleURL = URL(string: "https://ensemble-api.open-meteo.com/v1/ensemble")!
+
+    /// Whether the hourly chance of rain mixes in the ensembles here.
+    static func usesEnsembleChance(_ c: Coordinate) -> Bool {
+        !ModelBlend.ensembleChanceSkipRegions.contains(BlendRegion.at(c).id)
+    }
+
+    func ensembleChanceURL(for coordinate: Coordinate) -> URL {
+        let c = coordinate.rounded
+        var components = URLComponents(url: Self.ensembleURL, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "latitude", value: String(c.latitude)),
+            URLQueryItem(name: "longitude", value: String(c.longitude)),
+            URLQueryItem(name: "hourly", value: "precipitation"),
+            URLQueryItem(name: "models", value: ModelBlend.ensembleChanceModels.joined(separator: ",")),
+            URLQueryItem(name: "timeformat", value: "unixtime"),
+            URLQueryItem(name: "forecast_days", value: String(ModelBlend.ensembleChanceHours / 24 + 1)),
+        ]
+        return components.url!
+    }
+
+    /// Share of ensemble runs wet by hour, nil when the request fails or the spot doesn't use it.
+    func ensembleShares(for coordinate: Coordinate) async -> [Int: Double]? {
+        guard Self.usesEnsembleChance(coordinate) else { return nil }
+        let request = URLRequest(url: ensembleChanceURL(for: coordinate), timeoutInterval: 15)
+        guard let (data, response) = try? await loader(request) else { return nil }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
+        return Self.parseEnsembleShares(data)
+    }
+
+    /// For each hour, each ensemble's share of runs with >= ModelBlend.wetHourMm, averaged over the
+    /// ensembles that report (at least half of them). Member series are named
+    /// `precipitation_member07_<model>`, the control run `precipitation_<model>`.
+    static func parseEnsembleShares(_ data: Data) -> [Int: Double]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let hourly = root["hourly"] as? [String: Any],
+              let times = hourly["time"] as? [Double] else { return nil }
+        let models = ModelBlend.ensembleChanceModels
+        var series: [String: [[Double?]]] = [:]
+        for (key, value) in hourly where key.hasPrefix("precipitation") {
+            guard let model = models.first(where: { key.hasSuffix("_" + $0) }),
+                  let raw = value as? [Any] else { continue }
+            series[model, default: []].append(raw.map { $0 as? Double })
+        }
+        guard !series.isEmpty else { return nil }
+        var out: [Int: Double] = [:]
+        for (i, t) in times.enumerated() {
+            var shares: [Double] = []
+            for runs in series.values {
+                let vals = runs.compactMap { i < $0.count ? $0[i] : nil }
+                if vals.count >= 2 {
+                    shares.append(100 * Double(vals.filter { $0 >= ModelBlend.wetHourMm }.count) / Double(vals.count))
+                }
+            }
+            if shares.count * 2 >= models.count {
+                out[Int(t)] = shares.reduce(0, +) / Double(shares.count)
+            }
+        }
+        return out.isEmpty ? nil : out
     }
 
     /// Each series' value at `epoch`, interpolated between the two hours around it (or the nearest
@@ -643,6 +710,13 @@ public extension Forecast {
                     h.precipitation = p
                     h.snowfall = s
                     h.rain = max(0, p - s * 0.7)
+                }
+                if let share = temps.ensembleShares[Int(hour.time.timeIntervalSince1970)] {
+                    let lead = max(0, hour.time.timeIntervalSince(temps.now ?? hour.time) / 3600)
+                    if lead < Double(ModelBlend.ensembleChanceHours) {
+                        h.ensembleWetShare = share
+                        h.ensembleWeight = ModelBlend.ensembleChanceWeight(leadHours: lead)
+                    }
                 }
                 if let cc = t.cloudCover, h.condition.isDrySky {
                     h.condition = ModelBlend.skyCondition(cloudCover: cc)
