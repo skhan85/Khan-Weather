@@ -118,7 +118,9 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             DetailRow("Sunrise", day.sunrise?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
             DetailRow("Sunset", day.sunset?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
         }
-        Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        // The model comparison covers the blend's days only.
+        val dayIndex = forecast.daily.indexOfFirst { forecast.cal.isSameDay(it.date, day.date) }
+        if (dayIndex < OpenMeteoProvider.BLEND_DAYS) Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             LinkRow({ nav(Screen.Models(day)) }) {
                 Icon(Icons.Filled.BarChart, null, tint = Gold, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))

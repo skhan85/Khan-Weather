@@ -14,7 +14,7 @@ enum HomeCard: String, CaseIterable, Identifiable {
         case .todayTonight: return "Today and tonight"
         case .hourly: return "Hourly forecast"
         case .weekend: return "Weekend forecast"
-        case .daily: return "10-day forecast"
+        case .daily: return "14-day forecast"
         case .radar: return "Radar"
         case .details: return "Today's details"
         case .airQuality: return "Air quality"

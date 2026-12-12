@@ -554,7 +554,7 @@ struct WeekendView: View {
 
     private func summaryText(for days: [DailyForecast]) -> String {
         guard !days.isEmpty else {
-            return "Next weekend is just beyond the current 10-day forecast window."
+            return "Next weekend is just beyond the current 14-day forecast window."
         }
         let parts = days.map { d -> String in
             let name = dayName(d.date)

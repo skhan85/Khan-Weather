@@ -34,7 +34,7 @@ enum class HomeCard(val title: String, val icon: ImageVector) {
     todayTonight("Today and tonight", Icons.Filled.WbTwilight),
     hourly("Hourly forecast", Icons.Filled.Schedule),
     weekend("Weekend forecast", Icons.Filled.WbSunny),
-    daily("10-day forecast", Icons.Filled.CalendarMonth),
+    daily("14-day forecast", Icons.Filled.CalendarMonth),
     // Same default order as the iPhone app.
     radar("Radar", Icons.Filled.Radar),
     details("Today's details", Icons.Filled.WbSunny),

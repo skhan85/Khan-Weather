@@ -465,16 +465,25 @@ private struct ForecastList: View {
                     .padding(.vertical, 2)
                 }
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                    if index == OpenMeteoProvider.blendDays {
+                        Label("Further out, so less certain", systemImage: "binoculars")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .padding(.top, 4)
+                    }
                     NavigationLink {
                         DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
                                       parts: forecast.dayParts(on: day),
-                                      location: forecast.location, appDays: forecast.daily,
+                                      // The model comparison covers the blend's days only.
+                                      location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
+                                      appDays: forecast.daily,
                                       normal: localNormals?.normal(for: day.date, timeZone: forecast.timeZone))
                     } label: {
                         DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
                                  weekLow: weekLow, weekHigh: weekHigh,
                                  current: index == 0 ? forecast.current.temperature : nil,
                                  normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
+                            .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
                     }
                 }
             } header: {
@@ -522,7 +531,7 @@ private struct ForecastList: View {
     }
 }
 
-/// One day in the 10-day list: weekday, icon, chance and amount of rain or snow, and the low-to-high bar.
+/// One day in the 14-day list: weekday, icon, chance and amount of rain or snow, and the low-to-high bar.
 struct DailyRow: View {
     let day: DailyForecast
     let isToday: Bool

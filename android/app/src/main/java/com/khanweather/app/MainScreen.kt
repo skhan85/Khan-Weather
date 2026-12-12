@@ -171,9 +171,18 @@ fun ForecastList(
                         RowDivider()
                     }
                     days.forEachIndexed { i, day ->
+                        if (i == OpenMeteoProvider.BLEND_DAYS) {
+                            Row(Modifier.padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Visibility, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Further out, so less certain", style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.7f)))
+                            }
+                        }
                         LinkRow({ nav(Screen.Day(day, i)) }) {
-                            DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
-                                normalHigh(day)?.let { NormalComparison.trend(day.high, it) })
+                            Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.BLEND_DAYS) 0.75f else 1f)) {
+                                DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
+                                    normalHigh(day)?.let { NormalComparison.trend(day.high, it) })
+                            }
                         }
                         if (i < days.lastIndex) RowDivider()
                     }
