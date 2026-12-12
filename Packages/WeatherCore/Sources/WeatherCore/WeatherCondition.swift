@@ -130,10 +130,12 @@ public enum WeatherFormat {
             place = plainStationName(o.stationName) + ","
         }
         guard let km = o.distanceKm else { return place.trimmingCharacters(in: [","]) }
-        let near = roughDistance(km)
-        // Several stations: say how far the nearest and the farthest are ("4–7 km away"), not
-        // just the nearest, so it's clear the reading spans that area.
-        if let far = o.farthestKm.map({ roughDistance($0) }), far != near {
+        // Several home stations: say how far the nearest and the farthest are ("4–7 km away"),
+        // not just the nearest, so it's clear the reading spans that area. A single named
+        // station has one distance, and the range always runs nearest first.
+        let other = o.dataProvider == "NETATMO" ? o.farthestKm : nil
+        let near = roughDistance(min(km, other ?? km))
+        if let far = other.map({ roughDistance(max(km, $0)) }), far != near {
             for unit in [" km", " miles"] where near.hasSuffix(unit) && far.hasSuffix(unit) {
                 return place + " " + near.dropLast(unit.count) + "–" + far + " away"
             }

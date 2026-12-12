@@ -71,6 +71,14 @@ final class NetatmoRelayTests: XCTestCase {
         XCTAssertEqual(WeatherFormat.readingSource(home), "3 home weather stations about 5 km away")
         let official = Observation(stationName: "Toronto Pearson", observedAt: now, temperature: 2, distanceKm: 25.2)
         XCTAssertEqual(WeatherFormat.readingSource(official), "Toronto Pearson, about 25 km away")
+        // 11 Dec, 10:32 pm: a single named station never shows a range, and a range never runs backwards.
+        var campbellville = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 0, distanceKm: 8.3)
+        campbellville.dataProvider = "ON-MTO"
+        campbellville.farthestKm = 5.1
+        XCTAssertEqual(WeatherFormat.readingSource(campbellville), "Campbellville, about 8 km away")
+        home.distanceKm = 7.2
+        home.farthestKm = 4.6
+        XCTAssertEqual(WeatherFormat.readingSource(home), "3 home weather stations 5–7 km away")
         XCTAssertEqual(WeatherFormat.plainStationName("CR-27 Campbellville"), "Campbellville")
         XCTAssertEqual(WeatherFormat.plainStationName("Burlington Lift Bridge"), "Burlington Lift Bridge")
         XCTAssertEqual(WeatherFormat.feelsLikeLabel(.windChill), "Feels like")
@@ -172,6 +180,7 @@ final class NetatmoRelayTests: XCTestCase {
         var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 5, distanceKm: 0.5)
         cluster.dataProvider = "NETATMO"
         cluster.stationTemperatures = [4.8, 5.0, 5.3]
+        cluster.farthestKm = 5.1
         let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
         XCTAssertEqual(merged.temperature, 5, "a tight cluster may stand 4° from the road station")
         XCTAssertEqual(merged.officialTemperature, 1)
@@ -190,6 +199,8 @@ final class NetatmoRelayTests: XCTestCase {
         let cold = forecast(modelsLow: 0.5, modelsHigh: 2.5).applying(merged)
         XCTAssertEqual(cold.current.temperature, 1)
         XCTAssertEqual(cold.observation?.stationName, "CR-27 Campbellville")
+        XCTAssertNil(cold.observation?.farthestKm, "one official station, one distance")
+        XCTAssertEqual(cold.observation.map { WeatherFormat.readingSource($0) }, "Campbellville, about 8 km away")
         // Models 3.5-5.5° (middle 4.5): the home stations win.
         let mild = forecast(modelsLow: 3.5, modelsHigh: 5.5).applying(merged)
         XCTAssertEqual(mild.current.temperature, 5)
