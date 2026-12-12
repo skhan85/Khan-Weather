@@ -177,6 +177,77 @@ def main():
                 bins[b][1] += r[3]
         print(f"  {name:12s} " + "  ".join(f"{10*b}-{10*b+9}%: {100*w/n:.0f}% ({n})" for b, (n, w) in sorted(bins.items())))
     print()
+    # The recipe the app would ship: the k ensembles that scored best on the OTHER regions, their
+    # wet shares averaged, mixed w : 1 - w with today's app chance (w fitted on the other
+    # regions), scored on each region in turn. Daily as the app makes it: half the best-match
+    # daily chance (its peak hour) and half the peak of the hourly chance.
+    ens_names = sorted({n[4:] for n in names if n.startswith("ens:")})
+
+    def base(p):
+        return p.get("app_today", p["best_match"])
+
+    def pool_of(p, chosen):
+        xs = [p["ens:" + m] for m in chosen if "ens:" + m in p]
+        return sum(xs) / len(xs) if len(xs) * 2 >= len(chosen) else None
+
+    for k in (3, 4, len(ens_names)):
+        print(f"=== recipe: top {k} ensembles (picked on the other regions) mixed with today's chance")
+        daily = defaultdict(lambda: [False, 0.0, 0.0, 0.0, 0])   # key -> [wet, max bm, max today, max new, hours]
+        for a, b in BUCKETS:
+            sel = [r for r in rows_full if a <= r[2] < b]
+            line_tot = defaultdict(float)
+            n_tot = 0
+            out = []
+            for rid in regions:
+                train = [r for r in sel if r[0] != rid]
+                test = [r for r in sel if r[0] == rid]
+                if not train or not test:
+                    continue
+                score = {m: brier(train, "ens:" + m)[0] for m in ens_names}
+                chosen = sorted((m for m in ens_names if score[m] is not None), key=score.get)[:k]
+                tr = [(base(r[4]), pool_of(r[4], chosen), r[3]) for r in train]
+                tr = [t for t in tr if t[1] is not None]
+                w = min(WEIGHTS, key=lambda w: sum((w * e + (1 - w) * b0 - y) ** 2 for b0, e, y in tr))
+                bt = bb = bn = 0.0
+                for r in test:
+                    e = pool_of(r[4], chosen)
+                    new = base(r[4]) if e is None else w * e + (1 - w) * base(r[4])
+                    bt += (base(r[4]) - r[3]) ** 2
+                    bb += (r[4]["best_match"] - r[3]) ** 2
+                    bn += (new - r[3]) ** 2
+                    h = r[6]
+                    day = (h - rows_day0[(r[5], r[1])]) // 86400
+                    if 1 <= day <= 4:
+                        d = daily[(rid, r[5], r[1], day)]
+                        d[0] = d[0] or r[3]
+                        d[1] = max(d[1], r[4]["best_match"])
+                        d[2] = max(d[2], base(r[4]))
+                        d[3] = max(d[3], new)
+                        d[4] += 1
+                n = len(test)
+                out.append(f"{rid} {bb / n:.4f}/{bt / n:.4f}/{bn / n:.4f} w{w}")
+                line_tot["best_match"] += bb
+                line_tot["today"] += bt
+                line_tot["recipe"] += bn
+                n_tot += n
+                report.setdefault(f"recipe{k}-{a}-{b}", {})[rid] = {"best_match": bb / n, "today": bt / n,
+                                                                  "recipe": bn / n, "w": w, "chosen": chosen}
+            print(f"  hours {a}-{b - 1}: " + "  ".join(f"{x} {v / n_tot:.4f}" for x, v in line_tot.items()))
+            print("    best_match/today/recipe by region: " + " | ".join(out))
+        for day in range(1, 5):
+            sel = [d for key, d in daily.items() if key[3] == day and d[4] >= 18]
+            if not sel:
+                continue
+            def bs(i):
+                return sum((0.5 * d[1] + 0.5 * d[i] - d[0]) ** 2 for d in sel) / len(sel)
+            print(f"  daily day {day} n={len(sel)}: best_match {sum((d[1] - d[0]) ** 2 for d in sel) / len(sel):.4f}"
+                  f"  today {bs(2):.4f}  recipe {bs(3):.4f}")
+            for rid in regions:
+                rs = [d for key, d in daily.items() if key[3] == day and d[4] >= 18 and key[0] == rid]
+                if rs and day == 1:
+                    print(f"    {rid}: today {sum((0.5*d[1]+0.5*d[2]-d[0])**2 for d in rs)/len(rs):.4f}"
+                          f" recipe {sum((0.5*d[1]+0.5*d[3]-d[0])**2 for d in rs)/len(rs):.4f} n={len(rs)}")
+        print()
     with open("ensemble-report.json", "w") as f:
         json.dump(report, f, indent=1)
 
