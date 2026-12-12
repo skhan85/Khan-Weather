@@ -16,6 +16,8 @@ final class ParityCasesTests: XCTestCase {
         let environmentCanadaText: [Text]
         let feelsLike: [Feels]
         let dewPoint: [Dew]
+        struct Scale: Decodable { let kind: String; let value: Double; let band: String }
+        let detailScale: [Scale]
     }
 
     private func load() throws -> Cases {
@@ -58,6 +60,16 @@ final class ParityCasesTests: XCTestCase {
         for c in try load().dewPoint {
             let d = try XCTUnwrap(FeelsLike.dewPoint(temperature: c.temperature, humidity: c.humidity))
             XCTAssertEqual(d, c.dewPoint, accuracy: 0.001, "t=\(c.temperature) rh=\(c.humidity)")
+        }
+    }
+
+    func testDetailScale() throws {
+        let cases = try load().detailScale
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let kind = try XCTUnwrap(DetailKind(rawValue: c.kind), c.kind)
+            let i = try XCTUnwrap(DetailScale.index(kind, value: c.value), "\(c.kind) \(c.value)")
+            XCTAssertEqual(DetailScale.bands(kind)[i].label, c.band, "\(c.kind) \(c.value)")
         }
     }
 }
