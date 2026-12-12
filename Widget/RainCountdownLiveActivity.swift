@@ -3,40 +3,45 @@ import SwiftUI
 import WidgetKit
 import WeatherCore
 
-/// Draws the rain countdown on the Lock Screen and in the Dynamic Island (iOS 17).
+/// Draws the rain countdown on the Lock Screen and in the Dynamic Island, and on iOS 18 and later
+/// for the Apple Watch too: a Live Activity running on the iPhone shows in the watch's Smart Stack
+/// with no watch app, so this works with a free sideloaded install. `.small` is the watch's size;
+/// `.medium` is the iPhone's.
 struct RainCountdownLiveActivity: Widget {
     var body: some WidgetConfiguration {
-        ActivityConfiguration(for: RainCountdownAttributes.self) { context in
-            RainCountdownLockScreenView(countdown: context.state, stale: context.isStale)
-                .padding(16)
-                .activityBackgroundTint(Color.black.opacity(0.45))
-                .activitySystemActionForegroundColor(.white)
-        } dynamicIsland: { context in
-            rainCountdownIsland(context.state)
-        }
-    }
-}
-
-/// The same countdown on iOS 18 and later, which also draws it for the Apple Watch: a Live
-/// Activity running on the iPhone shows in the watch's Smart Stack with no watch app, so this
-/// works with a free sideloaded install. `.small` is the watch's size; `.medium` is the iPhone's.
-@available(iOS 18.0, *)
-struct RainCountdownWatchLiveActivity: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: RainCountdownAttributes.self) { context in
+        let config = ActivityConfiguration(for: RainCountdownAttributes.self) { context in
             RainCountdownActivityContent(countdown: context.state, stale: context.isStale)
                 .activityBackgroundTint(Color.black.opacity(0.45))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             rainCountdownIsland(context.state)
         }
-        .supplementalActivityFamilies([.small, .medium])
+        if #available(iOS 18.0, *) {
+            return config.supplementalActivityFamilies([.small, .medium])
+        } else {
+            return config
+        }
     }
 }
 
-/// Picks the watch layout or the Lock Screen layout by where the countdown is being drawn.
-@available(iOS 18.0, *)
+/// The Lock Screen layout on iOS 17; from iOS 18 the layout follows where it's being drawn.
 struct RainCountdownActivityContent: View {
+    let countdown: RainCountdown
+    let stale: Bool
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            RainCountdownFamilyContent(countdown: countdown, stale: stale)
+        } else {
+            RainCountdownLockScreenView(countdown: countdown, stale: stale)
+                .padding(16)
+        }
+    }
+}
+
+/// Picks the watch layout or the Lock Screen layout by the Live Activity's family.
+@available(iOS 18.0, *)
+struct RainCountdownFamilyContent: View {
     @Environment(\.activityFamily) private var family
     let countdown: RainCountdown
     let stale: Bool
@@ -53,7 +58,7 @@ struct RainCountdownActivityContent: View {
     }
 }
 
-/// The Dynamic Island, shared by both versions of the Live Activity.
+/// The Dynamic Island.
 func rainCountdownIsland(_ c: RainCountdown) -> DynamicIsland {
     DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {

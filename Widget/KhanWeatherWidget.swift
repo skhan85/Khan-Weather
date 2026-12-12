@@ -429,11 +429,7 @@ struct KhanWeatherWidgetRoot: View {
 struct KhanWeatherWidgets: WidgetBundle {
     var body: some Widget {
         KhanWeatherWidget()
-        if #available(iOS 18.0, *) {
-            RainCountdownWatchLiveActivity()
-        } else {
-            RainCountdownLiveActivity()
-        }
+        RainCountdownLiveActivity()
     }
 }
 
