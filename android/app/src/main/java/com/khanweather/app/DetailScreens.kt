@@ -98,6 +98,8 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
         DetailHero(TimeText.weekday(day.date, zone), day.condition, true,
             "${WeatherFormat.temperature(day.high)} / ${WeatherFormat.temperature(day.low)}", day.summary ?: day.condition.description, feels, mixed = day.isMixedPrecipitation)
         Spacer(Modifier.height(14.dp))
+        val parts = forecast.dayParts(day)
+        if (parts.isNotEmpty()) Section("Morning to overnight", Icons.Filled.WbTwilight, PaddingValues(10.dp)) { DayPartsRow(parts) }
         if (hours.isNotEmpty()) Section("Hour by hour", Icons.Filled.Schedule, PaddingValues(vertical = 8.dp)) {
             HourlyCurve(hours, zone, firstIsNow = false) { nav(Screen.Hour(it, zone)) }
         }

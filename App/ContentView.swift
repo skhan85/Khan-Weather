@@ -467,6 +467,7 @@ private struct ForecastList: View {
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                     NavigationLink {
                         DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
+                                      parts: forecast.dayParts(on: day),
                                       location: forecast.location, appDays: forecast.daily,
                                       normal: localNormals?.normal(for: day.date, timeZone: forecast.timeZone))
                     } label: {
