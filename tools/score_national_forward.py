@@ -5,7 +5,8 @@ airport observations: does any national service make the app's forecast better, 
 For every logged snapshot and airport:
   app      = the app's regional blend (Packages/WeatherCore/blend-regions.json, byDay weights by
              lead day) of the Open-Meteo models logged with it, plus DWD MOSMIX at the app's own
-             weight (ModelBlend.mosmixWeight) where the airport has a MOSMIX station
+             weight (ModelBlend.mosmixWeight) where the airport has a MOSMIX station, plus NOAA
+             LAMP/MOS at NoaaMos.bandWeights where logged (US airports, from 2026-12-12)
   +source  = (1 - w) * app + w * source, for w in WEIGHTS
 Same win rule as score_national.py: w is chosen on the region's other airports and scored on
 the airport left out; a source wins a day row only if that held-out score beats the app by at
@@ -24,6 +25,7 @@ from log_national import AIRPORTS, IDS, REGIONS, region_of  # noqa: E402
 
 TABLE = os.path.join(HERE, "..", "Packages", "WeatherCore", "blend-regions.json")
 MOSMIX_W = 0.12
+NOAA_BANDS = [(24, 0.35), (48, 0.30), (72, 0.25)]
 WEIGHTS = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
 SOURCES = ["nws", "metno", "metoffice", "mosmix"]
 DAYS = 6
@@ -117,6 +119,11 @@ def main():
             blend = val / tot
             mx = series.get("mosmix", {}).get(h)
             app = blend if mx is None else (1 - MOSMIX_W) * blend + MOSMIX_W * mx
+            nm = series.get("noaamos", {}).get(h)
+            nw = next((w for up, w in NOAA_BANDS if h - t <= up * 3600), 0)
+            if nm is not None and nw:
+                blend = (1 - nw) * blend + nw * nm
+                app = (1 - nw) * app + nw * nm
             for src in SOURCES:
                 v = series.get(src, {}).get(h)
                 if v is None:
