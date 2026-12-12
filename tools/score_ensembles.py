@@ -66,7 +66,10 @@ def main():
     first = datetime.fromtimestamp(min(s["fetched"] for s in snaps), timezone.utc) - timedelta(days=1)
     last = datetime.fromtimestamp(max(s["fetched"] for s in snaps), timezone.utc) + timedelta(days=6)
     last = min(last, datetime.now(timezone.utc))
-    truth = {k: wet_hours(k, first.date(), last.date()) for k in places}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        truth = dict(zip(places, ex.map(lambda k: wet_hours(k, first.date(), last.date()), places)))
+    print(f"reports at {sum(1 for v in truth.values() if v)} of {len(places)} airports", flush=True)
     rows = []     # (region, icao, lead, wet, {name: p})
     rows_full = []
     rows_day0 = {}
