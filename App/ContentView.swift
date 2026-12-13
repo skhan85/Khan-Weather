@@ -228,6 +228,11 @@ private struct ForecastList: View {
                                         observation: forecast.observation,
                                         shownTemperature: forecast.current.temperature)
         }
+        .task(id: "\(forecast.fetchedAt.timeIntervalSince1970)|\(forecast.nowcastEvidence?.reportTime?.timeIntervalSince1970 ?? 0)") {
+            // Next 2 hours scorecard, for where the user actually is (see RainScorecard).
+            guard !isSavedPlace, !usingFallbackLocation else { return }
+            RainScorecardStore.record(forecast)
+        }
         .fontDesign(.rounded)
         .onAppear {
             // CI screenshots: "-showReportSheet YES" opens the sheet.
