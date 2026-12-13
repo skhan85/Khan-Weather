@@ -83,4 +83,22 @@ class ParityCasesTest {
             assertEquals(row.str("band"), i?.let { DetailScale.bands(kind)[it].label }, "${kind.name} $v")
         }
     }
+
+    @Test fun monthSummary() {
+        val list = rows("monthSummary")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val trends = row.getValue("trends").jsonArray.map { it.jsonPrimitive.intOrNull!! }
+            assertEquals(row.str("summary"), MonthCalendar.summary(trends), "$trends")
+        }
+    }
+
+    @Test fun outdoorWellbeing() {
+        val list = rows("outdoorWellbeing")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val aqhi = row.num("aqhi"); val aqi = row.num("usAQI"); val uv = row.num("uvPeak")
+            assertEquals(row.str("headline"), OutdoorWellbeing.headline(aqhi, aqi, uv), "aqhi $aqhi aqi $aqi uv $uv")
+        }
+    }
 }

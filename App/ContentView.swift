@@ -465,15 +465,34 @@ private struct ForecastList: View {
                     .padding(.vertical, 2)
                 }
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                    if index == OpenMeteoProvider.blendDays {
+                        Label("Further out, so less certain", systemImage: "binoculars")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .padding(.top, 4)
+                    }
                     NavigationLink {
                         DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
-                                      location: forecast.location, appDays: forecast.daily,
+                                      parts: forecast.dayParts(on: day),
+                                      // The model comparison covers the blend's days only.
+                                      location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
+                                      appDays: forecast.daily,
                                       normal: localNormals?.normal(for: day.date, timeZone: forecast.timeZone))
                     } label: {
                         DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
                                  weekLow: weekLow, weekHigh: weekHigh,
                                  current: index == 0 ? forecast.current.temperature : nil,
                                  normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
+                            .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
+                    }
+                }
+                NavigationLink {
+                    MonthCalendarView(forecast: forecast, normals: localNormals)
+                } label: {
+                    Label {
+                        Text("Month at a glance").font(.subheadline.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "calendar").foregroundStyle(Brand.gold)
                     }
                 }
             } header: {
@@ -490,14 +509,25 @@ private struct ForecastList: View {
                 }
                 .glassRow()
         case .airQuality:
-            if showAirQuality, let airQuality, (airQuality.usAQI != nil || airQuality.aqhi != nil) {
-                Section {
-                    AirQualityView(air: airQuality)
-                } header: {
-                    SkySectionHeader(title: "Air quality", systemImage: "aqi.medium")
-                }
-                .glassRow()
+            outdoorWellbeingSection
+        }
+    }
+
+    /// Outdoor wellbeing: air quality and the sun together, shown when either is known.
+    @ViewBuilder private var outdoorWellbeingSection: some View {
+        let tz = forecast.timeZone
+        let rest = forecast.restOfTodayHours()
+        let uvNow = forecast.hour()?.uvIndex
+        let uvPeak = rest.compactMap(\.uvIndex).max()
+        let hasAir = airQuality?.usAQI != nil || airQuality?.aqhi != nil
+        if showAirQuality, hasAir || uvNow != nil || uvPeak != nil {
+            Section {
+                OutdoorWellbeingView(air: airQuality, uvNow: uvNow, uvPeak: uvPeak,
+                                     uvNote: DetailNotes.uv(hours: rest, hourText: { TimeText.hour($0, tz) }))
+            } header: {
+                SkySectionHeader(title: "Outdoor wellbeing", systemImage: "figure.walk")
             }
+            .glassRow()
         }
     }
 
@@ -521,7 +551,7 @@ private struct ForecastList: View {
     }
 }
 
-/// One day in the 10-day list: weekday, icon, chance and amount of rain or snow, and the low-to-high bar.
+/// One day in the 14-day list: weekday, icon, chance and amount of rain or snow, and the low-to-high bar.
 struct DailyRow: View {
     let day: DailyForecast
     let isToday: Bool
@@ -970,9 +1000,7 @@ struct TodayDetailsView: View {
             note: forecast.feelsLikeNote(hours: shown, hourText: { TimeText.hour($0, tz) }),
             spark: line { $0.feelsLike ?? $0.temperature })
         // The rest of today's hours, for when to wear sunscreen.
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = tz
-        let restOfToday = forecast.upcomingHours(count: 24).filter { calendar.isDate($0.time, inSameDayAs: Date()) }
+        let restOfToday = forecast.restOfTodayHours()
         // Wind with its gusts, and the gusts over the next 24 hours.
         if let wind = now.windSpeed ?? hour?.windSpeed {
             var text = WeatherFormat.wind(wind)

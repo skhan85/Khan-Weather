@@ -13,11 +13,14 @@ public struct OpenMeteoProvider: ForecastProvider {
 
     private let baseURL: URL
     private let forecastDays: Int
+    /// Days of the multi-model blend. Several of the blend's models stop around day 10, so days
+    /// 11 to 14 are Open-Meteo's own forecast, shown as less certain.
+    public static let blendDays = 10
     private let loader: DataLoader
 
     public init(
         baseURL: URL = URL(string: "https://api.open-meteo.com/v1/forecast")!,
-        forecastDays: Int = 10,
+        forecastDays: Int = 14,
         loader: @escaping DataLoader = { try await URLSession.shared.data(for: $0) }
     ) {
         self.baseURL = baseURL
@@ -128,7 +131,7 @@ public struct OpenMeteoProvider: ForecastProvider {
             URLQueryItem(name: "models", value: region.models.map(\.rawValue).joined(separator: ",")),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "timeformat", value: "unixtime"),
-            URLQueryItem(name: "forecast_days", value: String(forecastDays)),
+            URLQueryItem(name: "forecast_days", value: String(min(forecastDays, Self.blendDays))),
         ]
         return components.url!
     }

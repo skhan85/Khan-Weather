@@ -604,5 +604,118 @@
       "value": 60,
       "band": "Violent"
     }
+  ],
+  "monthSummary": [
+    {
+      "trends": [],
+      "summary": null
+    },
+    {
+      "trends": [
+        0,
+        0,
+        0
+      ],
+      "summary": "Every forecast day this month looks about usual."
+    },
+    {
+      "trends": [
+        1,
+        0,
+        1,
+        1
+      ],
+      "summary": "3 forecast days warmer than usual, none colder."
+    },
+    {
+      "trends": [
+        -1,
+        0
+      ],
+      "summary": "1 forecast day colder than usual, none warmer."
+    },
+    {
+      "trends": [
+        1,
+        -1,
+        -1,
+        0
+      ],
+      "summary": "1 forecast day warmer than usual and 2 colder."
+    }
+  ],
+  "outdoorWellbeing": [
+    {
+      "aqhi": null,
+      "usAQI": null,
+      "uvPeak": null,
+      "headline": null
+    },
+    {
+      "aqhi": 2,
+      "usAQI": null,
+      "uvPeak": 1,
+      "headline": "A good day to be outside."
+    },
+    {
+      "aqhi": null,
+      "usAQI": 30,
+      "uvPeak": 4,
+      "headline": "Fine outside, with sunscreen at midday."
+    },
+    {
+      "aqhi": 5,
+      "usAQI": null,
+      "uvPeak": 1,
+      "headline": "Fine outside. Take it easier if air pollution bothers you."
+    },
+    {
+      "aqhi": 4,
+      "usAQI": null,
+      "uvPeak": 4,
+      "headline": "Fine outside, with sunscreen. Take it easier if air pollution bothers you."
+    },
+    {
+      "aqhi": null,
+      "usAQI": null,
+      "uvPeak": 7,
+      "headline": "Strong sun. Cover up and find shade at midday."
+    },
+    {
+      "aqhi": null,
+      "usAQI": 120,
+      "uvPeak": 2,
+      "headline": "Poor air. Cut back on hard exercise outside."
+    },
+    {
+      "aqhi": 8,
+      "usAQI": null,
+      "uvPeak": 6.5,
+      "headline": "Poor air and strong sun. Take it easy outside."
+    },
+    {
+      "aqhi": null,
+      "usAQI": null,
+      "uvPeak": 9,
+      "headline": "Very strong sun. Limit time outside at midday."
+    },
+    {
+      "aqhi": 11,
+      "usAQI": null,
+      "uvPeak": 5,
+      "headline": "Very poor air. Avoid hard exercise outside."
+    },
+    {
+      "aqhi": null,
+      "usAQI": 180,
+      "uvPeak": 9,
+      "headline": "Poor air and strong sun. Stay in when you can."
+    },
+    {
+      "aqhi": 3,
+      "usAQI": 200,
+      "uvPeak": null,
+      "headline": "A good day to be outside."
+    }
   ]
 }

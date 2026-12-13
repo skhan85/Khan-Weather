@@ -12,7 +12,7 @@ import kotlin.math.min
  */
 class OpenMeteoProvider(
     private val baseURL: String = "https://api.open-meteo.com/v1/forecast",
-    private val forecastDays: Int = 10,
+    private val forecastDays: Int = 14,
     private val loader: HttpLoader = defaultLoader,
 ) {
     val name = "Open-Meteo"
@@ -94,7 +94,7 @@ class OpenMeteoProvider(
             "hourly" to "temperature_2m,apparent_temperature,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,dew_point_2m" +
                 ",cloud_cover",
             "models" to region.models.joinToString(",") { it.raw },
-            "timezone" to "auto", "timeformat" to "unixtime", "forecast_days" to forecastDays.toString())
+            "timezone" to "auto", "timeformat" to "unixtime", "forecast_days" to minOf(forecastDays, BLEND_DAYS).toString())
     }
 
     fun url(coordinate: Coordinate): String {
@@ -143,6 +143,8 @@ class OpenMeteoProvider(
     }
 
     companion object {
+        /** Days of the multi-model blend. Several of its models stop around day 10, so days 11 to 14 are Open-Meteo's own forecast, shown as less certain. */
+        const val BLEND_DAYS = 10
         /** North America, where the high-resolution Canadian and US models cover the spot. */
         /** Whether the spot's region uses the blend (it scored better than best match there). */
         fun usesBlend(c: Coordinate): Boolean = BlendRegion.at(c).useBlend

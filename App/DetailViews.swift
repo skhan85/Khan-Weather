@@ -175,6 +175,8 @@ struct DayDetailView: View {
     let day: DailyForecast
     let hours: [HourlyForecast]
     let timeZone: TimeZone
+    /// Morning, afternoon, evening and the overnight after (`Forecast.dayParts(on:)`).
+    var parts: [DayPart] = []
     var location: Coordinate?
     /// All the app's calendar-day rows (`Forecast.daily`), passed on to the model comparison.
     var appDays: [DailyForecast] = []
@@ -193,6 +195,14 @@ struct DayDetailView: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
             .listRowBackground(Color.clear)
+            if !parts.isEmpty {
+                Section {
+                    DayPartsView(parts: parts)
+                } header: {
+                    SkySectionHeader(title: "Morning to overnight", systemImage: "sun.and.horizon")
+                }
+                .glassRow()
+            }
             if !hours.isEmpty {
                 Section {
                     HourlyCurve(hours: hours, timeZone: timeZone, firstIsNow: false)

@@ -324,6 +324,14 @@ public struct Forecast: Equatable, Codable, Sendable {
         Array(hourly.filter { $0.time.addingTimeInterval(3600) > date }.prefix(count))
     }
 
+    /// The hours left today in the forecast's time zone, from the current one (for when to wear
+    /// sunscreen and today's UV peak).
+    public func restOfTodayHours(from date: Date = Date()) -> [HourlyForecast] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return upcomingHours(from: date, count: 24).filter { calendar.isDate($0.time, inSameDayAs: date) }
+    }
+
     /// The next hours, with the first one showing current conditions (the same numbers as the
     /// "now" card, which may come from a nearby station) instead of the forecast for that hour.
     /// Smoothing runs over at least 48 hours before trimming so every caller (19, 24, 30, 48h)

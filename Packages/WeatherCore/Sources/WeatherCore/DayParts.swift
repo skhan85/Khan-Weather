@@ -64,17 +64,46 @@ public extension Forecast {
             // The current part counts from the hour we're in (shown as "now").
             let inPart = hours.filter { $0.time.addingTimeInterval(3600) > start && $0.time < end }
             guard !inPart.isEmpty else { continue }
-            let pick = kind.showsHigh
-                ? inPart.max { $0.temperature < $1.temperature }!
-                : inPart.min { $0.temperature < $1.temperature }!
-            let wettest = inPart.max { ($0.precipitationProbability ?? 0) < ($1.precipitationProbability ?? 0) }!
-            let chance = inPart.compactMap(\.precipitationProbability).max()
-            out.append(DayPart(kind: kind, start: start, temperature: pick.temperature, feelsLike: pick.feelsLike,
-                               precipitationProbability: chance, precipitationKind: wettest.precipitationKind,
-                               condition: Self.partCondition(inPart),
-                               isDay: inPart.filter(\.isDay).count * 2 >= inPart.count))
+            out.append(Self.part(kind, start: start, hours: inPart))
         }
         return out
+    }
+
+    /// Morning, afternoon, evening and the overnight after it for one day of the daily list, for
+    /// that day's page. Built from the same hours as the page's hourly curve (`displayHours`), so
+    /// the numbers match. A part needs at least three hours of forecast; past the end of the
+    /// hourly data it is left out.
+    func dayParts(on day: DailyForecast, at date: Date = Date()) -> [DayPart] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let startOfDay = calendar.startOfDay(for: day.date)
+        var hours = displayHours(on: day, at: date)
+        if let i = daily.firstIndex(where: { calendar.isDate($0.date, inSameDayAs: day.date) }), i + 1 < daily.count {
+            hours += displayHours(on: daily[i + 1], at: date)
+        }
+        var out: [DayPart] = []
+        for index in 1...4 {
+            guard let kind = DayPart.Kind(rawValue: index % 4),
+                  let start = calendar.date(byAdding: .hour, value: index * 6, to: startOfDay),
+                  let end = calendar.date(byAdding: .hour, value: 6, to: start) else { continue }
+            let inPart = hours.filter { $0.time >= start && $0.time < end }
+            guard inPart.count >= 3 else { continue }
+            out.append(Self.part(kind, start: start, hours: inPart))
+        }
+        return out
+    }
+
+    /// One part from its hours: the warmest (day) or coldest (night) hour, the highest chance.
+    static func part(_ kind: DayPart.Kind, start: Date, hours inPart: [HourlyForecast]) -> DayPart {
+        let pick = kind.showsHigh
+            ? inPart.max { $0.temperature < $1.temperature }!
+            : inPart.min { $0.temperature < $1.temperature }!
+        let wettest = inPart.max { ($0.precipitationProbability ?? 0) < ($1.precipitationProbability ?? 0) }!
+        let chance = inPart.compactMap(\.precipitationProbability).max()
+        return DayPart(kind: kind, start: start, temperature: pick.temperature, feelsLike: pick.feelsLike,
+                       precipitationProbability: chance, precipitationKind: wettest.precipitationKind,
+                       condition: partCondition(inPart),
+                       isDay: inPart.filter(\.isDay).count * 2 >= inPart.count)
     }
 
     /// Rain or snow when it's likely in the part (or falls in at least two hours); otherwise the
