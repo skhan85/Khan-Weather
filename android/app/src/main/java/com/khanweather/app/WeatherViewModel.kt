@@ -53,9 +53,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     /** Bumped when a report changes, so the Now card's report row redraws. */
     var reportVersion by mutableStateOf(0); private set
 
+    /** The forecast on screen is for where the phone actually is, so the rain scorecard notes it. */
+    private var scoreHere = false
+
     private fun show(f: Forecast) {
         unreported = f
-        state = LoadState.Loaded(f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports)))
+        val shown = f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports))
+        state = LoadState.Loaded(shown)
+        if (scoreHere) runCatching { RainScorecardStore.record(shown) }
     }
 
     /** This phone's report the Now card is showing, if any. */
@@ -121,6 +126,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         ModelBlend.loadCachedState(context.cacheDir)
         generation += 1
         val gen = generation
+        scoreHere = false
         val key = place?.id
         var showingStaleDiskCache = false
         if (lastPlaceKey != key) {
@@ -164,6 +170,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         val fallbackName = if (usingFallbackLocation) "Toronto" else null
+        scoreHere = place == null && !usingFallbackLocation
         if (place == null) {
             reportSpot = target
             val demo = Prefs.prefs.getString("demoReport", null)?.let { n -> ReportKind.values().firstOrNull { it.name == n } }
