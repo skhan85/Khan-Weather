@@ -330,8 +330,11 @@ struct WeatherTimelineProvider: AppIntentTimelineProvider {
         }
         let alertTitle = await active?.first?.title
         do {
-            let obs = await observed
-            if let obs { WidgetObservationMemory.remember(obs, near: coordinate) }
+            // The app's last reading stands in when this refresh's own station fetch fails or runs
+            // out of time, or is older than what the app just showed, so the widget's "now" matches.
+            let ownObs = await observed
+            if let ownObs { WidgetObservationMemory.remember(ownObs, near: coordinate) }
+            let obs = NotificationShare.newer(ownObs, await NotificationShare.appReading(near: coordinate))
             // Same order as the app: the station reading re-weights the blend only when it's local.
             let base = try await provider.forecast(
                 for: coordinate,
