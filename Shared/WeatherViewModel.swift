@@ -366,6 +366,14 @@ final class WeatherViewModel: ObservableObject {
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
         // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
         var observationSettled = earlyObs != nil
+        // Both radar answers in (or timed out) with nothing from either: Next 2 hours says so.
+        let radarCovered = ECCCRadarProvider.covers(target)
+        var radarCheckDone = false
+        var relayDone = false
+        func radarNoReading() -> Bool {
+            Forecast.radarGaveNoReading(covered: radarCovered, checkDone: radarCheckDone, relayDone: relayDone,
+                                        check: currentRadar, relayHasFrames: !(currentBundle?.nowcast?.slots.isEmpty ?? true))
+        }
         func recomputeAndShow() {
             let radarNow = observationSettled ? currentRadar : nil
             let composed = currentBase
@@ -375,6 +383,7 @@ final class WeatherViewModel: ObservableObject {
                 .applying(currentObs)
                 .applyingRadar(radarNow)
                 .applyingRadarNowcast(currentBundle?.nowcast, radarNow: radarNow)
+                .markingRadarNoReading(radarNoReading())
                 .calibratingEnsemblePop()
                 .agreeingNowWithNowcast()
                 .applyingSatelliteSky(observationSettled ? currentSatellite : nil)
@@ -423,9 +432,12 @@ final class WeatherViewModel: ObservableObject {
                     }
                     if observed != nil || currentRadar != nil || currentSatellite != nil { recomputeAndShow() }
                 case .bundle(let bundle):
+                    relayDone = true
                     if let bundle {
                         if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
                         currentBundle = bundle
+                        recomputeAndShow()
+                    } else if radarNoReading() {
                         recomputeAndShow()
                     }
                 case .noaaMos(let mos):
@@ -443,8 +455,11 @@ final class WeatherViewModel: ObservableObject {
                     let reused = self.lastRadar[spot].flatMap {
                         Date().timeIntervalSince($0.time) < Self.radarReuseSeconds ? $0 : nil
                     }
+                    radarCheckDone = true
                     if let radar = fresh ?? reused {
                         currentRadar = radar
+                        recomputeAndShow()
+                    } else if radarNoReading() {
                         recomputeAndShow()
                     }
                 case .satellite(let sky):
@@ -518,7 +533,11 @@ final class WeatherViewModel: ObservableObject {
             let radarNow = await radar ?? nil
             let bundle = await bundleTask.value
             let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
-                .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
+                .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow)
+                .markingRadarNoReading(Forecast.radarGaveNoReading(covered: ECCCRadarProvider.covers(target), checkDone: true,
+                                                                   relayDone: true, check: radarNow,
+                                                                   relayHasFrames: !(bundle?.nowcast?.slots.isEmpty ?? true)))
+                .calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingSatelliteSky(await satellite)
                 .applyingReports(bundle?.reports ?? [])
                 .applyingObservedHigh(await observedHigh)

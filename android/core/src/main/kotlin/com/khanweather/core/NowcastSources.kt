@@ -18,6 +18,11 @@ data class NowcastEvidence(
     val reportTime: Epoch? = null,
     val reportMine: Boolean? = null,
     val reportWet: Boolean? = null,
+    /**
+     * The radar was asked for this spot and nothing came back: no checked reading over the spot and no
+     * extrapolation from the relay. Next 2 hours then shows a "No reading" Radar box. Same as iOS.
+     */
+    val radarNoReading: Boolean? = null,
 ) {
     companion object {
         /** Lightest echo (mm/h, or cm/h of snow) that counts on the chip. */
@@ -55,6 +60,22 @@ fun Forecast.dryHeadline(now: Epoch = nowEpoch()): String? {
     if (minutes >= 115) return "Dry for at least the next 2 hours"
     return "Dry for the next ${Nowcast.duration(maxOf(5, minutes / 5 * 5))}"
 }
+
+/**
+ * Notes that the radar was asked for this spot and gave nothing back. Call after `applyingRadarNowcast`,
+ * once both the radar check and the relay have answered or timed out. Same as iOS `markingRadarNoReading`.
+ */
+fun Forecast.markingRadarNoReading(noReading: Boolean): Forecast {
+    if (!noReading) return this
+    return copy(nowcastEvidence = (nowcastEvidence ?: NowcastEvidence()).copy(radarNoReading = true))
+}
+
+/**
+ * True when the radar covers the spot, both radar answers are in (or timed out), and neither gave
+ * anything: no checked reading and no relay extrapolation with frames. Same as iOS `radarGaveNoReading`.
+ */
+fun radarGaveNoReading(covered: Boolean, checkDone: Boolean, relayDone: Boolean, check: RadarNow?, relayHasFrames: Boolean): Boolean =
+    covered && checkDone && relayDone && check == null && !relayHasFrames
 
 /** "ECCC radar", "MET Norway radar", "Radar motion". */
 fun radarName(source: String): String = when {
@@ -101,6 +122,8 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
         firstEcho != null && firstEcho < end ->
             add("Radar", whenText(maxOf(firstEcho, now + 6 * 60), noun(firstEcho)), radarSource?.let { radarName(it) }, true)
         radarSource != null -> add("Radar", "Dry", radarName(radarSource), false)
+        // Grey, like a box that disagrees: it says nothing either way.
+        ev?.radarNoReading == true -> chips.add(NowcastChip("Radar", "No reading", "Radar didn't answer", wet = false, agrees = false))
     }
 
     if (ev != null) {
