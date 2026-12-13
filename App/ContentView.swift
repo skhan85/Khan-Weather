@@ -195,8 +195,6 @@ private struct ForecastList: View {
     /// Daily rows as displayed: today's low is tonight's low, the same on every screen and the widget.
     private var days: [DailyForecast] { forecast.displayDaily() }
     private var todayDisplay: DailyForecast? { forecast.displayDay() }
-    private var weekLow: Double { days.map(\.low).min() ?? 0 }
-    private var weekHigh: Double { days.map(\.high).max() ?? 0 }
     /// Normals for this spot only (never the previous place's).
     private var localNormals: ClimateNormals? {
         guard let normals, normals.covers(forecast.location) else { return nil }
@@ -455,50 +453,7 @@ private struct ForecastList: View {
             }
             .glassRow()
         case .daily:
-            Section {
-                if let week = WeekOutlook.text(days, timeZone: forecast.timeZone) {
-                    Label {
-                        Text(week).font(.subheadline.weight(.semibold))
-                    } icon: {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward").foregroundStyle(Brand.gold)
-                    }
-                    .padding(.vertical, 2)
-                }
-                ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                    if index == OpenMeteoProvider.blendDays {
-                        Label("Further out, so less certain", systemImage: "binoculars")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
-                            .padding(.top, 4)
-                    }
-                    NavigationLink {
-                        DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
-                                      parts: forecast.dayParts(on: day),
-                                      // The model comparison covers the blend's days only.
-                                      location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
-                                      appDays: forecast.daily,
-                                      normal: localNormals?.normal(for: day.date, timeZone: forecast.timeZone))
-                    } label: {
-                        DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
-                                 weekLow: weekLow, weekHigh: weekHigh,
-                                 current: index == 0 ? forecast.current.temperature : nil,
-                                 normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
-                            .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
-                    }
-                }
-                NavigationLink {
-                    MonthCalendarView(forecast: forecast, normals: localNormals)
-                } label: {
-                    Label {
-                        Text("Month at a glance").font(.subheadline.weight(.semibold))
-                    } icon: {
-                        Image(systemName: "calendar").foregroundStyle(Brand.gold)
-                    }
-                }
-            } header: {
-                SkySectionHeader(title: "\(forecast.daily.count)-day forecast", systemImage: "calendar")
-            }
-            .glassRow()
+            dailySection
         case .radar:
             radarSection
         case .details:
@@ -511,6 +466,54 @@ private struct ForecastList: View {
         case .airQuality:
             outdoorWellbeingSection
         }
+    }
+
+    /// The daily list. The days and their range are worked out once per redraw (each costs a pass
+    /// over every hour), and each day's page is built only when it opens.
+    @ViewBuilder private var dailySection: some View {
+        let tz = forecast.timeZone
+        let days = self.days
+        let weekLow = days.map(\.low).min() ?? 0
+        let weekHigh = days.map(\.high).max() ?? 0
+        Section {
+            if let week = WeekOutlook.text(days, timeZone: tz) {
+                Label {
+                    Text(week).font(.subheadline.weight(.semibold))
+                } icon: {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward").foregroundStyle(Brand.gold)
+                }
+                .padding(.vertical, 2)
+            }
+            ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                if index == OpenMeteoProvider.blendDays {
+                    Label("Further out, so less certain", systemImage: "binoculars")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.top, 4)
+                }
+                NavigationLink {
+                    DayDetailDestination(forecast: forecast, day: day, index: index, normals: localNormals)
+                } label: {
+                    DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
+                             weekLow: weekLow, weekHigh: weekHigh,
+                             current: index == 0 ? forecast.current.temperature : nil,
+                             normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
+                        .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
+                }
+            }
+            NavigationLink {
+                MonthCalendarView(forecast: forecast, normals: localNormals)
+            } label: {
+                Label {
+                    Text("Month at a glance").font(.subheadline.weight(.semibold))
+                } icon: {
+                    Image(systemName: "calendar").foregroundStyle(Brand.gold)
+                }
+            }
+        } header: {
+            SkySectionHeader(title: "\(forecast.daily.count)-day forecast", systemImage: "calendar")
+        }
+        .glassRow()
     }
 
     /// Outdoor wellbeing: air quality and the sun together, shown when either is known.
@@ -1241,5 +1244,23 @@ struct ReportSheet: View {
             .navigationTitle("Report Weather Condition")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+/// A day's page, built only when it opens: its hours and parts each take a pass over the forecast,
+/// too slow to do for all 14 rows on every redraw of the main screen.
+private struct DayDetailDestination: View {
+    let forecast: Forecast
+    let day: DailyForecast
+    let index: Int
+    let normals: ClimateNormals?
+
+    var body: some View {
+        DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
+                      parts: forecast.dayParts(on: day),
+                      // The model comparison covers the blend's days only.
+                      location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
+                      appDays: forecast.daily,
+                      normal: normals?.normal(for: day.date, timeZone: forecast.timeZone))
     }
 }
