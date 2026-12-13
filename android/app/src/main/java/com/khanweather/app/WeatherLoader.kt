@@ -768,6 +768,8 @@ object WeatherLoader {
             .applying(observed)
             .applyingRadar(radar)
             .applyingRadarNowcast(b?.nowcast, radar)
+            .markingRadarNoReading(radarGaveNoReading(ECCCRadarProvider.covers(target), checkDone = true, relayDone = true,
+                check = radar, relayHasFrames = !b?.nowcast?.slots.isNullOrEmpty()))
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
             .applyingSatelliteSky(satelliteTask.await())

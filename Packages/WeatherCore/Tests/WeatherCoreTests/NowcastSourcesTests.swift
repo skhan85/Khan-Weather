@@ -69,6 +69,34 @@ final class NowcastSourcesTests: XCTestCase {
         for chip in chips { XCTAssertEqual(chip.agrees, chip.wet == headlineWet) }
     }
 
+    /// 13 Dec, 7:18 am in Milton: neither the radar check nor the relay answered, and the card said
+    /// "Dry for at least the next 2 hours" with no Radar box. Now a grey "No reading" box says so.
+    func testRadarNoReadingChip() {
+        var f = forecast(Array(repeating: 0, count: 8)).applyingRadarNowcast(nil, now: start)
+        XCTAssertFalse(f.nowcastChips(at: start).contains { $0.source == .radar }, "no box before both answers are in")
+        let missing = Forecast.radarGaveNoReading(covered: true, checkDone: true, relayDone: true, check: nil, relayHasFrames: false)
+        XCTAssertTrue(missing)
+        f = f.markingRadarNoReading(missing)
+        let chips = f.nowcastChips(at: start)
+        XCTAssertEqual(chips.first?.source, .radar)
+        XCTAssertEqual(chips.first?.value, "No reading")
+        XCTAssertEqual(chips.first?.detail, "Radar didn't answer")
+        XCTAssertEqual(chips.first?.agrees, false, "grey: it doesn't back the dry headline")
+        XCTAssertEqual(f.dryHeadline(at: start), "Dry for at least the next 2 hours", "the headline itself is unchanged")
+    }
+
+    func testRadarNoReadingOnlyWhenBothRadarsGaveNothing() {
+        let reading = RadarNow(rainMmPerHour: 0, snowCmPerHour: 0, time: start)
+        XCTAssertFalse(Forecast.radarGaveNoReading(covered: false, checkDone: true, relayDone: true, check: nil, relayHasFrames: false), "outside radar cover")
+        XCTAssertFalse(Forecast.radarGaveNoReading(covered: true, checkDone: false, relayDone: true, check: nil, relayHasFrames: false), "check still loading")
+        XCTAssertFalse(Forecast.radarGaveNoReading(covered: true, checkDone: true, relayDone: false, check: nil, relayHasFrames: false), "relay still loading")
+        XCTAssertFalse(Forecast.radarGaveNoReading(covered: true, checkDone: true, relayDone: true, check: reading, relayHasFrames: false), "the check read dry")
+        XCTAssertFalse(Forecast.radarGaveNoReading(covered: true, checkDone: true, relayDone: true, check: nil, relayHasFrames: true), "the relay answered")
+        // A relay answer still wins the box: "Dry · ECCC radar".
+        let f = forecast(Array(repeating: 0, count: 8)).applyingRadarNowcast(relay([]), now: start).markingRadarNoReading(true)
+        XCTAssertEqual(f.nowcastChips(at: start).first { $0.source == .radar }?.value, "Dry")
+    }
+
     func testStationChipNamesDrizzle() {
         var f = forecast(Array(repeating: 0, count: 8))
         var obs = Observation(stationName: "Milton", observedAt: start, temperature: 5, distanceKm: 2)

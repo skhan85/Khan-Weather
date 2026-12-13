@@ -241,6 +241,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
         // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
         var observationSettled = earlyObs != null
+        // Both radar answers in (or timed out) with nothing from either: Next 2 hours says so.
+        val radarCovered = ECCCRadarProvider.covers(target)
+        var radarCheckDone = false
+        var relayDone = false
+        fun radarNoReading(): Boolean = radarGaveNoReading(radarCovered, radarCheckDone, relayDone, currentRadar,
+            relayHasFrames = !currentBundle?.nowcast?.slots.isNullOrEmpty())
         fun recomputeAndShow() {
             val radarNow = if (observationSettled) currentRadar else null
             val composed = with(WeatherLoader) {
@@ -251,6 +257,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     .applying(currentObs)
                     .applyingRadar(radarNow)
                     .applyingRadarNowcast(currentBundle?.nowcast, radarNow)
+                    .markingRadarNoReading(radarNoReading())
                     .calibratingEnsemblePop()
                     .agreeingNowWithNowcast()
                     .applyingSatelliteSky(if (observationSettled) currentSatellite else null)
@@ -282,10 +289,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 val b = bundleTask.await()
-                if (gen == generation && b != null) {
-                    b.reports?.let { relayReports = it }
-                    currentBundle = b
-                    recomputeAndShow()
+                if (gen == generation) {
+                    relayDone = true
+                    if (b != null) {
+                        b.reports?.let { relayReports = it }
+                        currentBundle = b
+                        recomputeAndShow()
+                    } else if (radarNoReading()) {
+                        recomputeAndShow()
+                    }
                 }
             }
             launch {
@@ -304,9 +316,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 val r = radarTask.await()
-                if (gen == generation && r != null) {
-                    currentRadar = r
-                    recomputeAndShow()
+                if (gen == generation) {
+                    radarCheckDone = true
+                    if (r != null) {
+                        currentRadar = r
+                        recomputeAndShow()
+                    } else if (radarNoReading()) {
+                        recomputeAndShow()
+                    }
                 }
             }
             launch {
