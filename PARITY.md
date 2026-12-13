@@ -42,7 +42,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Morning briefing at 7:30 AM | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | Same text from `MorningBriefing` |
 | Rain & storm frequency (1 h or 3 h cooldown) | `App/AlertNotifier.swift` | `android/app/src/main/java/com/khanweather/app/Prefs.kt` | Same |
 | Rain countdown on the lock screen | `App/RainLiveActivity.swift` | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | iPhone: Live Activity, with its own Apple Watch Smart Stack layout on iOS 18+ (`Widget/RainCountdownLiveActivity.swift`, no watch app needed). Android: ongoing notification with a running timer. Both from `RainCountdown` |
-| Home screen widgets: small, medium, large | `Shared/WidgetViews.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | Same content. iPhone has one widget in three sizes; Android has three widgets |
+| Home screen widgets: small, medium, large | `Shared/WidgetViews.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | Same content. iPhone has one widget in three sizes; Android has three widgets. Android widgets draw the app's saved forecast; the iPhone widget fetches its own (no shared storage without a paid Apple ID) and takes the app's latest station reading through `NotificationShare` when its own is missing or older, so both show the same "now" |
 | Widget settings | `Widget/KhanWeatherWidget.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | iPhone widgets have their own settings; Android widgets follow the app's |
 
 ## Only on one platform, on purpose

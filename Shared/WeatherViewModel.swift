@@ -458,7 +458,11 @@ final class WeatherViewModel: ObservableObject {
         guard gen == generation, case .loaded(let shown) = state else { return }
         cache[key] = Snapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality, at: Date())
         #if canImport(WidgetKit)
-        if place == nil { WidgetCenter.shared.reloadAllTimelines() }
+        if place == nil {
+            // Hand the widget the reading on screen first, so its refresh shows the same "now".
+            if let currentObs { NotificationShare.publishReading(currentObs, at: target) }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
         let diskSnap = DiskSnapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality)
         Task.detached(priority: .utility) { Self.saveDiskCache(diskSnap, for: key) }
