@@ -219,15 +219,49 @@ data class ModelDay(
     val snowCm: Double?,
 )
 
+/**
+ * The last comparison for each spot, kept for half an hour, so opening the 10-day grid after
+ * Compare models (or either screen after the accuracy tracker's daily check) shows at once instead
+ * of asking Open-Meteo again. The same in WeatherCore (ModelDayCache).
+ */
+class ModelDayCache {
+    private val entries = HashMap<String, Pair<Epoch, List<ModelDay>>>()
+
+    @Synchronized fun days(key: String, now: Epoch): List<ModelDay>? {
+        val (at, days) = entries[key] ?: return null
+        return if (now - at < MAX_AGE) days else null
+    }
+
+    @Synchronized fun store(days: List<ModelDay>, key: String, now: Epoch) {
+        if (days.isNotEmpty()) entries[key] = now to days
+    }
+
+    companion object {
+        const val MAX_AGE = 30 * 60.0
+        val shared = ModelDayCache()
+        fun key(c: Coordinate, forecastDays: Int) = fmt("%.2f,%.2f,%d", c.latitude, c.longitude, forecastDays)
+    }
+}
+
 /** The same days from several weather models, side by side. */
-class ModelComparisonProvider(private val loader: HttpLoader = defaultLoader) {
+class ModelComparisonProvider(
+    private val loader: HttpLoader = defaultLoader,
+    private val cache: ModelDayCache = ModelDayCache.shared,
+    private val now: () -> Epoch = { nowEpoch() },
+) {
     private val core = listOf(WeatherModel.bestMatch, WeatherModel.canada, WeatherModel.us, WeatherModel.europe, WeatherModel.germany)
 
-    suspend fun days(coordinate: Coordinate, forecastDays: Int = 10): List<ModelDay> = try {
-        days(coordinate, WeatherModel.requested(coordinate), forecastDays)
-    } catch (e: Exception) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
-        days(coordinate, core, forecastDays)
+    suspend fun days(coordinate: Coordinate, forecastDays: Int = 10): List<ModelDay> {
+        val key = ModelDayCache.key(coordinate, forecastDays)
+        cache.days(key, now())?.let { return it }
+        val days = try {
+            days(coordinate, WeatherModel.requested(coordinate), forecastDays)
+        } catch (e: Exception) {
+            if (!modelWasRefused(e)) throw e
+            days(coordinate, core, forecastDays)
+        }
+        cache.store(days, key, now())
+        return days
     }
 
     private suspend fun days(coordinate: Coordinate, models: List<WeatherModel>, forecastDays: Int): List<ModelDay> {
@@ -240,6 +274,31 @@ class ModelComparisonProvider(private val loader: HttpLoader = defaultLoader) {
     }
 
     companion object {
+        /**
+         * Only a refusal of the request itself (a model Open-Meteo won't serve at this spot) is worth
+         * asking again with fewer models. A timeout, a dropped connection, a rate limit (429) or a
+         * server error would fail the same way and only double the wait.
+         */
+        fun modelWasRefused(e: Throwable): Boolean = e is HttpStatusException && e.code in 400..499 && e.code != 429
+
+        /** Shown when Open-Meteo answered but had nothing for the day. */
+        const val NO_MODELS_REASON = "Open-Meteo sent no models for this day."
+
+        /** Why the comparison couldn't load, in plain words for the screen. Same text on iPhone. */
+        fun failureReason(e: Throwable): String = when (e) {
+            is HttpStatusException -> when {
+                e.code == 429 -> "Open-Meteo is limiting requests from your network right now (error 429). Try again in a minute."
+                e.code >= 500 -> "Open-Meteo, the model service, had a problem (error ${e.code}). Try again in a minute."
+                else -> "Open-Meteo turned the request away (error ${e.code})."
+            }
+            is ForecastException -> "Open-Meteo's answer was missing the daily forecast."
+            is java.net.SocketTimeoutException -> "Open-Meteo, the model service, didn't answer in time. Try again in a minute."
+            is java.net.UnknownHostException ->
+                "Your phone couldn't look up Open-Meteo's address. A DNS filter or a network problem may be blocking it."
+            is java.io.IOException -> "Your phone couldn't reach Open-Meteo, the model service. Check your connection and try again."
+            else -> "The models couldn't load: ${e.message ?: e::class.simpleName}"
+        }
+
         fun parse(data: ByteArray, models: List<WeatherModel> = WeatherModel.requested, region: BlendRegion = BlendRegion.home): List<ModelDay> {
             val daily = parseJson(data)["daily"].obj ?: throw ForecastException("missing daily")
             val times = daily["time"].doubles()

@@ -11,6 +11,8 @@ struct ModelGridView: View {
 
     @State private var days: [ModelDay] = []
     @State private var loading = true
+    /// Why the models didn't load, shown in place of the grid.
+    @State private var failure: String?
 
     private let nameWidth: CGFloat = 112
     private let cellWidth: CGFloat = 58
@@ -28,8 +30,15 @@ struct ModelGridView: View {
             if loading {
                 ProgressView("Asking each model…").tint(.white)
             } else if days.isEmpty {
-                ContentUnavailableView("Couldn't load the models", systemImage: "exclamationmark.triangle",
-                                       description: Text("Check your connection and try again."))
+                ContentUnavailableView {
+                    Label("Couldn't load the models", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(failure ?? ModelComparisonProvider.noModelsReason)
+                } actions: {
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
             } else {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -121,9 +130,16 @@ struct ModelGridView: View {
     }
 
     private func load() async {
-        defer { loading = false }
-        let all = (try? await ModelComparisonProvider().days(at: location)) ?? []
-        days = ModelComparisonProvider.showingApp(all, appDays: appDays,
-                                                  used: WeatherModel.usedForTemperatures(at: location), timeZone: timeZone)
+        loading = true
+        failure = nil
+        do {
+            let all = try await ModelComparisonProvider().days(at: location)
+            days = ModelComparisonProvider.showingApp(all, appDays: appDays,
+                                                      used: WeatherModel.usedForTemperatures(at: location), timeZone: timeZone)
+        } catch {
+            if Task.isCancelled { return }
+            failure = ModelComparisonProvider.failureReason(error)
+        }
+        loading = false
     }
 }
