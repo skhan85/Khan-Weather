@@ -16,6 +16,9 @@ public struct NowcastEvidence: Codable, Equatable, Sendable {
     public var reportTime: Date?
     public var reportMine: Bool?
     public var reportWet: Bool?
+    /// What the relay's second look at a "that's wrong" report found, for the Now card
+    /// (`ReportCheck.line`). Only for this phone's own report.
+    public var reportCheck: String?
     /// The radar was asked for this spot and nothing came back: no checked reading over the spot
     /// and no extrapolation from the relay. Next 2 hours then shows a "No reading" Radar box, so a
     /// "Dry" headline doesn't look like the radar agreed. 13 Dec, 7:18 am in Milton: neither radar

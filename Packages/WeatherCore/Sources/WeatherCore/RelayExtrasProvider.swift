@@ -644,13 +644,6 @@ public struct RelayExtrasProvider: Sendable {
             let diurnal_bias_3h: [Double]?
             let elevation: Double?
         }
-        struct ReportWire: Decodable {
-            let id: String
-            let kind: String
-            let t: Double
-            let lat: Double
-            let lon: Double
-        }
         struct ReportsWire: Decodable { let reports: [ReportWire] }
         /// Holds any JSON value so each part can be decoded (or fail) separately.
         struct Raw: Decodable {
@@ -687,11 +680,7 @@ public struct RelayExtrasProvider: Sendable {
         out.nowcast = part("nowcast", RelayNowcast.self, .nowcast)
         out.googleHourly = part("google_hourly", RelayGoogleHourly.self, .google)
         out.mosmixHourly = part("mosmix", RelayMosmixHourly.self, .mosmix)
-        out.reports = part("reports", ReportsWire.self, .reports)?.reports.compactMap { w -> ConditionReport? in
-            guard let kind = ReportKind(rawValue: w.kind) else { return nil }
-            return ConditionReport(id: w.id, kind: kind, time: Date(timeIntervalSince1970: w.t),
-                                   at: Coordinate(latitude: w.lat, longitude: w.lon), mine: false)
-        }
+        out.reports = part("reports", ReportsWire.self, .reports)?.reports.compactMap(\.report)
         return (out, failed)
     }
 }

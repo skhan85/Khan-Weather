@@ -101,4 +101,17 @@ class ParityCasesTest {
             assertEquals(row.str("headline"), OutdoorWellbeing.headline(aqhi, aqi, uv), "aqhi $aqhi aqi $aqi uv $uv")
         }
     }
+    @Test fun reportCheckLine() {
+        val list = rows("reportCheckLine")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val verdict = requireNotNull(ReportCheck.Verdict.fromWire(row.str("verdict")!!))
+            val backing = row.getValue("backing").jsonArray.map { it.jsonPrimitive.content }
+            val against = row.getValue("against").jsonArray.map { it.jsonPrimitive.content }
+            val counts = row.getValue("counts").jsonPrimitive.content == "true"
+            val wet = row.getValue("reportWet").jsonPrimitive.content == "true"
+            val c = ReportCheck(row.str("miss"), verdict, backing, against, counts)
+            assertEquals(row.str("line"), c.line(wet), "$verdict $backing $against")
+        }
+    }
 }

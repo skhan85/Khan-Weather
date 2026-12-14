@@ -74,10 +74,37 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun report(kind: ReportKind) {
         val shown = (state as? LoadState.Loaded)?.forecast ?: return
         val spot = reportSpot ?: shown.location
-        val r = ConditionReport(kind = kind, latitude = spot.latitude, longitude = spot.longitude)
+        // What the card said before any report, so the relay can look again when it was wrong.
+        val before = ReportKind.fromShown((unreported ?: shown).current.condition)
+        var r = ConditionReport(kind = kind, latitude = spot.latitude, longitude = spot.longitude, shown = before)
+        if (r.isMiss) r = r.copy(check = ReportCheck(verdict = ReportCheck.Verdict.pending))
         Reports.add(r)
         afterReportChange()
-        viewModelScope.launch { Reports.send(r) }
+        val id = r.id
+        viewModelScope.launch {
+            val sent = Reports.send(r)
+            if (!r.isMiss) return@launch
+            if (sent != Reports.SendResult.checking) {
+                // The relay didn't take the report (or is an older one): no second look to wait for.
+                Reports.setCheck(null, id)
+                afterReportChange()
+                return@launch
+            }
+            // The relay looks at radar, stations and the models in the background; ask twice.
+            for (wait in listOf(8_000L, 15_000L)) {
+                delay(wait)
+                if (Reports.mine().none { it.id == id }) return@launch   // undone
+                val check = Reports.check(id, r.coordinate)
+                if (check != null && check.verdict != ReportCheck.Verdict.pending) {
+                    Reports.setCheck(check, id)
+                    afterReportChange()
+                    return@launch
+                }
+            }
+            // No answer yet: drop the "Checking" line; a later refresh brings the look from the relay.
+            Reports.setCheck(null, id)
+            afterReportChange()
+        }
     }
 
     /** Takes back this phone's report here. */

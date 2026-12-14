@@ -717,5 +717,114 @@
       "uvPeak": null,
       "headline": "A good day to be outside."
     }
+  ],
+  "reportCheckLine": [
+    {
+      "miss": "rain",
+      "verdict": "backs_report",
+      "backing": [
+        "radar"
+      ],
+      "against": [],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checked again: radar backs your report. Logged as a miss so the rain forecast here learns from it."
+    },
+    {
+      "miss": "rain",
+      "verdict": "backs_report",
+      "backing": [
+        "radar",
+        "Burlington Pier",
+        "most models"
+      ],
+      "against": [],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checked again: radar, Burlington Pier and most models back your report. Logged as a miss so the rain forecast here learns from it."
+    },
+    {
+      "miss": "rain",
+      "verdict": "backs_forecast",
+      "backing": [],
+      "against": [
+        "radar",
+        "nearby stations"
+      ],
+      "counts": false,
+      "reportWet": true,
+      "line": "Checked again: radar and nearby stations read dry here. Your report stays on your phone until someone nearby reports the same."
+    },
+    {
+      "miss": "rain",
+      "verdict": "backs_forecast",
+      "backing": [],
+      "against": [
+        "radar"
+      ],
+      "counts": false,
+      "reportWet": false,
+      "line": "Checked again: radar still shows rain here. Your report stays on your phone until someone nearby reports the same."
+    },
+    {
+      "miss": "rain",
+      "verdict": "backs_forecast",
+      "backing": [],
+      "against": [
+        "radar"
+      ],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checked again: radar reads dry here. Logged as a miss so the rain forecast here learns from it."
+    },
+    {
+      "miss": "sky",
+      "verdict": "backs_forecast",
+      "backing": [],
+      "against": [
+        "the models' cloud"
+      ],
+      "counts": true,
+      "reportWet": false,
+      "line": "Checked again: the models' cloud agrees with the forecast. Logged as a miss."
+    },
+    {
+      "miss": "type",
+      "verdict": "backs_report",
+      "backing": [
+        "CYYZ"
+      ],
+      "against": [],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checked again: CYYZ backs your report. Logged as a miss."
+    },
+    {
+      "miss": "rain",
+      "verdict": "unclear",
+      "backing": [],
+      "against": [],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checked again: nothing nearby could confirm it or rule it out. Logged as a miss so the rain forecast here learns from it."
+    },
+    {
+      "miss": "rain",
+      "verdict": "unclear",
+      "backing": [],
+      "against": [],
+      "counts": false,
+      "reportWet": true,
+      "line": "Checked again: nothing nearby could confirm it or rule it out. Your report stays on your phone until someone nearby reports the same."
+    },
+    {
+      "miss": "rain",
+      "verdict": "pending",
+      "backing": [],
+      "against": [],
+      "counts": true,
+      "reportWet": true,
+      "line": "Checking your report against radar and nearby stations…"
+    }
   ]
 }

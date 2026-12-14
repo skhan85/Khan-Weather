@@ -22,6 +22,11 @@ final class ParityCasesTests: XCTestCase {
         let monthSummary: [Month]
         struct Wellbeing: Decodable { let aqhi: Double?; let usAQI: Double?; let uvPeak: Double?; let headline: String? }
         let outdoorWellbeing: [Wellbeing]
+        struct CheckLine: Decodable {
+            let miss: String?; let verdict: String; let backing: [String]; let against: [String]
+            let counts: Bool; let reportWet: Bool; let line: String
+        }
+        let reportCheckLine: [CheckLine]
     }
 
     private func load() throws -> Cases {
@@ -91,6 +96,16 @@ final class ParityCasesTests: XCTestCase {
         for c in cases {
             XCTAssertEqual(OutdoorWellbeing.headline(aqhi: c.aqhi, usAQI: c.usAQI, uvPeak: c.uvPeak), c.headline,
                            "aqhi \(String(describing: c.aqhi)) aqi \(String(describing: c.usAQI)) uv \(String(describing: c.uvPeak))")
+        }
+    }
+
+    func testReportCheckLine() throws {
+        let cases = try load().reportCheckLine
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let check = ReportCheck(miss: c.miss, verdict: try XCTUnwrap(ReportCheck.Verdict(rawValue: c.verdict)),
+                                    backing: c.backing, against: c.against, counts: c.counts)
+            XCTAssertEqual(check.line(reportWet: c.reportWet), c.line, "\(c.verdict) \(c.backing) \(c.against)")
         }
     }
 }
