@@ -12,10 +12,10 @@ CORE = ["best_match", "gem_seamless", "gfs_seamless", "ecmwf_ifs025", "icon_seam
 DAILY = "weather_code,temperature_2m_max,temperature_2m_min,rain_sum,showers_sum,snowfall_sum"
 
 
-def get(url, timeout=60):
+def get(url, timeout=60, ua="khan-weather-probe"):
     t0 = time.time()
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "khan-weather-probe"})
+        req = urllib.request.Request(url, headers={"User-Agent": ua})
         body = urllib.request.urlopen(req, timeout=timeout).read()
         return 200, time.time() - t0, body
     except urllib.error.HTTPError as e:
@@ -41,10 +41,16 @@ for label, models in [("full", FULL), ("core", CORE)]:
             d = json.loads(body)["daily"]
             empty = [m for m in models if all(v is None for v in d.get(f"temperature_2m_max_{m}", d.get("temperature_2m_max", [None])))]
             print("   models with no highs at all:", empty, flush=True)
+APP_UA = "KhanWeather/0.1 (github.com/skhan85/Khan-Weather)"
+for label, models in [("full, app UA", FULL), ("core, app UA", CORE)]:
+    code, dt, body = get(compare_url(models), ua=APP_UA)
+    print(f"{label}: HTTP {code} in {dt:.1f}s", "" if code == 200 else body[:400].decode(errors="replace"), flush=True)
 for m in FULL:
     code, dt, body = get(compare_url([m]))
     print(f"single {m}: HTTP {code} in {dt:.1f}s" + ("" if code == 200 else " " + body[:200].decode(errors="replace")), flush=True)
 
+import sys
+if "--skip-hours" in sys.argv: FULL_H = []
 print("\n## Monday morning hours (local), per model", flush=True)
 HOURLY = "temperature_2m,rain,showers,snowfall,weather_code,freezing_level_height"
 q = {"latitude": LAT, "longitude": LON, "hourly": HOURLY, "models": ",".join(FULL), "timezone": "America/Toronto",
@@ -62,7 +68,7 @@ else:
     print(body[:400].decode(errors="replace"))
 
 print("\n## Relay forecast-log snapshots since 6 PM Toronto: errors per source", flush=True)
-code, dt, body = get("https://weather-relay.khanofmilton.ca/v1/forecast-log?since=1797202800")
+code, dt, body = get("https://weather-relay.khanofmilton.ca/v1/forecast-log?since=1797210000")
 print(f"relay: HTTP {code} in {dt:.1f}s", flush=True)
 if code == 200:
     for line in body.decode().splitlines():
