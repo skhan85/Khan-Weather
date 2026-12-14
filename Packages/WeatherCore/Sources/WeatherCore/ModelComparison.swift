@@ -83,9 +83,45 @@ public struct ModelDay: Equatable, Sendable, Identifiable {
     public var id: String { "\(model.rawValue)-\(date.timeIntervalSince1970)" }
 }
 
+/// The last comparison for each spot, kept for half an hour, so opening the 10-day grid after
+/// Compare models (or either screen after the accuracy tracker's daily check) shows at once instead
+/// of asking Open-Meteo again. The same in android/core (ModelDayCache).
+public final class ModelDayCache: @unchecked Sendable {
+    public static let shared = ModelDayCache()
+    static let maxAge: TimeInterval = 30 * 60
+
+    private let lock = NSLock()
+    private var entries: [String: (at: Date, days: [ModelDay])] = [:]
+
+    public init() {}
+
+    static func key(_ c: Coordinate, forecastDays: Int) -> String {
+        String(format: "%.2f,%.2f,%d", c.latitude, c.longitude, forecastDays)
+    }
+
+    func days(for key: String, now: Date) -> [ModelDay]? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = entries[key], now.timeIntervalSince(entry.at) < Self.maxAge else { return nil }
+        return entry.days
+    }
+
+    func store(_ days: [ModelDay], for key: String, now: Date) {
+        guard !days.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
+        entries[key] = (now, days)
+    }
+}
+
 public struct ModelComparisonProvider: Sendable {
     private let loader: HTTPLoader
-    public init(loader: @escaping HTTPLoader = defaultLoader) { self.loader = loader }
+    private let cache: ModelDayCache
+    private let now: @Sendable () -> Date
+    public init(loader: @escaping HTTPLoader = defaultLoader, cache: ModelDayCache = .shared,
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.loader = loader
+        self.cache = cache
+        self.now = now
+    }
 
     static let fields = ["weather_code", "temperature_2m_max", "temperature_2m_min", "rain_sum", "showers_sum", "snowfall_sum"]
 
@@ -93,12 +129,50 @@ public struct ModelComparisonProvider: Sendable {
     static let core: [WeatherModel] = [.bestMatch, .canada, .us, .europe, .germany]
 
     public func days(at coordinate: Coordinate, forecastDays: Int = 10) async throws -> [ModelDay] {
+        let key = ModelDayCache.key(coordinate, forecastDays: forecastDays)
+        if let cached = cache.days(for: key, now: now()) { return cached }
+        let days: [ModelDay]
         do {
-            return try await days(at: coordinate, models: WeatherModel.requested(at: coordinate), forecastDays: forecastDays)
-        } catch {
-            return try await days(at: coordinate, models: Self.core, forecastDays: forecastDays)
+            days = try await self.days(at: coordinate, models: WeatherModel.requested(at: coordinate), forecastDays: forecastDays)
+        } catch let error where Self.modelWasRefused(error) {
+            days = try await self.days(at: coordinate, models: Self.core, forecastDays: forecastDays)
         }
+        cache.store(days, for: key, now: now())
+        return days
     }
+
+    /// Only a refusal of the request itself (a model Open-Meteo won't serve at this spot) is worth
+    /// asking again with fewer models. A timeout, a dropped connection, a rate limit (429) or a
+    /// server error would fail the same way and only double the wait.
+    static func modelWasRefused(_ error: Error) -> Bool {
+        if case ForecastError.httpStatus(let code) = error { return (400..<500).contains(code) && code != 429 }
+        return false
+    }
+
+    /// Why the comparison couldn't load, in plain words for the screen. Same text on Android.
+    public static func failureReason(_ error: Error) -> String {
+        if case ForecastError.httpStatus(let code) = error {
+            if code == 429 { return "Open-Meteo is limiting requests from your network right now (error 429). Try again in a minute." }
+            if code >= 500 { return "Open-Meteo, the model service, had a problem (error \(code)). Try again in a minute." }
+            return "Open-Meteo turned the request away (error \(code))."
+        }
+        if case ForecastError.missingData = error { return "Open-Meteo's answer was missing the daily forecast." }
+        if let url = error as? URLError {
+            switch url.code {
+            case .timedOut:
+                return "Open-Meteo, the model service, didn't answer in time. Try again in a minute."
+            case .cannotFindHost, .dnsLookupFailed:
+                return "Your phone couldn't look up Open-Meteo's address. A DNS filter or a network problem may be blocking it."
+            case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .internationalRoamingOff, .dataNotAllowed:
+                return "Your phone couldn't reach Open-Meteo, the model service. Check your connection and try again."
+            default: break
+            }
+        }
+        return "The models couldn't load: \(error.localizedDescription)"
+    }
+
+    /// Shown when Open-Meteo answered but had nothing for the day.
+    public static let noModelsReason = "Open-Meteo sent no models for this day."
 
     func days(at coordinate: Coordinate, models: [WeatherModel], forecastDays: Int) async throws -> [ModelDay] {
         let c = coordinate.rounded

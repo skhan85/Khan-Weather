@@ -26,18 +26,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khanweather.core.*
 
-private object ModelCache {
-    var key: String? = null
-    var days: List<ModelDay> = emptyList()
-    var at = 0.0
+/** The models, or why they didn't load. The half-hour cache is in core (ModelDayCache), shared with the accuracy tracker. */
+private class ModelLoad(val days: List<ModelDay>?, val failure: String?)
+
+private suspend fun loadModels(location: Coordinate): ModelLoad = try {
+    ModelLoad(ModelComparisonProvider().days(location), null)
+} catch (e: Exception) {
+    if (e is kotlinx.coroutines.CancellationException) throw e
+    ModelLoad(null, ModelComparisonProvider.failureReason(e))
 }
 
-private suspend fun loadModels(location: Coordinate): List<ModelDay>? {
-    val key = ObservationMemory.key(location)
-    if (ModelCache.key == key && nowEpoch() - ModelCache.at < 30 * 60 && ModelCache.days.isNotEmpty()) return ModelCache.days
-    val d = runCatching { ModelComparisonProvider().days(location) }.getOrNull() ?: return null
-    ModelCache.key = key; ModelCache.days = d; ModelCache.at = nowEpoch()
-    return d
+@Composable
+private fun LoadFailure(reason: String, retry: () -> Unit) {
+    Section(null, null) {
+        Text("Couldn't load the models", style = style(16.sp, FontWeight.SemiBold))
+        Spacer(Modifier.height(4.dp))
+        Text(reason, style = style(15.sp))
+        Spacer(Modifier.height(4.dp))
+        LinkRow(retry) { Text("Try again", style = style(15.sp, FontWeight.SemiBold, Gold)) }
+    }
 }
 
 @Composable
@@ -58,23 +65,33 @@ fun ModelComparisonScreen(day: DailyForecast, forecast: Forecast, nav: (Screen) 
     var rows by remember { mutableStateOf<List<ModelDay>?>(null) }
     var extSources by remember { mutableStateOf<List<WeatherLoader.RelayConsensus.Source>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(day.date, location) {
+    var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    // The models show as soon as Open-Meteo answers; the other weather services (from the relay,
+    // which asks several outside services and can take a few seconds) fill in when they arrive.
+    LaunchedEffect(day.date, location, attempt) {
+        loading = true
+        failure = null
         coroutineScope {
             val extTask = async { WeatherLoader.relayConsensus(location) }
-            val all = loadModels(location)
+            val load = loadModels(location)
+            val all = load.days
             if (all != null) {
                 val same = all.filter { forecast.cal.isSameDay(it.date, day.date) }
                 val ordered = same.filter { it.model == used } + same.filter { it.model != used }
                 rows = ModelComparisonProvider.showingApp(ordered, forecast.daily, used, zone)
+                if (rows.isNullOrEmpty()) failure = ModelComparisonProvider.NO_MODELS_REASON
+            } else {
+                failure = load.failure
             }
+            loading = false
             extSources = extTask.await()?.sources.orEmpty()
         }
-        loading = false
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         val r = rows
         if (loading) Loading("Asking each model…")
-        else if (r.isNullOrEmpty()) Section(null, null) { Text("Couldn't load the models. Check your connection and try again.", style = style(16.sp)) }
+        else if (r.isNullOrEmpty()) LoadFailure(failure ?: ModelComparisonProvider.NO_MODELS_REASON) { attempt++ }
         else {
             if (extSources.isNotEmpty()) {
                 Section("Other weather services", Icons.Filled.Public, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
@@ -151,14 +168,18 @@ fun ModelGridScreen(forecast: Forecast) {
     val zone = forecast.timeZoneIdentifier
     var days by remember { mutableStateOf<List<ModelDay>?>(null) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(location) {
-        val all = loadModels(location)
-        days = all?.let { ModelComparisonProvider.showingApp(it, forecast.daily, WeatherModel.usedForTemperatures(location), zone) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(location, attempt) {
+        loading = true
+        val load = loadModels(location)
+        days = load.days?.let { ModelComparisonProvider.showingApp(it, forecast.daily, WeatherModel.usedForTemperatures(location), zone) }
+        failure = load.failure
         loading = false
     }
     val d = days
     if (loading) { Loading("Asking each model…"); return }
-    if (d.isNullOrEmpty()) { Section(null, null) { Text("Couldn't load the models. Check your connection and try again.", style = style(16.sp)) }; return }
+    if (d.isNullOrEmpty()) { LoadFailure(failure ?: ModelComparisonProvider.NO_MODELS_REASON) { attempt++ }; return }
     val used = WeatherModel.usedForTemperatures(location)
     val present = d.map { it.model }.toSet()
     val models = listOf(used) + WeatherModel.entries.filter { it != used && it in present }
