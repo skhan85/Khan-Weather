@@ -60,3 +60,17 @@ if code == 200:
             print("  ", t[11:16], *vals)
 else:
     print(body[:400].decode(errors="replace"))
+
+print("\n## Relay forecast-log snapshots since 6 PM Toronto: errors per source", flush=True)
+code, dt, body = get("https://weather-relay.khanofmilton.ca/v1/forecast-log?since=1797202800")
+print(f"relay: HTTP {code} in {dt:.1f}s", flush=True)
+if code == 200:
+    for line in body.decode().splitlines():
+        try:
+            s = json.loads(line)
+        except Exception:
+            continue
+        when = datetime.fromtimestamp(s["fetched"], TZ).strftime("%H:%M")
+        print(" ", when, "sources:", sorted(s.get("sources", {})), "errors:", s.get("errors"), flush=True)
+else:
+    print(body[:300].decode(errors="replace"))
