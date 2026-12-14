@@ -634,14 +634,9 @@ object WeatherLoader {
         val reports: ReportsListing? = null,
     ) {
         @Serializable
-        data class ReportWire(val id: String, val kind: String, val t: Double, val lat: Double, val lon: Double)
-        @Serializable
         data class ReportsListing(val reports: List<ReportWire> = emptyList())
 
-        fun parsedReports(): List<ConditionReport>? = reports?.reports?.mapNotNull { w ->
-            val kind = ReportKind.entries.firstOrNull { it.name == w.kind } ?: return@mapNotNull null
-            ConditionReport(w.id, kind, w.t, w.lat, w.lon, mine = false)
-        }
+        fun parsedReports(): List<ConditionReport>? = reports?.reports?.mapNotNull { it.report() }
     }
 
     data class LoadedBundle(

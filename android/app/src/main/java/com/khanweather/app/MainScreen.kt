@@ -411,6 +411,16 @@ fun NowCard(
                     else -> "Model estimate (no nearby station)"
                 }
                 Text(caption, style = style(13.sp, color = Color.White.copy(alpha = 0.88f), shadow = true))
+                // What the relay found when it looked again at this phone's "that's wrong" report.
+                val reportCheck = forecast.nowcastEvidence?.reportCheck
+                if (reportCheck != null && ownReport != null) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Filled.Verified, null, tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(15.dp).padding(top = 1.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(reportCheck, style = style(13.sp, color = Color.White.copy(alpha = 0.88f), shadow = true))
+                    }
+                }
                 if (onReport != null && ownReport != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(

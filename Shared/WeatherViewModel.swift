@@ -69,14 +69,40 @@ final class WeatherViewModel: ObservableObject {
     /// nearby, the widget and the learner get it.
     func report(_ kind: ReportKind) {
         guard case .loaded(let shown) = state else { return }
-        let r = ConditionReport(kind: kind, at: reportSpot ?? shown.location)
+        // What the card said before any report, so the relay can look again when it was wrong.
+        let before = (unreported ?? shown).current.condition
+        var made = ConditionReport(kind: kind, at: reportSpot ?? shown.location, shown: ReportKind(shown: before))
+        if made.isMiss { made.check = ReportCheck(verdict: .pending) }
+        let r = made
         ConditionReportStore.add(r)
         if let unreported { show(unreported) }
+        let spot = r.coordinate, id = r.id
         Task {
-            _ = await RelayExtrasProvider().send(r)
+            let relay = RelayExtrasProvider()
+            let sent = await relay.send(r)
             #if canImport(WidgetKit)
             WidgetCenter.shared.reloadAllTimelines()
             #endif
+            guard r.isMiss else { return }
+            guard sent == .checking else {
+                // The relay didn't take the report (or is an older one): no second look to wait for.
+                ConditionReportStore.setCheck(nil, id: id)
+                if let unreported { show(unreported) }
+                return
+            }
+            // The relay looks at radar, stations and the models in the background; ask twice.
+            for wait in [8.0, 15.0] {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard ConditionReportStore.mine().contains(where: { $0.id == id }) else { return }   // undone
+                if let check = await relay.check(for: id, near: spot), check.verdict != .pending {
+                    ConditionReportStore.setCheck(check, id: id)
+                    if let unreported { show(unreported) }
+                    return
+                }
+            }
+            // No answer yet: drop the "Checking" line; a later refresh brings the look from the relay.
+            ConditionReportStore.setCheck(nil, id: id)
+            if let unreported { show(unreported) }
         }
     }
 

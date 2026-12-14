@@ -18,6 +18,8 @@ data class NowcastEvidence(
     val reportTime: Epoch? = null,
     val reportMine: Boolean? = null,
     val reportWet: Boolean? = null,
+    /** What the relay's second look at a "that's wrong" report found (`ReportCheck.line`). Same as iOS. */
+    val reportCheck: String? = null,
     /**
      * The radar was asked for this spot and nothing came back: no checked reading over the spot and no
      * extrapolation from the relay. Next 2 hours then shows a "No reading" Radar box. Same as iOS.

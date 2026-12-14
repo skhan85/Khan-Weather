@@ -48,6 +48,7 @@ cd android
 **Learner tests (Python):**
 ```sh
 python3 tools/learn/test_learner.py
+python3 tools/learn/test_reports.py
 ```
 
 ## Data attribution

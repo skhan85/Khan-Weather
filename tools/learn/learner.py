@@ -15,7 +15,9 @@ Each hour, for every place opened in the last 30 days:
     Nothing farther: a station 25 km away has its own biases (tools/score_bias.py showed a bias
     learned at one station makes others worse), so a place without local truth learns nothing.
   * Truth for rain: the ECCC radar over the place (three frames in the hour, Canada), plus rain or
-    drizzle reported by a station within 15 km (radar misses drizzle), plus home rain gauges.
+    drizzle reported by a station within 15 km (radar misses drizzle), plus home rain gauges. Family
+    reports from the app override those when they carry enough weight (reports.hour_truth: one
+    vote per reporter, weighed by track record and by the relay's second look at the spot).
   * Every 3 hours: the forecast for the next 5 days, the same way the app blends it (the region
     weights in blend-regions.json, fetched from the repo), plus Open-Meteo's chance of rain.
 
@@ -495,7 +497,7 @@ def observe(lat, lon, hour_start, now):
     # KHAN_REPORTS_V1: someone outside said what it was doing (the app's "What's it doing now?" button, reports.py).
     try:
         import reports
-        said = reports.hour_truth(lat, lon, hour_start)
+        said = reports.hour_truth(lat, lon, hour_start, now)
     except Exception:
         said = None
     if said is not None:
@@ -1059,6 +1061,13 @@ def learn(cell, now):
         "truth": max(set(wsrcs), key=wsrcs.count) if wsrcs else None,
     }
     out["models"] = models_out
+    # KHAN_REPORT_RECHECK_V1: "that's wrong" reports here, each checked again on the relay
+    # (reports.py, recheck.py). The ones that count are already in the hours' rain truth above.
+    try:
+        import reports
+        out["reports"] = reports.miss_summary(*cell_centre(cell), since, now)
+    except Exception:
+        out["reports"] = None
     if t_ok or r_ok or m_ok or rm_ok:
         out["status"] = "correcting"
     elif days >= MIN_DAYS:

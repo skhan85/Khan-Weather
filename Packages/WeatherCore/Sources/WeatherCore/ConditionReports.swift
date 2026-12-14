@@ -86,10 +86,86 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// The report that means what the Now card showed, so the relay can tell a "that's wrong"
+    /// report from one that agrees (nil when the card's condition isn't known).
+    public init?(shown c: WeatherCondition) {
+        switch c {
+        case .clear, .mainlyClear: self = .clear
+        case .partlyCloudy: self = .partlyCloudy
+        case .mostlyCloudy, .overcast: self = .cloudy
+        case .fog: self = .fog
+        case .drizzle: self = .drizzle
+        case .freezingDrizzle, .freezingRain: self = .freezingRain
+        case .rain, .rainShowers: self = .rain
+        case .snow, .snowGrains, .snowShowers: self = .snow
+        case .thunderstorm, .thunderstormHail: self = .thunderstorm
+        case .unknown: return nil
+        }
+    }
+
     /// The order the buttons appear in: dry first, then rain, then winter.
     public static let shown: [ReportKind] = [.clear, .partlyCloudy, .cloudy, .fog,
                                               .drizzle, .rain, .heavyRain, .thunderstorm,
                                               .snow, .rainAndSnow, .freezingRain]
+}
+
+/// What the relay found when it looked again at a report that disagreed with the Now card
+/// (tools/learn/recheck.py): fresh radar, nearby stations and the models at the spot.
+public struct ReportCheck: Codable, Equatable, Sendable {
+    public enum Verdict: String, Codable, Sendable {
+        /// The relay is still looking.
+        case pending
+        case backsReport = "backs_report"
+        case backsForecast = "backs_forecast"
+        case unclear
+    }
+    /// "rain" (wet against dry), "type" (snow against rain) or "sky" (sunny against cloudy, fog).
+    public var miss: String?
+    public var verdict: Verdict
+    /// What backed the report, or went against it: "radar", a station's name, "most models".
+    public var backing: [String]
+    public var against: [String]
+    /// The report counts for the forecast (and on other phones): the relay's weighing, from the
+    /// second look, the reporter's track record and other reports nearby.
+    public var counts: Bool
+
+    public init(miss: String? = nil, verdict: Verdict, backing: [String] = [], against: [String] = [],
+                counts: Bool = true) {
+        self.miss = miss
+        self.verdict = verdict
+        self.backing = backing
+        self.against = against
+        self.counts = counts
+    }
+
+    /// The Now card's line under "Sky from your report". `reportWet`: the report says rain or snow.
+    public func line(reportWet: Bool) -> String {
+        func join(_ names: [String]) -> String {
+            guard let last = names.last else { return "" }
+            return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+        }
+        let learns = miss == "rain" ? " Logged as a miss so the rain forecast here learns from it."
+                                    : " Logged as a miss."
+        let tail = counts ? learns : " Your report stays on your phone until someone nearby reports the same."
+        switch verdict {
+        case .pending:
+            return "Checking your report against radar and nearby stations…"
+        case .backsReport where !backing.isEmpty:
+            return "Checked again: \(join(backing)) \(backing.count == 1 ? "backs" : "back") your report." + learns
+        case .backsForecast where !against.isEmpty:
+            let one = against.count == 1
+            let says: String
+            if miss == "rain" {
+                says = reportWet ? (one ? "reads dry here" : "read dry here")
+                                 : (one ? "still shows rain here" : "still show rain here")
+            } else {
+                says = one ? "agrees with the forecast" : "agree with the forecast"
+            }
+            return "Checked again: \(join(against)) \(says)." + tail
+        default:
+            return "Checked again: nothing nearby could confirm it or rule it out." + tail
+        }
+    }
 }
 
 /// One report: what, when and where. `id` lets the app tell its own reports in the relay's list.
@@ -101,16 +177,30 @@ public struct ConditionReport: Codable, Equatable, Sendable, Identifiable {
     public var longitude: Double
     /// True for a report made on this phone.
     public var mine: Bool
+    /// What the Now card showed before the report, sent so the relay can check a disagreement.
+    public var shown: ReportKind?
+    /// The relay's second look (this phone's own report, or one from the relay's list).
+    public var check: ReportCheck?
+    /// From the relay: this report doesn't carry enough weight to count (one person, and radar,
+    /// stations and models all said otherwise). Other phones don't apply it.
+    public var doubt: Bool?
 
     public init(id: String = UUID().uuidString, kind: ReportKind, time: Date = Date(),
-                at c: Coordinate, mine: Bool = true) {
+                at c: Coordinate, mine: Bool = true, shown: ReportKind? = nil,
+                check: ReportCheck? = nil, doubt: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.time = time
         self.latitude = c.latitude
         self.longitude = c.longitude
         self.mine = mine
+        self.shown = shown
+        self.check = check
+        self.doubt = doubt
     }
+
+    /// The report disagrees with what the card showed, so the relay looks again.
+    public var isMiss: Bool { shown != nil && shown != kind }
 
     public var coordinate: Coordinate { Coordinate(latitude: latitude, longitude: longitude) }
 
@@ -121,6 +211,9 @@ public struct ConditionReport: Codable, Equatable, Sendable, Identifiable {
     public static let maxKm: Double = 8
 
     public func applies(at c: Coordinate, now: Date = Date()) -> Bool {
+        // Someone else's report that the relay doesn't believe: one bad tap mustn't change
+        // everyone's card. This phone's own report always shows here.
+        if !mine && doubt == true { return false }
         let age = now.timeIntervalSince(time)
         return age >= -300 && age <= Self.maxAge && EnvironmentCanadaProvider.distanceKm(coordinate, c) <= Self.maxKm
     }
@@ -146,6 +239,7 @@ public extension Forecast {
         evidence.reportTime = report.time
         evidence.reportMine = report.mine
         evidence.reportWet = report.kind.isWet
+        evidence.reportCheck = report.mine ? report.check?.line(reportWet: report.kind.isWet) : nil
         copy.nowcastEvidence = evidence
         let minutes = max(0, Int((now.timeIntervalSince(report.time) / 60).rounded()))
         let ago = minutes < 1 ? "just now" : "\(minutes) min ago"
@@ -196,13 +290,70 @@ public enum ConditionReportStore {
         return gone.map(\.id)
     }
 
+    /// Keeps the relay's second look on this phone's report.
+    public static func setCheck(_ check: ReportCheck?, id: String) {
+        save(mine().map { r in
+            var r = r
+            if r.id == id { r.check = check }
+            return r
+        })
+    }
+
     private static func save(_ list: [ConditionReport]) {
         if let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    /// This phone's reports plus the relay's, without counting this phone's twice.
+    /// This phone's reports plus the relay's, without counting this phone's twice. When the relay's
+    /// copy of this phone's report has a finished second look and this phone's doesn't yet, the
+    /// relay's look is kept.
     public static func merged(mine: [ConditionReport], relay: [ConditionReport]) -> [ConditionReport] {
-        mine + relay.filter { r in !mine.contains { $0.id == r.id } }
+        mine.map { r in
+            guard r.check == nil || r.check?.verdict == .pending,
+                  let theirs = relay.first(where: { $0.id == r.id })?.check, theirs.verdict != .pending else { return r }
+            var r = r
+            r.check = theirs
+            return r
+        } + relay.filter { r in !mine.contains { $0.id == r.id } }
+    }
+}
+
+/// An id this phone makes once and sends with its reports, so the relay can keep each reporter's
+/// track record (it keeps only a short hash of it). Nothing else about the phone is sent.
+public enum ReporterID {
+    private static let key = "reporterID"
+    public static var current: String {
+        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }
+}
+
+/// A report as the relay sends it, in GET /v1/reports and the bundle's reports part.
+struct ReportWire: Decodable {
+    struct CheckWire: Decodable {
+        let miss: String?
+        let verdict: String
+        let backing: [String]?
+        let against: [String]?
+    }
+    let id: String
+    let kind: String
+    let t: Double
+    let lat: Double
+    let lon: Double
+    let counts: Bool?
+    let doubt: Bool?
+    let check: CheckWire?
+
+    var report: ConditionReport? {
+        guard let kind = ReportKind(rawValue: kind) else { return nil }
+        let c = check.flatMap { w in ReportCheck.Verdict(rawValue: w.verdict).map {
+            ReportCheck(miss: w.miss, verdict: $0, backing: w.backing ?? [], against: w.against ?? [],
+                        counts: counts ?? true)
+        } }
+        return ConditionReport(id: id, kind: kind, time: Date(timeIntervalSince1970: t),
+                               at: Coordinate(latitude: lat, longitude: lon), mine: false, check: c, doubt: doubt)
     }
 }
 
@@ -214,17 +365,33 @@ public extension RelayExtrasProvider {
         let t: Double
         let lat: Double
         let lon: Double
+        let shown: String?
+        let by: String?
     }
 
-    func send(_ r: ConditionReport) async -> Bool {
+    enum SendResult: Sendable, Equatable {
+        case failed, sent
+        /// The relay is looking again at the spot; ask `check(for:near:)` in a few seconds.
+        case checking
+    }
+
+    func send(_ r: ConditionReport) async -> SendResult {
         var req = URLRequest(url: reportsHost.appendingPathComponent("v1/report"), timeoutInterval: 8)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONEncoder().encode(Wire(id: r.id, kind: r.kind.rawValue, t: r.time.timeIntervalSince1970,
                                                       lat: (r.latitude * 1000).rounded() / 1000,
-                                                      lon: (r.longitude * 1000).rounded() / 1000))
-        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
-        return (resp as? HTTPURLResponse)?.statusCode == 200
+                                                      lon: (r.longitude * 1000).rounded() / 1000,
+                                                      shown: r.shown?.rawValue, by: ReporterID.current))
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return .failed }
+        struct Answer: Decodable { let recheck: String? }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.recheck == "pending" ? .checking : .sent
+    }
+
+    /// The relay's second look at report `id`, once it's in the relay's list near `c`.
+    func check(for id: String, near c: Coordinate) async -> ReportCheck? {
+        await reports(near: c).first { $0.id == id }?.check
     }
 
     /// Undo on the relay too, so a mistaken tap doesn't stay on family phones or in the learner.
@@ -244,15 +411,11 @@ public extension RelayExtrasProvider {
             URLQueryItem(name: "lat", value: String(format: "%.3f", c.latitude)),
             URLQueryItem(name: "lon", value: String(format: "%.3f", c.longitude)),
         ]
-        struct R: Decodable { let reports: [Wire] }
+        struct R: Decodable { let reports: [ReportWire] }
         guard let url = parts.url,
               let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5)),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(R.self, from: data) else { return [] }
-        return decoded.reports.compactMap { w in
-            guard let kind = ReportKind(rawValue: w.kind) else { return nil }
-            return ConditionReport(id: w.id, kind: kind, time: Date(timeIntervalSince1970: w.t),
-                                   at: Coordinate(latitude: w.lat, longitude: w.lon), mine: false)
-        }
+        return decoded.reports.compactMap(\.report)
     }
 }

@@ -384,6 +384,7 @@ private struct ForecastList: View {
                 CurrentConditionsView(current: forecast.current, placeName: placeName, isSavedPlace: isSavedPlace,
                                       observation: forecast.observation, timeZone: forecast.timeZone,
                                       skySource: forecast.skySource,
+                                      reportCheck: forecast.nowcastEvidence?.reportCheck,
                                       today: todayDisplay, outlook: headline,
                                       wear: WhatToWear.tip(current: forecast.current,
                                                            upcoming: Array(forecast.hoursStartingNow(count: 13).dropFirst()),
@@ -630,6 +631,8 @@ struct CurrentConditionsView: View {
     var timeZone: TimeZone = .current
     /// Where the sky (rain, cloud) came from; nil means the forecast.
     var skySource: String? = nil
+    /// What the relay found when it looked again at this phone's "that's wrong" report.
+    var reportCheck: String? = nil
     var today: DailyForecast? = nil
     /// "Cooling to 1° by 11 PM."
     var outlook: String? = nil
@@ -871,6 +874,12 @@ struct CurrentConditionsView: View {
         .font(.footnote)
         .foregroundStyle(.white.opacity(0.88))
         .fixedSize(horizontal: false, vertical: true)
+        if let reportCheck, ownReport != nil {
+            Label(reportCheck, systemImage: "checkmark.seal")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if let onReportTap, ownReport != nil {
             reportRow(onReportTap)
         }
