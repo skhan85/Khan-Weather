@@ -44,7 +44,7 @@ class RestOfTodayTest {
         return Forecast(Coordinate(43.52, -79.88), "America/Toronto", current, hours, listOf(today, tomorrow), "test", midnight)
     }
 
-    private val morning get() = midnight + 7 * 3600 + 33 * 60
+    private val morning = midnight + 7 * 3600 + 33 * 60
 
     @Test fun snowThatEndedOvernightLeavesTodayDry() {
         val f = forecast { h -> if (h == 0) Wet(83.0, 1.0, true) else if (h == 1) Wet(42.0, 1.0, true) else null }

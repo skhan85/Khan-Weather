@@ -461,7 +461,7 @@ data class Forecast(
      */
     fun displayDaily(date: Epoch = nowEpoch()): List<DailyForecast> {
         val todayIndex = todayIndex(date) ?: return daily
-        val rows = daily.map { it.copy() }
+        val rows = daily.map { it.copy() }.toMutableList()
         // A mild night left over from yesterday isn't the day's high (see `highHours`).
         for (i in rows.indices) {
             val daytime = highHours(rows[i])
