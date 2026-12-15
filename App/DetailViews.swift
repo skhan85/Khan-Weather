@@ -183,6 +183,15 @@ struct DayDetailView: View {
     /// 1991–2020 normal high and low for the date, when known.
     var normal: (high: Double, low: Double)? = nil
 
+    /// "Models agree (±1°)", or nil without a blend.
+    private var confidenceText: String? {
+        day.confidence.map {
+            let half = (day.modelSpread ?? 0) / 2 * (UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1)
+            let spreadText = half < 0.5 ? String(format: "%.1f", half) : String(format: "%.0f", half)
+            return "\($0.label) (±\(spreadText)°)"
+        }
+    }
+
     var body: some View {
         List {
             Section {
@@ -222,13 +231,17 @@ struct DayDetailView: View {
                 DetailRow(title: "Wind", value: windText(day.windSpeedMax, gusts: day.windGustsMax, direction: day.windDirectionDominant),
                           systemImage: "wind")
                 DetailRow(title: "UV index", value: WeatherFormat.uvLevel(day.uvIndexMax), systemImage: "sun.max")
-                DetailRow(title: "Forecast confidence",
-                          value: day.confidence.map {
-                              let half = (day.modelSpread ?? 0) / 2 * (UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1)
-                              let spreadText = half < 0.5 ? String(format: "%.1f", half) : String(format: "%.0f", half)
-                              return "\($0.label) (±\(spreadText)°)"
-                          },
-                          systemImage: "checkmark.seal")
+                // Tapping the confidence row opens the model comparison behind it.
+                if let location {
+                    NavigationLink {
+                        ModelComparisonView(day: day, location: location, timeZone: timeZone, appDays: appDays)
+                    } label: {
+                        DetailRow(title: "Forecast confidence", value: confidenceText ?? "Compare models",
+                                  systemImage: "checkmark.seal")
+                    }
+                } else {
+                    DetailRow(title: "Forecast confidence", value: confidenceText, systemImage: "checkmark.seal")
+                }
                 DetailRow(title: "Normal for the date",
                           value: normal.map { "\(WeatherFormat.temperature($0.high)) / \(WeatherFormat.temperature($0.low))" },
                           systemImage: "calendar.badge.clock")
@@ -240,20 +253,6 @@ struct DayDetailView: View {
                 SkySectionHeader(title: "Details", systemImage: "list.bullet")
             }
             .glassRow()
-            if let location {
-                Section {
-                    NavigationLink {
-                        ModelComparisonView(day: day, location: location, timeZone: timeZone, appDays: appDays)
-                    } label: {
-                        Label {
-                            Text("Compare forecast models").font(.body.weight(.semibold))
-                        } icon: {
-                            Image(systemName: "chart.bar.xaxis").foregroundStyle(Brand.gold)
-                        }
-                    }
-                }
-                .glassRow()
-            }
         }
         .fontDesign(.rounded)
         .skyBackground(day.condition, isDay: true)
