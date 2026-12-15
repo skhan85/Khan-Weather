@@ -73,14 +73,14 @@ class OpenMeteoProviderTest {
         assertEquals(-10.2, f.daily.first().feelsLikeLow)
         assertEquals(WeatherCondition.clear, f.daily.last().condition)
         close(1.6, f.daily.first().rainSum, 0.001)
-        assertEquals(3.1, f.daily.first().snowfallSum)
+        close(3.1 / 0.49, f.daily.first().snowfallSum, 0.001)  // 7:1 in, 14:1 shown
         assertEquals(0.0, f.daily.last().rainSum)
     }
 
     @Test fun parsesMinutely15() {
         val f = parsed()
         assertEquals(2, f.minutely.size)
-        assertEquals(0.21, f.minutely.last().snowfall)
+        close(0.21 / 0.49, f.minutely.last().snowfall, 0.001)
         val url = OpenMeteoProvider().url(Coordinate(43.5, -79.9))
         assertTrue(url.contains("minutely_15=precipitation,rain,snowfall"))
         assertTrue(url.contains("snowfall_sum"))

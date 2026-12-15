@@ -311,7 +311,7 @@ class ModelComparisonProvider(
                 for ((i, t) in times.withIndex()) {
                     if (hi.at(i) == null && lo.at(i) == null) continue
                     out.add(ModelDay(model, t ?: continue, hi.at(i), lo.at(i), WeatherCondition.fromWmo(code.at(i)?.toInt()),
-                        OpenMeteoProvider.sum(rain.at(i), showers.at(i)), snow.at(i)))
+                        OpenMeteoProvider.sum(rain.at(i), showers.at(i)), SnowWater.fromOpenMeteo(snow.at(i))))
                 }
             }
             return out + blendRows(out, region)

@@ -64,14 +64,14 @@ final class OpenMeteoProviderTests: XCTestCase {
         XCTAssertEqual(forecast.daily.first?.feelsLikeLow, -10.2)
         XCTAssertEqual(forecast.daily.last?.condition, .clear)
         XCTAssertEqual(try XCTUnwrap(forecast.daily.first?.rainSum), 1.6, accuracy: 0.001)
-        XCTAssertEqual(forecast.daily.first?.snowfallSum, 3.1)
+        XCTAssertEqual(forecast.daily.first?.snowfallSum ?? 0, 3.1 / 0.49, accuracy: 0.001)  // 7:1 in, 14:1 shown
         XCTAssertEqual(forecast.daily.last?.rainSum, 0)
     }
 
     func testParsesMinutely15() throws {
         let forecast = try OpenMeteoProvider.parse(Self.sample, fetchedAt: Date())
         XCTAssertEqual(forecast.minutely.count, 2)
-        XCTAssertEqual(forecast.minutely.last?.snowfall, 0.21)
+        XCTAssertEqual(forecast.minutely.last?.snowfall ?? 0, 0.21 / 0.49, accuracy: 0.001)
         let url = OpenMeteoProvider().url(for: Coordinate(latitude: 43.5, longitude: -79.9))
         XCTAssertTrue(url.absoluteString.contains("minutely_15=precipitation,rain,snowfall"))
         XCTAssertTrue(url.absoluteString.contains("snowfall_sum"))
