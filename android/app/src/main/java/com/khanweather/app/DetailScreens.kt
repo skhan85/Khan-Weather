@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khanweather.core.*
@@ -42,9 +43,9 @@ fun DetailHero(tag: String, condition: WeatherCondition, isDay: Boolean, tempera
 }
 
 @Composable
-fun DetailRow(title: String, value: String?, icon: ImageVector) {
+fun DetailRow(title: String, value: String?, icon: ImageVector, vertical: Dp = 8.dp) {
     if (value == null) return
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = vertical), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = Gold, modifier = Modifier.width(28.dp).size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(title, style = style(17.sp, FontWeight.Medium, Color.White.copy(alpha = 0.85f)), modifier = Modifier.weight(1f))
@@ -109,23 +110,21 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             DetailRow("Hours of precipitation", day.precipitationHours?.takeIf { it > 0 }?.let { "${it.rndInt()} h" }, Icons.Filled.Schedule)
             DetailRow("Wind", windText(day.windSpeedMax, day.windGustsMax, day.windDirectionDominant), Icons.Filled.Air)
             DetailRow("UV index", WeatherFormat.uvLevel(day.uvIndexMax), Icons.Filled.WbSunny)
-            DetailRow("Forecast confidence", day.confidence?.let {
+            val confidence = day.confidence?.let {
                 val half = (day.modelSpread ?: 0.0) / 2 * (if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0)
                 val spreadText = if (half < 0.5) String.format(Locale.US, "%.1f", half) else String.format(Locale.US, "%.0f", half)
                 "${it.label} (±$spreadText°)"
-            }, Icons.Filled.Verified)
+            }
+            // Tapping the confidence row opens the model comparison behind it (the blend's days only).
+            val dayIndex = forecast.daily.indexOfFirst { forecast.cal.isSameDay(it.date, day.date) }
+            if (dayIndex < OpenMeteoProvider.BLEND_DAYS) {
+                LinkRow({ nav(Screen.Models(day)) }) { DetailRow("Forecast confidence", confidence ?: "Compare models", Icons.Filled.Verified, vertical = 0.dp) }
+            } else {
+                DetailRow("Forecast confidence", confidence, Icons.Filled.Verified)
+            }
             DetailRow("Normal for the date", normal?.let { "${WeatherFormat.temperature(it.first)} / ${WeatherFormat.temperature(it.second)}" }, Icons.Filled.Event)
             DetailRow("Sunrise", day.sunrise?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
             DetailRow("Sunset", day.sunset?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
-        }
-        // The model comparison covers the blend's days only.
-        val dayIndex = forecast.daily.indexOfFirst { forecast.cal.isSameDay(it.date, day.date) }
-        if (dayIndex < OpenMeteoProvider.BLEND_DAYS) Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-            LinkRow({ nav(Screen.Models(day)) }) {
-                Icon(Icons.Filled.BarChart, null, tint = Gold, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("Compare forecast models", style = style(17.sp, FontWeight.SemiBold))
-            }
         }
     }
 }
