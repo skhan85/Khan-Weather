@@ -8,7 +8,8 @@ name: App forecast log
 # GitHub hardly runs the hourly schedule here: in its first 13 hours it didn't run once, and the
 # other logs' hourly schedules run about every 8 hours. So this also runs after each run of the
 # other log workflows and of the builds on main. A run with nothing due ends in under a minute,
-# before the headless browser is installed.
+# before the headless browser is installed. (The Hourly now check runs after this log instead, so it
+# isn't in the list below; listing both would start each from the other.)
 
 on:
   schedule:
@@ -19,7 +20,6 @@ on:
       - Forecast log
       - National forecast log
       - Ensemble log
-      - Hourly now check
       - Score radar-motion nowcast
       - Build unsigned IPA
       - Android APK

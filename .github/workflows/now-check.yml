@@ -3,11 +3,21 @@ name: Hourly now check
 # Runs the app's own current-conditions logic for Milton against live data every hour and
 # opens (or comments on) an issue when the app's sky or temperature disagrees with the radar
 # over Milton or the forecast model. The issue closes itself on the next clean run.
+#
+# GitHub runs the hourly schedule only once or twice a day here (Dec 10-14: 1-2 runs a day). The App
+# forecast log is started every hour by a cron on the VPS, so this check also runs after each of
+# those runs. Only App forecast log runs that were started by hand, by that cron or by the schedule
+# count, so the log's own follow-up runs (after builds and other logs) don't add extra checks.
 
 on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - App forecast log
+    types: [completed]
+    branches: [main]
   pull_request:
     paths:
       - "Packages/WeatherCore/Sources/**"
@@ -23,6 +33,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'workflow_run'
     # Linux: GitHub's Mac runners can't open a connection to api.open-meteo.com.
     runs-on: ubuntu-latest
     timeout-minutes: 15
