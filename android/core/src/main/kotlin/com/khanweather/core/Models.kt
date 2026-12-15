@@ -470,6 +470,7 @@ data class Forecast(
             val allowance = if (extremesIncludePeak == true) ModelBlend.highAllowance else 0.0
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
+        rows[todayIndex] = restOfToday(rows[todayIndex], date)
         val tonight = tonightLow(date)
         if (tonight != null) {
             val allowance = if (extremesIncludePeak == true) ModelBlend.lowAllowance else 0.0
@@ -486,6 +487,45 @@ data class Forecast(
             rows[todayIndex].low = min(low, rows[todayIndex].high)
         }
         return rows
+    }
+
+    /**
+     * Today's row counts only what's left of today, from the hour we're in, like the Today and
+     * tonight cards and the hourly curve. Without this, rain or snow that ended before you looked
+     * kept today's chance high: on 15 Dec 2026 at 7:33 AM Milton's list said 77% and 2 mm of
+     * snow for today, from flurries that ended by 1 AM, while Morning to Overnight and the
+     * hourly Rain tab showed a dry, cloudy day. The chance is the day recipe (`dailyChance`)
+     * over the rest of the day's model totals, never below the wettest hour left; the amounts
+     * drop what fell in the past hours; the icon is re-picked from the hours left.
+     */
+    internal fun restOfToday(day: DailyForecast, date: Epoch): DailyForecast {
+        val all = hoursOn(day)
+        val rest = all.filter { it.time + 3600 > date }
+        if (rest.isEmpty() || rest.size >= all.size) return day
+        val past = all.filter { it.time + 3600 <= date }
+        val d = day.copy()
+        val peak = rest.mapNotNull { it.precipitationProbability }.maxOrNull()
+        val totals = mutableMapOf<String, Double>()
+        val counts = mutableMapOf<String, Int>()
+        for (h in rest) {
+            for ((model, mm) in h.modelPrecipitation ?: emptyMap()) {
+                totals[model] = (totals[model] ?: 0.0) + mm
+                counts[model] = (counts[model] ?: 0) + 1
+            }
+        }
+        val full = totals.filter { counts[it.key] == rest.size }
+        ModelBlend.dailyChance(peak, full.values.count { it >= ModelBlend.wetDayMm }, full.size, 0)?.let { blended ->
+            var chance = blended
+            day.precipitationProbability?.let { chance = min(chance, it) }
+            peak?.let { chance = max(chance, it) }
+            d.precipitationProbability = chance
+        }
+        d.rainSum?.let { rain -> d.rainSum = max(0.0, rain - past.sumOf { it.rain ?: 0.0 }) }
+        d.snowfallSum?.let { snow -> d.snowfallSum = max(0.0, snow - past.sumOf { it.snowfall ?: 0.0 }) }
+        d.precipitationHours?.let { wet ->
+            d.precipitationHours = max(0.0, wet - past.count { (it.precipitation ?: 0.0) >= 0.1 })
+        }
+        return headline(d, rest)
     }
 
     fun displayDay(date: Epoch = nowEpoch()): DailyForecast? {
@@ -531,47 +571,52 @@ data class Forecast(
     /** Open-Meteo's daily weather code is the worst hour of the day; re-pick each day's headline. */
     fun withDailyHeadlines(): Forecast {
         val copy = deepCopy()
-        copy.daily = daily.map { day ->
-            val d = day.copy(summary = null)
-            val hours = hoursOn(day)
-            if (!d.condition.isWetOrStorm || hours.isEmpty()) return@map d
-            val wetHours = hours.count { (it.precipitation ?: 0.0) >= 0.1 }
-            val total = (d.rainSum ?: 0.0) + (d.snowfallSum ?: 0.0) * 0.7
-            val substantial = total >= 1 || wetHours >= 3
-            if ((d.precipitationProbability ?: 100.0) < headlineChance && !substantial) {
-                d.condition = dryHeadline(hours)
-                return@map d
-            }
-            val wet = hours.filter { (it.precipitation ?: 0.0) >= 0.1 || (it.snowfall ?: 0.0) > 0 || (it.rain ?: 0.0) > 0 }
-            val kinds = wet.map { h ->
-                when {
-                    (h.snowfall ?: 0.0) > 0 && (h.rain ?: 0.0) <= 0 -> PrecipitationKind.snow
-                    (h.rain ?: 0.0) > 0 && (h.snowfall ?: 0.0) <= 0 -> PrecipitationKind.rain
-                    else -> if (h.temperature <= 1) PrecipitationKind.snow else PrecipitationKind.rain
-                }
-            }
-            val first = kinds.firstOrNull() ?: return@map d
-            val last = kinds.last()
-            val hasRain = PrecipitationKind.rain in kinds
-            val hasSnow = PrecipitationKind.snow in kinds
-            if (hasRain && hasSnow) {
-                d.summary = when {
-                    first == PrecipitationKind.rain && last == PrecipitationKind.snow -> "Rain then snow"
-                    first == PrecipitationKind.snow && last == PrecipitationKind.rain -> "Snow then rain"
-                    else -> "Rain and snow"
-                }
-                val snowHours = kinds.count { it == PrecipitationKind.snow }
-                d.condition = if (snowHours * 2 > kinds.size) WeatherCondition.snow else WeatherCondition.rain
-            } else if (hasRain && (d.condition == WeatherCondition.snow || d.condition == WeatherCondition.snowShowers ||
-                        d.condition == WeatherCondition.snowGrains)) {
-                d.condition = WeatherCondition.rain
-            } else if (hasSnow && (d.condition == WeatherCondition.rain || d.condition == WeatherCondition.rainShowers ||
-                        d.condition == WeatherCondition.drizzle)) {
-                d.condition = WeatherCondition.snow
-            }
-            d
-        }
+        copy.daily = daily.map { headline(it, hoursOn(it)) }
         return copy
+    }
+
+    /**
+     * One day's headline and "Rain then snow" summary, picked from `hours` (the day's, or for
+     * today's displayed row the hours left).
+     */
+    internal fun headline(day: DailyForecast, hours: List<HourlyForecast>): DailyForecast {
+        val d = day.copy(summary = null)
+        if (!d.condition.isWetOrStorm || hours.isEmpty()) return d
+        val wetHours = hours.count { (it.precipitation ?: 0.0) >= 0.1 }
+        val total = (d.rainSum ?: 0.0) + (d.snowfallSum ?: 0.0) * 0.7
+        val substantial = total >= 1 || wetHours >= 3
+        if ((d.precipitationProbability ?: 100.0) < headlineChance && !substantial) {
+            d.condition = dryHeadline(hours)
+            return d
+        }
+        val wet = hours.filter { (it.precipitation ?: 0.0) >= 0.1 || (it.snowfall ?: 0.0) > 0 || (it.rain ?: 0.0) > 0 }
+        val kinds = wet.map { h ->
+            when {
+                (h.snowfall ?: 0.0) > 0 && (h.rain ?: 0.0) <= 0 -> PrecipitationKind.snow
+                (h.rain ?: 0.0) > 0 && (h.snowfall ?: 0.0) <= 0 -> PrecipitationKind.rain
+                else -> if (h.temperature <= 1) PrecipitationKind.snow else PrecipitationKind.rain
+            }
+        }
+        val first = kinds.firstOrNull() ?: return d
+        val last = kinds.last()
+        val hasRain = PrecipitationKind.rain in kinds
+        val hasSnow = PrecipitationKind.snow in kinds
+        if (hasRain && hasSnow) {
+            d.summary = when {
+                first == PrecipitationKind.rain && last == PrecipitationKind.snow -> "Rain then snow"
+                first == PrecipitationKind.snow && last == PrecipitationKind.rain -> "Snow then rain"
+                else -> "Rain and snow"
+            }
+            val snowHours = kinds.count { it == PrecipitationKind.snow }
+            d.condition = if (snowHours * 2 > kinds.size) WeatherCondition.snow else WeatherCondition.rain
+        } else if (hasRain && (d.condition == WeatherCondition.snow || d.condition == WeatherCondition.snowShowers ||
+                    d.condition == WeatherCondition.snowGrains)) {
+            d.condition = WeatherCondition.rain
+        } else if (hasSnow && (d.condition == WeatherCondition.rain || d.condition == WeatherCondition.rainShowers ||
+                    d.condition == WeatherCondition.drizzle)) {
+            d.condition = WeatherCondition.snow
+        }
+        return d
     }
 
     companion object {
