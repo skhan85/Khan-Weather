@@ -57,15 +57,25 @@ def get(url, data=None, tries=4):
     return None
 
 
+def num(v, scale):
+    v = v.strip().upper()
+    if v in ("M", "S", ""):
+        return None
+    return 0.0 if v == "T" else float(v.rstrip("A")) * scale
+
+
 def reports(sid, start, end):
-    body = json.dumps({"sid": sid, "sdate": start, "edate": end, "elems": "snow"}).encode()
+    """Day -> (snow cm, melted water mm, mean temperature °C) as the airport reported them."""
+    body = json.dumps({"sid": sid, "sdate": start, "edate": end, "elems": "snow,pcpn,avgt"}).encode()
     d = get("https://data.rcc-acis.org/StnData", body) or {}
     out = {}
-    for day, v in d.get("data", []):
-        v = v.strip().upper()
-        if v in ("M", "S", ""):
+    for day, snow, pcpn, avgt in d.get("data", []):
+        cm = num(snow, 2.54)
+        if cm is None:
             continue
-        out[day] = 0.0 if v == "T" else float(v.rstrip("A")) * 2.54
+        mm = num(pcpn, 25.4)
+        t = num(avgt, 1)
+        out[day] = (cm, mm, (t - 32) * 5 / 9 if t is not None else None)
     return out
 
 
@@ -104,14 +114,15 @@ def main():
         for start, end in WINTERS:
             obs = reports(sid, start, end)
             fc = forecast(lat, lon, tz, start, end)
-            for day, cm in obs.items():
+            for day, (cm, mm, avgt) in obs.items():
                 f = fc.get(day)
                 water = f["water"] if f else 0.0
                 if cm < 1 and water < 1:
                     continue
                 rows.append({"sid": sid, "day": day, "obs": cm, "water": water,
                              "om": f["om"] if f else 0.0, "rT": f["rT"] if f else 0.0,
-                             "temp": statistics.mean(f["temps"]) if f and f["temps"] else None})
+                             "temp": statistics.mean(f["temps"]) if f and f["temps"] else None,
+                             "obs_water": mm, "obs_temp": avgt})
             print(f"{name} {start[:4]}: {len(obs)} reports, {len(fc)} forecast snow days", flush=True)
     if not rows:
         print("no data"); sys.exit(1)
@@ -143,6 +154,23 @@ def main():
         if len(b) >= 5:
             print(f"  {lo:>4} to {hi:>3} °C: {len(b):4} days, ratio "
                   f"{10 * sum(r['obs'] for r in b) / sum(r['water'] for r in b):.1f}:1")
+    # The ratio above also carries the models' own water errors (lake-effect snow they miss).
+    # The airports measure the melted water too, so their own ratio is the snow itself.
+    pure = [r for r in rows if r["obs"] >= 2.5 and (r["obs_water"] or 0) >= 2 and r["obs_temp"] is not None
+            and r["obs_temp"] <= 0]
+    if pure:
+        print(f"\nReported ratio (reported snow / reported melted water, {len(pure)} snow days at or below 0 °C): "
+              f"{10 * sum(r['obs'] for r in pure) / sum(r['obs_water'] for r in pure):.1f}:1, median "
+              f"{statistics.median(10 * r['obs'] / r['obs_water'] for r in pure):.1f}:1")
+        for lo, hi in ((-99, -10), (-10, -6), (-6, -3), (-3, 0)):
+            b = [r for r in pure if lo < r["obs_temp"] <= hi]
+            if len(b) >= 5:
+                print(f"  day average {lo:>4} to {hi:>3} °C: {len(b):4} days, ratio "
+                      f"{10 * sum(r['obs'] for r in b) / sum(r['obs_water'] for r in b):.1f}:1")
+        both_w = [r for r in pure if r["water"] >= 1]
+        if both_w:
+            print(f"Forecast snow water vs reported melted water on those days ({len(both_w)}): "
+                  f"{sum(r['water'] for r in both_w) / sum(r['obs_water'] for r in both_w):.0%}")
     with open("snow-ratio-report.json", "w") as fh:
         json.dump(rows, fh)
 
