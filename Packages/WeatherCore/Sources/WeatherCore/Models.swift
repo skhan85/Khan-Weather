@@ -223,7 +223,6 @@ public struct DailyForecast: Equatable, Codable, Sendable, Identifiable {
     }
 }
 
-/// Fifteen minutes of precipitation from the short-range forecast, used for "rain starting in 20 min".
 /// Snow and the water it melts to. The app counts 0.7 mm of water per cm of snow (about 14:1),
 /// what Great Lakes airports measured on snow days at or below 0 °C (13.8:1 over 360 days,
 /// tools/score_snow_ratio.py). Open-Meteo's snowfall is 7:1 (0.7 cm per mm of water), half that,
@@ -236,6 +235,7 @@ public enum SnowWater {
     public static func fromOpenMeteo(_ cm: Double?) -> Double? { cm.map { fromOpenMeteo($0) } }
 }
 
+/// Fifteen minutes of precipitation from the short-range forecast, used for "rain starting in 20 min".
 public struct PrecipitationSlot: Equatable, Codable, Sendable {
     /// Start of the 15-minute period.
     public var time: Date
