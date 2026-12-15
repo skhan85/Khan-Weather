@@ -1,0 +1,32 @@
+name: Score snow amounts
+
+# How many cm of snow per mm of water matches snow reports? (tools/score_snow_ratio.py)
+# Run by hand, or on a push that changes the scorer. Linux: GitHub's Mac runners can't reach
+# api.open-meteo.com.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/score_snow_ratio.py
+      - .github/workflows/score-snow-ratio.yml
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Score
+        working-directory: tools
+        run: python3 -u score_snow_ratio.py | tee snow-ratio-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snow-ratio-results
+          path: |
+            tools/snow-ratio-report.json
+            tools/snow-ratio-report.txt
