@@ -32,7 +32,7 @@ jobs:
       - name: Cancel for a retry if no Mac takes the build
         env:
           GH_TOKEN: ${{ github.token }}
-          WAIT_MINUTES: "12"
+          WAIT_MINUTES: "0"
           LAST_ATTEMPT: "6"
         run: |
           set -euo pipefail
