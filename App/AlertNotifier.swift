@@ -14,11 +14,14 @@ enum AlertNotifier {
     static let advisoriesKey = "alertNotificationsAdvisories"
     static let rainKey = "rainNotifications"
     static let frostKey = "frostNotifications"
+    static let winterKey = "winterNotifications"
     static let stormKey = "stormNotifications"
     static let morningBriefingKey = "morningBriefingNotifications"
     static let frequencyKey = "notificationFrequency"
     private static let lastStormKey = "lastStormNotification"
     private static let lastFrostDayKey = "lastFrostNotificationDay"
+    private static let lastSnowTonightDayKey = "lastSnowTonightDay"
+    private static let lastIceEndKey = "lastIceNotificationEnd"
     private static let lastMorningDayKey = "lastMorningBriefingDay"
     private static let lastRainKey = "lastRainNotification"
     private static let lastLocationKey = "lastCurrentLocation"
@@ -42,6 +45,8 @@ enum AlertNotifier {
     static var isEnabled: Bool { defaults.bool(forKey: enabledKey) }
     static var rainEnabled: Bool { defaults.bool(forKey: rainKey) }
     static var frostEnabled: Bool { defaults.bool(forKey: frostKey) }
+    /// Freezing rain and snow tonight: on until it's switched off.
+    static var winterEnabled: Bool { defaults.object(forKey: winterKey) as? Bool ?? true }
     /// Until it's switched either way, storm heads-ups follow the alert or rain switch.
     static var stormEnabled: Bool { defaults.object(forKey: stormKey) as? Bool ?? (isEnabled || rainEnabled) }
     static var morningBriefingEnabled: Bool { defaults.object(forKey: morningBriefingKey) as? Bool ?? true }
@@ -62,7 +67,7 @@ enum AlertNotifier {
     /// Asks iOS for the next background check. iOS decides the actual time.
     static func schedule() {
         publishSwitches()
-        guard isEnabled || rainEnabled || frostEnabled || stormEnabled else { return }
+        guard isEnabled || rainEnabled || frostEnabled || stormEnabled || winterEnabled else { return }
         let request = BGAppRefreshTaskRequest(identifier: taskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
@@ -75,7 +80,7 @@ enum AlertNotifier {
     /// When iOS last let the app check in the background, for the status rows in Settings.
     static var lastBackgroundCheck: Date? { defaults.object(forKey: lastBackgroundCheckKey) as? Date }
     static var lastBackgroundReason: String? { defaults.string(forKey: lastBackgroundReasonKey) }
-    static var anyEnabled: Bool { isEnabled || rainEnabled || frostEnabled || stormEnabled || morningBriefingEnabled }
+    static var anyEnabled: Bool { isEnabled || rainEnabled || frostEnabled || stormEnabled || morningBriefingEnabled || winterEnabled }
 
     /// The app was installed again (sideloading does this often) and iOS forgot the permission,
     /// but the switches are still on: ask again so they mean something.
@@ -210,19 +215,23 @@ enum AlertNotifier {
     private static let scheduledRainKey = "scheduledRainNotifications"
     private static let scheduledFrostKey = "scheduledFrostNotification"
     private static let scheduledMorningKey = "scheduledMorningNotification"
+    private static let scheduledIceKey = "scheduledIceNotification"
+    private static let scheduledSnowTonightKey = "scheduledSnowTonightNotification"
     private static let rainAheadIDs = ["rain-ahead", "rain-ahead-soon", "rain-ahead-0", "rain-ahead-1", "rain-ahead-2"]
     private static let frostAheadID = "frost-ahead"
     private static let morningID = "morning-briefing"
+    private static let winterAheadIDs = ["ice-ahead", "snow-tonight-ahead"]
 
     /// One forecast fetch (with hyperlocal radar + nowcast) for rain, frost and morning briefing
     /// at the last known location. Schedules multiple future wet windows up to 24 hours ahead.
     static func checkForecast(provider: OpenMeteoProvider = OpenMeteoProvider(), foreground: Bool = false) async {
         ModelBlend.loadCachedState()
         let center = UNUserNotificationCenter.current()
-        guard rainEnabled || frostEnabled || morningBriefingEnabled, let here = lastLocation else {
+        guard rainEnabled || frostEnabled || morningBriefingEnabled || winterEnabled, let here = lastLocation else {
             if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
             if !frostEnabled { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
             if !morningBriefingEnabled { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
+            if !winterEnabled { center.removePendingNotificationRequests(withIdentifiers: winterAheadIDs) }
             return
         }
         let likelyCold = abs(here.latitude) >= 35
@@ -245,6 +254,7 @@ enum AlertNotifier {
             if !rainEnabled { center.removePendingNotificationRequests(withIdentifiers: rainAheadIDs) }
             if !frostEnabled { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
             if !morningBriefingEnabled { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
+            if !winterEnabled { center.removePendingNotificationRequests(withIdentifiers: winterAheadIDs) }
             return
         }
         let radar = await radarNow ?? nil
@@ -274,6 +284,10 @@ enum AlertNotifier {
         else { center.removePendingNotificationRequests(withIdentifiers: [frostAheadID]) }
         if morningBriefingEnabled { await checkMorningBriefing(forecast, now: now) }
         else { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
+        if winterEnabled {
+            await checkIce(forecast, now: now)
+            await checkSnowTonight(forecast, now: now)
+        } else { center.removePendingNotificationRequests(withIdentifiers: winterAheadIDs) }
     }
 
     /// A scheduled heads-up whose time has passed has been shown: count it as sent. Pending ones
@@ -295,8 +309,18 @@ enum AlertNotifier {
             if at <= now { defaults.set(day, forKey: lastMorningDayKey) }
             defaults.removeObject(forKey: scheduledMorningKey)
         }
+        if let a = defaults.array(forKey: scheduledIceKey), a.count == 2,
+           let at = a[0] as? Date, let end = a[1] as? Date {
+            if at <= now { defaults.set(end, forKey: lastIceEndKey) }
+            defaults.removeObject(forKey: scheduledIceKey)
+        }
+        if let a = defaults.array(forKey: scheduledSnowTonightKey), a.count == 2,
+           let at = a[0] as? Date, let day = a[1] as? String {
+            if at <= now { defaults.set(day, forKey: lastSnowTonightDayKey) }
+            defaults.removeObject(forKey: scheduledSnowTonightKey)
+        }
         UNUserNotificationCenter.current().removePendingNotificationRequests(
-            withIdentifiers: rainAheadIDs + [frostAheadID, morningID]
+            withIdentifiers: rainAheadIDs + [frostAheadID, morningID] + winterAheadIDs
         )
     }
 
@@ -421,6 +445,56 @@ enum AlertNotifier {
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSince(now), repeats: false)
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: frostAheadID, content: content, trigger: trigger))
             defaults.set([at, today], forKey: scheduledFrostKey)
+        }
+    }
+
+    // MARK: Freezing rain and snow tonight
+
+    /// "Freezing rain likely": once per spell, as soon as it's found in the next 18 hours; found
+    /// overnight for later in the morning, it waits until 7 AM.
+    private static func checkIce(_ forecast: Forecast, now: Date = Date()) async {
+        guard let ice = WinterHeadsUp.ice(forecast, now: now) else { return }
+        // One heads-up per spell: a spell starting within 6 hours of the last one's end is the same one.
+        if let lastEnd = defaults.object(forKey: lastIceEndKey) as? Date,
+           ice.start <= lastEnd.addingTimeInterval(6 * 3600) { return }
+        let tz = forecast.timeZone
+        let content = UNMutableNotificationContent()
+        content.title = WinterHeadsUp.iceTitle(ice)
+        content.body = WinterHeadsUp.iceBody(start: TimeText.hour(ice.start, tz), end: TimeText.hour(ice.end, tz),
+                                             coldest: WeatherFormat.temperature(ice.coldest),
+                                             startsNow: ice.start <= now)
+        content.sound = .default
+        content.threadIdentifier = "winter"
+        if let at = ice.fireAt {
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSince(now), repeats: false)
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "ice-ahead", content: content, trigger: trigger))
+            defaults.set([at, ice.end], forKey: scheduledIceKey)
+        } else {
+            defaults.set(ice.end, forKey: lastIceEndKey)
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "ice-\(Int(ice.start.timeIntervalSince1970))", content: content, trigger: nil))
+        }
+    }
+
+    /// "About 6 cm of snow tonight", once a night: at 6 PM, or when found later in the evening.
+    private static func checkSnowTonight(_ forecast: Forecast, now: Date = Date()) async {
+        guard let snow = WinterHeadsUp.snowTonight(forecast, now: now),
+              defaults.string(forKey: lastSnowTonightDayKey) != snow.dayKey else { return }
+        let tz = forecast.timeZone
+        let content = UNMutableNotificationContent()
+        content.title = WinterHeadsUp.snowTitle(snow)
+        content.body = WinterHeadsUp.snowBody(start: TimeText.hour(snow.start, tz), end: TimeText.hour(snow.end, tz))
+        content.sound = .default
+        content.threadIdentifier = "winter"
+        if let at = snow.fireAt {
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSince(now), repeats: false)
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "snow-tonight-ahead", content: content, trigger: trigger))
+            defaults.set([at, snow.dayKey], forKey: scheduledSnowTonightKey)
+        } else {
+            defaults.set(snow.dayKey, forKey: lastSnowTonightDayKey)
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "snow-tonight-\(snow.dayKey)", content: content, trigger: nil))
         }
     }
 

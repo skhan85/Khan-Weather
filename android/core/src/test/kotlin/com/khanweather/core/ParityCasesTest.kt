@@ -114,4 +114,22 @@ class ParityCasesTest {
             assertEquals(row.str("line"), c.line(wet), "$verdict $backing $against")
         }
     }
+
+    @Test fun winterHeadsUpWording() {
+        val list = rows("winterHeadsUp")
+        check(list.isNotEmpty())
+        for (row in list) {
+            if (row.str("kind") == "ice") {
+                val ice = WinterHeadsUp.Ice(0.0, 0.0, row.str("drizzleOnly") == "true", 0.0, row.num("chance") ?: 0.0, null)
+                assertEquals(row.str("title"), WinterHeadsUp.iceTitle(ice))
+                assertEquals(row.str("body"), WinterHeadsUp.iceBody(row.str("start")!!, row.str("end")!!,
+                    row.str("coldest")!!, row.str("startsNow") == "true"))
+            } else {
+                val snow = WinterHeadsUp.SnowTonight(row.num("cm") ?: 0.0, 0.0, 0.0, "", null)
+                val unit = PrecipitationUnit.valueOf(row.str("unit")!!)
+                assertEquals(row.str("title"), WinterHeadsUp.snowTitle(snow, unit))
+                assertEquals(row.str("body"), WinterHeadsUp.snowBody(row.str("start")!!, row.str("end")!!))
+            }
+        }
+    }
 }

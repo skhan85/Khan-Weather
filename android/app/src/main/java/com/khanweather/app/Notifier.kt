@@ -39,6 +39,7 @@ object Notifier {
     private const val ALERTS = "alerts"
     private const val RAIN = "rain"
     private const val FROST = "frost"
+    private const val WINTER = "winter"
     private const val MORNING = "morning"
     private const val STORM = "storm"
     private const val COUNTDOWN = "countdown"
@@ -52,6 +53,7 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(ALERTS, "Weather alerts", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(RAIN, "Rain and snow starting", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(FROST, "Frost tonight", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(WINTER, "Freezing rain and snow tonight", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(MORNING, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(STORM, "Storm heading your way", NotificationManager.IMPORTANCE_HIGH))
         // Silent, and shown in full on the lock screen, like the iPhone's Live Activity.
@@ -146,6 +148,7 @@ object Notifier {
             if (!Prefs.rainNotifications) wm.cancelAllWorkByTag(RAIN_AHEAD)
             if (!Prefs.frostNotifications) wm.cancelAllWorkByTag(FROST_AHEAD)
             if (!Prefs.morningBriefing) wm.cancelAllWorkByTag(MORNING_AHEAD)
+            if (!Prefs.winterNotifications) wm.cancelAllWorkByTag(WINTER_AHEAD)
         }
     }
 
@@ -154,6 +157,7 @@ object Notifier {
     private const val RAIN_AHEAD = "rain-ahead"
     private const val FROST_AHEAD = "frost-ahead"
     private const val MORNING_AHEAD = "morning-briefing"
+    private const val WINTER_AHEAD = "winter-ahead"
     private val quietPeriod get() = Prefs.quietPeriodSeconds
     private fun epochPref(key: String) = Prefs.prefs.getString(key, null)?.toDoubleOrNull()
     private fun setEpochPref(key: String, v: Epoch) = Prefs.prefs.edit().putString(key, v.toString()).apply()
@@ -177,6 +181,10 @@ object Notifier {
         if (Prefs.rainNotifications) checkRain(context, forecast, now) else wm.cancelAllWorkByTag(RAIN_AHEAD)
         if (Prefs.frostNotifications) checkFrost(context, forecast, now) else wm.cancelAllWorkByTag(FROST_AHEAD)
         if (Prefs.morningBriefing) checkMorningBriefing(context, forecast, now) else wm.cancelAllWorkByTag(MORNING_AHEAD)
+        if (Prefs.winterNotifications) {
+            checkIce(context, forecast, now)
+            checkSnowTonight(context, forecast, now)
+        } else wm.cancelAllWorkByTag(WINTER_AHEAD)
     }
 
     /**
@@ -380,6 +388,46 @@ object Notifier {
         } else {
             planAt(context, "$FROST_AHEAD-$today", FROST_AHEAD, cal.settingHour(now, 14), FROST, 3, title, body,
                 "lastFrostNotificationDay", today, now)
+        }
+    }
+
+    /**
+     * "Freezing rain likely": once per spell, as soon as it's found in the next 18 hours; found
+     * overnight for later in the morning, it waits until 7 AM. Same rules and words as iPhone.
+     */
+    private fun checkIce(context: Context, forecast: Forecast, now: Epoch) {
+        val ice = WinterHeadsUp.ice(forecast, now) ?: return
+        // One heads-up per spell: a spell starting within 6 hours of the last one's end is the same one.
+        val lastEnd = epochPref("lastIceNotificationEnd")
+        if (lastEnd != null && ice.start <= lastEnd + 6 * 3600) return
+        val zone = forecast.timeZoneIdentifier
+        val title = WinterHeadsUp.iceTitle(ice)
+        val body = WinterHeadsUp.iceBody(TimeText.hour(ice.start, zone), TimeText.hour(ice.end, zone),
+            WeatherFormat.temperature(ice.coldest), startsNow = ice.start <= now)
+        val at = ice.fireAt
+        if (at == null) {
+            setEpochPref("lastIceNotificationEnd", ice.end)
+            post(context, WINTER, 7, title, body)
+        } else {
+            planAt(context, "$WINTER_AHEAD-ice", WINTER_AHEAD, at, WINTER, 7, title, body,
+                "lastIceNotificationEnd", ice.end.toString(), now)
+        }
+    }
+
+    /** "About 6 cm of snow tonight", once a night: at 6 PM, or when found later in the evening. */
+    private fun checkSnowTonight(context: Context, forecast: Forecast, now: Epoch) {
+        val snow = WinterHeadsUp.snowTonight(forecast, now) ?: return
+        if (Prefs.prefs.getString("lastSnowTonightDay", null) == snow.dayKey) return
+        val zone = forecast.timeZoneIdentifier
+        val title = WinterHeadsUp.snowTitle(snow)
+        val body = WinterHeadsUp.snowBody(TimeText.hour(snow.start, zone), TimeText.hour(snow.end, zone))
+        val at = snow.fireAt
+        if (at == null) {
+            Prefs.prefs.edit().putString("lastSnowTonightDay", snow.dayKey).apply()
+            post(context, WINTER, 8, title, body)
+        } else {
+            planAt(context, "$WINTER_AHEAD-snow-${snow.dayKey}", WINTER_AHEAD, at, WINTER, 8, title, body,
+                "lastSnowTonightDay", snow.dayKey, now)
         }
     }
 

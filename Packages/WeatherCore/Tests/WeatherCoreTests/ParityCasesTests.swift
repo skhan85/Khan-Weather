@@ -27,6 +27,12 @@ final class ParityCasesTests: XCTestCase {
             let counts: Bool; let reportWet: Bool; let line: String
         }
         let reportCheckLine: [CheckLine]
+        struct Winter: Decodable {
+            let kind: String; let drizzleOnly: Bool?; let chance: Double?; let cm: Double?; let unit: String?
+            let start: String; let end: String; let coldest: String?; let startsNow: Bool?
+            let title: String; let body: String
+        }
+        let winterHeadsUp: [Winter]
     }
 
     private func load() throws -> Cases {
@@ -106,6 +112,26 @@ final class ParityCasesTests: XCTestCase {
             let check = ReportCheck(miss: c.miss, verdict: try XCTUnwrap(ReportCheck.Verdict(rawValue: c.verdict)),
                                     backing: c.backing, against: c.against, counts: c.counts)
             XCTAssertEqual(check.line(reportWet: c.reportWet), c.line, "\(c.verdict) \(c.backing) \(c.against)")
+        }
+    }
+
+    func testWinterHeadsUpWording() throws {
+        let cases = try load().winterHeadsUp
+        XCTAssertFalse(cases.isEmpty)
+        let t0 = Date(timeIntervalSince1970: 1_795_000_000)
+        for c in cases {
+            if c.kind == "ice" {
+                let ice = WinterHeadsUp.Ice(start: t0, end: t0, drizzleOnly: c.drizzleOnly ?? false, coldest: 0,
+                                            chance: c.chance ?? 0, fireAt: nil)
+                XCTAssertEqual(WinterHeadsUp.iceTitle(ice), c.title)
+                XCTAssertEqual(WinterHeadsUp.iceBody(start: c.start, end: c.end, coldest: c.coldest ?? "",
+                                                     startsNow: c.startsNow ?? false), c.body)
+            } else {
+                let snow = WinterHeadsUp.SnowTonight(centimetres: c.cm ?? 0, start: t0, end: t0, dayKey: "", fireAt: nil)
+                let unit = try XCTUnwrap(PrecipitationUnit(rawValue: c.unit ?? ""))
+                XCTAssertEqual(WinterHeadsUp.snowTitle(snow, unit: unit), c.title)
+                XCTAssertEqual(WinterHeadsUp.snowBody(start: c.start, end: c.end), c.body)
+            }
         }
     }
 }

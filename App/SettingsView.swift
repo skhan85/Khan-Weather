@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(RainLiveActivity.enabledKey) private var rainLiveActivity = true
     @AppStorage(AlertNotifier.rainKey) private var rainNotifications = false
     @AppStorage(AlertNotifier.frostKey) private var frostNotifications = false
+    @AppStorage(AlertNotifier.winterKey) private var winterNotifications = true
     /// Nil until switched, so it follows the alert and rain switches (see AlertNotifier.stormEnabled).
     @AppStorage(AlertNotifier.stormKey) private var stormNotifications: Bool?
     @AppStorage(AlertNotifier.morningBriefingKey) private var morningBriefing = true
@@ -130,6 +131,15 @@ struct SettingsView: View {
                                 if allowed { AlertNotifier.schedule(); BackgroundLocation.shared.start() } else { frostNotifications = false }
                             }
                         }
+                    Toggle("Freezing rain and snow tonight", isOn: $winterNotifications)
+                        .onChange(of: winterNotifications) { _, on in
+                            guard on else { return }
+                            Task {
+                                let allowed = await AlertNotifier.requestPermission()
+                                notificationsDenied = !allowed
+                                if allowed { AlertNotifier.schedule(); BackgroundLocation.shared.start() } else { winterNotifications = false }
+                            }
+                        }
                     Toggle("Morning briefing (7:30 AM)", isOn: $morningBriefing)
                         .onChange(of: morningBriefing) { _, on in
                             guard on else { return }
@@ -148,7 +158,7 @@ struct SettingsView: View {
                     if notificationsDenied {
                         Text("Notifications are turned off for Khan Weather. Turn them on in the iPhone Settings app, under Notifications.")
                     } else {
-                        Text("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm and frost heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or widget runs. Without true push (not available on a free Apple ID), live checks depend on iOS waking the app or home screen widget.")
+                        Text("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm, frost, freezing rain and snow tonight heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or widget runs. Without true push (not available on a free Apple ID), live checks depend on iOS waking the app or home screen widget.")
                     }
                 }
                 Section {
