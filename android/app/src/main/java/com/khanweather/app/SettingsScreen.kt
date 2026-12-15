@@ -82,12 +82,14 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 SettingSwitch("Frost tonight", Prefs.frostNotifications) { Prefs.frostNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
+                SettingSwitch("Freezing rain and snow tonight", Prefs.winterNotifications) { Prefs.winterNotifications = it; if (it) ensureNotificationPermission(); changed() }
+                RowDivider()
                 SettingSwitch("Morning briefing (7:30 AM)", Prefs.morningBriefing) { Prefs.morningBriefing = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
                 Choice("Rain & storm frequency", listOf("frequent", "standard"), Prefs.notificationFrequency,
                     { if (it == "standard") "Standard (3 h cooldown)" else "Frequent (1 h cooldown)" }) { Prefs.notificationFrequency = it; changed() }
             }
-            Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm and frost heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or a background check runs.")
+            Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm, frost, freezing rain and snow tonight heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or a background check runs.")
             Section("Notification status", Icons.Filled.NotificationsActive, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                 fun granted(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(context, p) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED

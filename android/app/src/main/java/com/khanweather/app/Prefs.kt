@@ -120,6 +120,10 @@ object Prefs {
     var frostNotifications: Boolean
         get() = sp.getBoolean("frostNotifications", false)
         set(v) = sp.edit().putBoolean("frostNotifications", v).apply()
+    /** Freezing rain and snow tonight heads-ups, on until switched off. Same key as iPhone. */
+    var winterNotifications: Boolean
+        get() = sp.getBoolean("winterNotifications", true)
+        set(v) = sp.edit().putBoolean("winterNotifications", v).apply()
     var morningBriefing: Boolean
         get() = sp.getBoolean("morningBriefingNotifications", true)
         set(v) = sp.edit().putBoolean("morningBriefingNotifications", v).apply()

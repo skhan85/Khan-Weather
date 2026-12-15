@@ -826,5 +826,47 @@
       "reportWet": true,
       "line": "Checking your report against radar and nearby stations…"
     }
+  ],
+  "winterHeadsUp": [
+    {
+      "kind": "ice",
+      "drizzleOnly": false,
+      "chance": 80,
+      "start": "3 am",
+      "end": "7 am",
+      "coldest": "-2°",
+      "startsNow": false,
+      "title": "Freezing rain likely",
+      "body": "From about 3 am to 7 am, with the temperature at -2°. Roads, sidewalks and steps can turn to ice."
+    },
+    {
+      "kind": "ice",
+      "drizzleOnly": true,
+      "chance": 50,
+      "start": "9 pm",
+      "end": "11 pm",
+      "coldest": "0°",
+      "startsNow": true,
+      "title": "Freezing drizzle possible",
+      "body": "Now until about 11 pm, with the temperature at 0°. Roads, sidewalks and steps can turn to ice."
+    },
+    {
+      "kind": "snow",
+      "cm": 5.6,
+      "unit": "metric",
+      "start": "11 pm",
+      "end": "6 am",
+      "title": "About 6 cm of snow tonight",
+      "body": "Snow from about 11 pm to 6 am. Leave time to clear the driveway in the morning."
+    },
+    {
+      "kind": "snow",
+      "cm": 6.1,
+      "unit": "inches",
+      "start": "8 pm",
+      "end": "2 am",
+      "title": "About 2.4 in of snow tonight",
+      "body": "Snow from about 8 pm to 2 am. Leave time to clear the driveway in the morning."
+    }
   ]
 }
