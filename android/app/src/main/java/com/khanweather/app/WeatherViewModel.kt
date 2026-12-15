@@ -53,9 +53,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     /** Bumped when a report changes, so the Now card's report row redraws. */
     var reportVersion by mutableStateOf(0); private set
 
+    /** The forecast on screen is for where the phone actually is, so the rain scorecard notes it. */
+    private var scoreHere = false
+
     private fun show(f: Forecast) {
         unreported = f
-        state = LoadState.Loaded(f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports)))
+        val shown = f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports))
+        state = LoadState.Loaded(shown)
+        if (scoreHere) runCatching { RainScorecardStore.record(shown) }
     }
 
     /** This phone's report the Now card is showing, if any. */
@@ -69,10 +74,37 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun report(kind: ReportKind) {
         val shown = (state as? LoadState.Loaded)?.forecast ?: return
         val spot = reportSpot ?: shown.location
-        val r = ConditionReport(kind = kind, latitude = spot.latitude, longitude = spot.longitude)
+        // What the card said before any report, so the relay can look again when it was wrong.
+        val before = ReportKind.fromShown((unreported ?: shown).current.condition)
+        var r = ConditionReport(kind = kind, latitude = spot.latitude, longitude = spot.longitude, shown = before)
+        if (r.isMiss) r = r.copy(check = ReportCheck(verdict = ReportCheck.Verdict.pending))
         Reports.add(r)
         afterReportChange()
-        viewModelScope.launch { Reports.send(r) }
+        val id = r.id
+        viewModelScope.launch {
+            val sent = Reports.send(r)
+            if (!r.isMiss) return@launch
+            if (sent != Reports.SendResult.checking) {
+                // The relay didn't take the report (or is an older one): no second look to wait for.
+                Reports.setCheck(null, id)
+                afterReportChange()
+                return@launch
+            }
+            // The relay looks at radar, stations and the models in the background; ask twice.
+            for (wait in listOf(8_000L, 15_000L)) {
+                delay(wait)
+                if (Reports.mine().none { it.id == id }) return@launch   // undone
+                val check = Reports.check(id, r.coordinate)
+                if (check != null && check.verdict != ReportCheck.Verdict.pending) {
+                    Reports.setCheck(check, id)
+                    afterReportChange()
+                    return@launch
+                }
+            }
+            // No answer yet: drop the "Checking" line; a later refresh brings the look from the relay.
+            Reports.setCheck(null, id)
+            afterReportChange()
+        }
     }
 
     /** Takes back this phone's report here. */
@@ -121,6 +153,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         ModelBlend.loadCachedState(context.cacheDir)
         generation += 1
         val gen = generation
+        scoreHere = false
         val key = place?.id
         var showingStaleDiskCache = false
         if (lastPlaceKey != key) {
@@ -164,6 +197,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         val fallbackName = if (usingFallbackLocation) "Toronto" else null
+        scoreHere = place == null && !usingFallbackLocation
         if (place == null) {
             reportSpot = target
             val demo = Prefs.prefs.getString("demoReport", null)?.let { n -> ReportKind.values().firstOrNull { it.name == n } }
@@ -241,6 +275,12 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
         // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
         var observationSettled = earlyObs != null
+        // Both radar answers in (or timed out) with nothing from either: Next 2 hours says so.
+        val radarCovered = ECCCRadarProvider.covers(target)
+        var radarCheckDone = false
+        var relayDone = false
+        fun radarNoReading(): Boolean = radarGaveNoReading(radarCovered, radarCheckDone, relayDone, currentRadar,
+            relayHasFrames = !currentBundle?.nowcast?.slots.isNullOrEmpty())
         fun recomputeAndShow() {
             val radarNow = if (observationSettled) currentRadar else null
             val composed = with(WeatherLoader) {
@@ -251,6 +291,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     .applying(currentObs)
                     .applyingRadar(radarNow)
                     .applyingRadarNowcast(currentBundle?.nowcast, radarNow)
+                    .markingRadarNoReading(radarNoReading())
                     .calibratingEnsemblePop()
                     .agreeingNowWithNowcast()
                     .applyingSatelliteSky(if (observationSettled) currentSatellite else null)
@@ -282,10 +323,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 val b = bundleTask.await()
-                if (gen == generation && b != null) {
-                    b.reports?.let { relayReports = it }
-                    currentBundle = b
-                    recomputeAndShow()
+                if (gen == generation) {
+                    relayDone = true
+                    if (b != null) {
+                        b.reports?.let { relayReports = it }
+                        currentBundle = b
+                        recomputeAndShow()
+                    } else if (radarNoReading()) {
+                        recomputeAndShow()
+                    }
                 }
             }
             launch {
@@ -304,9 +350,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 val r = radarTask.await()
-                if (gen == generation && r != null) {
-                    currentRadar = r
-                    recomputeAndShow()
+                if (gen == generation) {
+                    radarCheckDone = true
+                    if (r != null) {
+                        currentRadar = r
+                        recomputeAndShow()
+                    } else if (radarNoReading()) {
+                        recomputeAndShow()
+                    }
                 }
             }
             launch {

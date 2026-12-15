@@ -38,9 +38,91 @@ final class ModelComparisonTests: XCTestCase {
             let refused = request.url!.query!.contains("gfs_hrrr")
             return (Data(json.utf8), HTTPURLResponse(url: request.url!, statusCode: refused ? 400 : 200,
                                                      httpVersion: nil, headerFields: nil)!)
-        })
+        }, cache: ModelDayCache())
         let days = try await provider.days(at: .fallback)
         XCTAssertEqual(days.map(\.model), [.canada, .blend])
+    }
+
+    /// Counts the requests a test loader answers.
+    final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add() { lock.lock(); n += 1; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+
+    static let oneDay = #"{"daily":{"time":[1794546000],"temperature_2m_max_gem_seamless":[2.9],"temperature_2m_min_gem_seamless":[-1.0]}}"#
+
+    func testATimeoutIsNotAskedAgainWithFewerModels() async {
+        let calls = Calls()
+        let provider = ModelComparisonProvider(loader: { _ in
+            calls.add()
+            throw URLError(.timedOut)
+        }, cache: ModelDayCache())
+        do {
+            _ = try await provider.days(at: .fallback)
+            XCTFail("a timeout should fail")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        XCTAssertEqual(calls.count, 1, "one wait, not two")
+    }
+
+    func testARateLimitOrServerErrorIsNotAskedAgain() async {
+        for status in [429, 503] {
+            let calls = Calls()
+            let provider = ModelComparisonProvider(loader: { request in
+                calls.add()
+                return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }, cache: ModelDayCache())
+            _ = try? await provider.days(at: .fallback)
+            XCTAssertEqual(calls.count, 1, "HTTP \(status)")
+        }
+    }
+
+    func testTheGridReusesTheComparisonForHalfAnHour() async throws {
+        let calls = Calls()
+        let clock = Calls()   // minutes since the first request
+        let start = Date(timeIntervalSince1970: 1_794_546_000)
+        let provider = ModelComparisonProvider(loader: { request in
+            calls.add()
+            return (Data(Self.oneDay.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, cache: ModelDayCache(), now: { start.addingTimeInterval(Double(clock.count) * 60) })
+        let first = try await provider.days(at: .fallback)
+        for _ in 0..<29 { clock.add() }
+        let again = try await provider.days(at: .fallback)
+        XCTAssertEqual(first, again)
+        XCTAssertEqual(calls.count, 1, "29 minutes later the screen reuses the answer")
+        clock.add()
+        _ = try await provider.days(at: .fallback)
+        XCTAssertEqual(calls.count, 2, "after 30 minutes it asks again")
+    }
+
+    func testAFailureIsNotKept() async throws {
+        let calls = Calls()
+        let provider = ModelComparisonProvider(loader: { request in
+            calls.add()
+            if calls.count == 1 { throw URLError(.notConnectedToInternet) }
+            return (Data(Self.oneDay.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }, cache: ModelDayCache())
+        _ = try? await provider.days(at: .fallback)
+        let days = try await provider.days(at: .fallback)
+        XCTAssertFalse(days.isEmpty, "a retry after a failure asks again")
+    }
+
+    func testFailureReasonsSayWhatWentWrong() {
+        XCTAssertEqual(ModelComparisonProvider.failureReason(URLError(.timedOut)),
+                       "Open-Meteo, the model service, didn't answer in time. Try again in a minute.")
+        XCTAssertEqual(ModelComparisonProvider.failureReason(URLError(.cannotFindHost)),
+                       "Your phone couldn't look up Open-Meteo's address. A DNS filter or a network problem may be blocking it.")
+        XCTAssertEqual(ModelComparisonProvider.failureReason(URLError(.notConnectedToInternet)),
+                       "Your phone couldn't reach Open-Meteo, the model service. Check your connection and try again.")
+        XCTAssertEqual(ModelComparisonProvider.failureReason(ForecastError.httpStatus(429)),
+                       "Open-Meteo is limiting requests from your network right now (error 429). Try again in a minute.")
+        XCTAssertEqual(ModelComparisonProvider.failureReason(ForecastError.httpStatus(502)),
+                       "Open-Meteo, the model service, had a problem (error 502). Try again in a minute.")
+        XCTAssertEqual(ModelComparisonProvider.failureReason(ForecastError.httpStatus(400)),
+                       "Open-Meteo turned the request away (error 400).")
     }
 
     func testTheBlendIsUsedWhereItBeatBestMatch() {

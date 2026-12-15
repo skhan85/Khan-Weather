@@ -2,18 +2,24 @@ name: Score apps
 
 # Scores every app in the app forecast log (tools/log_apps.py) against the same stations
 # (tools/score_apps.py) and saves the table as app-scores.md on the app-forecast-log branch.
-# Weekly, and on demand.
+# Weekly, and on demand. GitHub often skips scheduled runs here, so it also runs after the app
+# forecast log saves, and scores only when the last table is 7 days old (or there is none).
 
 on:
   schedule:
     - cron: "47 13 * * 1"
   workflow_dispatch:
+  workflow_run:
+    workflows: [App forecast log]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: write
 
+# Its own group, so a waiting scoring run never cancels a waiting log run (Save retries the push).
 concurrency:
-  group: app-forecast-log
+  group: app-scores
   cancel-in-progress: false
 
 jobs:
@@ -26,14 +32,28 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch --depth=1 origin app-forecast-log
+          # Deep enough to find when app-scores.md last changed (a few log commits a day).
+          git fetch --depth=300 origin app-forecast-log
           git worktree add log origin/app-forecast-log
           git -C log switch -c app-forecast-log
+      - name: Due this week?
+        id: due
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(git -C log log -1 --format=%ct -- app-scores.md 2>/dev/null || true)
+          if [ -z "$last" ] || [ $(( $(date +%s) - last )) -ge $(( 7 * 86400 )) ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Last scores are from $(date -u -d @"$last" +%Y-%m-%d); next after 7 days."
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Score
+        if: steps.due.outputs.due == 'true'
         run: |
           python3 tools/score_apps.py log/app-forecast-log.jsonl > log/app-scores.md
           cat log/app-scores.md >> "$GITHUB_STEP_SUMMARY"
       - name: Save
+        if: steps.due.outputs.due == 'true'
         run: |
           cd log
           git add app-scores.md

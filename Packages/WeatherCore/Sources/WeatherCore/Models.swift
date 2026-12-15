@@ -329,6 +329,14 @@ public struct Forecast: Equatable, Codable, Sendable {
         Array(hourly.filter { $0.time.addingTimeInterval(3600) > date }.prefix(count))
     }
 
+    /// The hours left today in the forecast's time zone, from the current one (for when to wear
+    /// sunscreen and today's UV peak).
+    public func restOfTodayHours(from date: Date = Date()) -> [HourlyForecast] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return upcomingHours(from: date, count: 24).filter { calendar.isDate($0.time, inSameDayAs: date) }
+    }
+
     /// The next hours, with the first one showing current conditions (the same numbers as the
     /// "now" card, which may come from a nearby station) instead of the forecast for that hour.
     /// Smoothing runs over at least 48 hours before trimming so every caller (19, 24, 30, 48h)
@@ -433,7 +441,16 @@ public struct Forecast: Equatable, Codable, Sendable {
     func dayExtremeTimes(at date: Date = Date()) -> Set<Date> {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let byDay = Dictionary(grouping: hourly) { calendar.startOfDay(for: $0.time) }
+        // Group by day, looking up a day's bounds only when an hour falls outside the last ones.
+        var byDay: [Date: [HourlyForecast]] = [:]
+        var dayStart = Date.distantFuture, dayEnd = Date.distantPast
+        for h in hourly {
+            if h.time < dayStart || h.time >= dayEnd {
+                dayStart = calendar.startOfDay(for: h.time)
+                dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? h.time.addingTimeInterval(1)
+            }
+            byDay[dayStart, default: []].append(h)
+        }
         var out = Set<Date>()
         for hours in byDay.values {
             if let hi = hours.max(by: { $0.temperature < $1.temperature }) { out.insert(hi.time) }
@@ -656,7 +673,13 @@ public extension Forecast {
     func hours(on day: DailyForecast) -> [HourlyForecast] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        return hourly.filter { calendar.isDate($0.time, inSameDayAs: day.date) }
+        // Two calendar lookups for the day's bounds, not one per hour: this runs for every day row
+        // on every redraw, and with 14 days of hours a per-hour lookup made the app lag.
+        let start = calendar.startOfDay(for: day.date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else {
+            return hourly.filter { calendar.isDate($0.time, inSameDayAs: day.date) }
+        }
+        return hourly.filter { $0.time >= start && $0.time < end }
     }
 
     /// Daytime starts here for `highHours`.
@@ -673,8 +696,12 @@ public extension Forecast {
     }
 
     static func highSubset(_ hours: [HourlyForecast], calendar: Calendar) -> [HourlyForecast] {
-        let daytime = hours.filter { calendar.component(.hour, from: $0.time) >= daytimeStartHour }
-        let night = hours.filter { calendar.component(.hour, from: $0.time) < daytimeStartHour }
+        // `hours` are one day's, so daytime is everything from that day's 6 am.
+        guard let first = hours.first,
+              let sixAM = calendar.date(bySettingHour: daytimeStartHour, minute: 0, second: 0, of: first.time)
+        else { return hours }
+        let daytime = hours.filter { $0.time >= sixAM }
+        let night = hours.filter { $0.time < sixAM }
         guard let dayMax = daytime.map(\.temperature).max(),
               let nightMax = night.map(\.temperature).max(), nightMax > dayMax + 0.5 else { return hours }
         return daytime

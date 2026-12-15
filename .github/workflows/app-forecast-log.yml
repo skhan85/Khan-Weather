@@ -2,13 +2,29 @@ name: App forecast log
 
 # Each evening, saves what Khan Weather shows for each family place next to what other weather apps
 # forecast at the same moment (tools/log_apps.py), to app-forecast-log.jsonl on the app-forecast-log
-# branch. tools/score_apps.py scores them all against the same stations. Runs hourly because GitHub
-# often skips scheduled runs; a place is logged at the first run after 5 pm its local time, once a day.
+# branch. tools/score_apps.py scores them all against the same stations. A place is logged at the
+# first run after 5 pm its local time, once a day.
+#
+# GitHub hardly runs the hourly schedule here: in its first 13 hours it didn't run once, and the
+# other logs' hourly schedules run about every 8 hours. So this also runs after each run of the
+# other log workflows and of the builds on main. A run with nothing due ends in under a minute,
+# before the headless browser is installed.
 
 on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Forecast log
+      - National forecast log
+      - Ensemble log
+      - Hourly now check
+      - Score radar-motion nowcast
+      - Build unsigned IPA
+      - Android APK
+    types: [completed]
+    branches: [main]
   pull_request:
     paths:
       - tools/log_apps.py
@@ -30,11 +46,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # The Weather Channel's page loads its forecast after opening, so it's read in a headless browser.
-      - name: Install a headless browser
-        run: |
-          python3 -m pip install --quiet playwright
-          python3 -m playwright install --with-deps chromium
       - name: Check out the log branch
         if: github.event_name != 'pull_request'
         run: |
@@ -46,14 +57,24 @@ jobs:
           else
             git worktree add --orphan -b app-forecast-log log
           fi
-      - name: Log the places that are due
+      - name: Anything due?
+        id: due
         if: github.event_name != 'pull_request'
+        run: python3 tools/log_apps.py log/app-forecast-log.jsonl --check
+      # The Weather Channel's page loads its forecast after opening, so it's read in a headless browser.
+      - name: Install a headless browser
+        if: github.event_name == 'pull_request' || steps.due.outputs.due == 'true'
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Log the places that are due
+        if: github.event_name != 'pull_request' && steps.due.outputs.due == 'true'
         env:
           GOOGLE_WEATHER_KEY: ${{ secrets.GOOGLE_WEATHER_KEY }}
           ACCUWEATHER_KEY: ${{ secrets.ACCUWEATHER_KEY }}
         run: python3 tools/log_apps.py log/app-forecast-log.jsonl
       - name: Save
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.due.outputs.due == 'true'
         run: |
           cd log
           git add app-forecast-log.jsonl 2>/dev/null || exit 0

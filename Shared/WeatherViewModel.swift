@@ -69,14 +69,40 @@ final class WeatherViewModel: ObservableObject {
     /// nearby, the widget and the learner get it.
     func report(_ kind: ReportKind) {
         guard case .loaded(let shown) = state else { return }
-        let r = ConditionReport(kind: kind, at: reportSpot ?? shown.location)
+        // What the card said before any report, so the relay can look again when it was wrong.
+        let before = (unreported ?? shown).current.condition
+        var made = ConditionReport(kind: kind, at: reportSpot ?? shown.location, shown: ReportKind(shown: before))
+        if made.isMiss { made.check = ReportCheck(verdict: .pending) }
+        let r = made
         ConditionReportStore.add(r)
         if let unreported { show(unreported) }
+        let spot = r.coordinate, id = r.id
         Task {
-            _ = await RelayExtrasProvider().send(r)
+            let relay = RelayExtrasProvider()
+            let sent = await relay.send(r)
             #if canImport(WidgetKit)
             WidgetCenter.shared.reloadAllTimelines()
             #endif
+            guard r.isMiss else { return }
+            guard sent == .checking else {
+                // The relay didn't take the report (or is an older one): no second look to wait for.
+                ConditionReportStore.setCheck(nil, id: id)
+                if let unreported { show(unreported) }
+                return
+            }
+            // The relay looks at radar, stations and the models in the background; ask twice.
+            for wait in [8.0, 15.0] {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard ConditionReportStore.mine().contains(where: { $0.id == id }) else { return }   // undone
+                if let check = await relay.check(for: id, near: spot), check.verdict != .pending {
+                    ConditionReportStore.setCheck(check, id: id)
+                    if let unreported { show(unreported) }
+                    return
+                }
+            }
+            // No answer yet: drop the "Checking" line; a later refresh brings the look from the relay.
+            ConditionReportStore.setCheck(nil, id: id)
+            if let unreported { show(unreported) }
         }
     }
 
@@ -366,6 +392,14 @@ final class WeatherViewModel: ObservableObject {
         // 1:36 pm in Milton: a 0.4 mm/h echo first showed as rain on the model's damp air, then
         // flipped to "Cloudy" when the 89% reading arrived; it began raining 20 min later.
         var observationSettled = earlyObs != nil
+        // Both radar answers in (or timed out) with nothing from either: Next 2 hours says so.
+        let radarCovered = ECCCRadarProvider.covers(target)
+        var radarCheckDone = false
+        var relayDone = false
+        func radarNoReading() -> Bool {
+            Forecast.radarGaveNoReading(covered: radarCovered, checkDone: radarCheckDone, relayDone: relayDone,
+                                        check: currentRadar, relayHasFrames: !(currentBundle?.nowcast?.slots.isEmpty ?? true))
+        }
         func recomputeAndShow() {
             let radarNow = observationSettled ? currentRadar : nil
             let composed = currentBase
@@ -375,6 +409,7 @@ final class WeatherViewModel: ObservableObject {
                 .applying(currentObs)
                 .applyingRadar(radarNow)
                 .applyingRadarNowcast(currentBundle?.nowcast, radarNow: radarNow)
+                .markingRadarNoReading(radarNoReading())
                 .calibratingEnsemblePop()
                 .agreeingNowWithNowcast()
                 .applyingSatelliteSky(observationSettled ? currentSatellite : nil)
@@ -423,9 +458,12 @@ final class WeatherViewModel: ObservableObject {
                     }
                     if observed != nil || currentRadar != nil || currentSatellite != nil { recomputeAndShow() }
                 case .bundle(let bundle):
+                    relayDone = true
                     if let bundle {
                         if let nearbyReports = bundle.reports { self.relayReports = nearbyReports }
                         currentBundle = bundle
+                        recomputeAndShow()
+                    } else if radarNoReading() {
                         recomputeAndShow()
                     }
                 case .noaaMos(let mos):
@@ -443,8 +481,11 @@ final class WeatherViewModel: ObservableObject {
                     let reused = self.lastRadar[spot].flatMap {
                         Date().timeIntervalSince($0.time) < Self.radarReuseSeconds ? $0 : nil
                     }
+                    radarCheckDone = true
                     if let radar = fresh ?? reused {
                         currentRadar = radar
+                        recomputeAndShow()
+                    } else if radarNoReading() {
                         recomputeAndShow()
                     }
                 case .satellite(let sky):
@@ -458,7 +499,11 @@ final class WeatherViewModel: ObservableObject {
         guard gen == generation, case .loaded(let shown) = state else { return }
         cache[key] = Snapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality, at: Date())
         #if canImport(WidgetKit)
-        if place == nil { WidgetCenter.shared.reloadAllTimelines() }
+        if place == nil {
+            // Hand the widget the reading on screen first, so its refresh shows the same "now".
+            if let currentObs { NotificationShare.publishReading(currentObs, at: target) }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
         let diskSnap = DiskSnapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality)
         Task.detached(priority: .utility) { Self.saveDiskCache(diskSnap, for: key) }
@@ -518,7 +563,11 @@ final class WeatherViewModel: ObservableObject {
             let radarNow = await radar ?? nil
             let bundle = await bundleTask.value
             let full = base.applyingMosmixHourly(bundle?.mosmixHourly).applyingNoaaMos(await noaaMos).applyingGoogleHourly(bundle?.googleHourly).applying(obs).applyingRadar(radarNow)
-                .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow).calibratingEnsemblePop().agreeingNowWithNowcast()
+                .applyingRadarNowcast(bundle?.nowcast, radarNow: radarNow)
+                .markingRadarNoReading(Forecast.radarGaveNoReading(covered: ECCCRadarProvider.covers(target), checkDone: true,
+                                                                   relayDone: true, check: radarNow,
+                                                                   relayHasFrames: !(bundle?.nowcast?.slots.isEmpty ?? true)))
+                .calibratingEnsemblePop().agreeingNowWithNowcast()
                 .applyingSatelliteSky(await satellite)
                 .applyingReports(bundle?.reports ?? [])
                 .applyingObservedHigh(await observedHigh)

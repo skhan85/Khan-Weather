@@ -611,6 +611,12 @@ public extension Forecast {
     func tieBroken(_ o: Observation) -> Observation {
         guard o.dataProvider == "NETATMO", let official = o.officialTemperature,
               abs(o.temperature - official) > HyperlocalObservationProvider.tieBreakGap else { return o }
+        // A close group of home stations is the reading right here; an official station more than
+        // `officialFarKm` away is somewhere else (12 Dec, 1:18 am in Milton: home stations 3-6 km
+        // away all near 1-2° lost to Campbellville, 8 km away, at 0° because the models sat at -0.1°).
+        // Only a loose group, where one may sit by a wall or in the sun, goes to the models.
+        if HyperlocalObservationProvider.isCloseGroup(o.stationTemperatures),
+           (o.officialDistanceKm ?? 0) > HyperlocalObservationProvider.officialFarKm { return o }
         let low = forecastValue(at: o.observedAt) { $0.modelLow }
         let high = forecastValue(at: o.observedAt) { $0.modelHigh }
         let models = (low != nil && high != nil) ? (low! + high!) / 2 : forecastTemperature(at: o.observedAt)

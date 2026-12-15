@@ -9,6 +9,7 @@ Each snapshot, at airports around the world (near the family's places and a spre
 - nws         US National Weather Service gridded forecast (forecasters' edit of the National Blend)
 - metno       MET Norway locationforecast (yr.no)
 - mosmix      DWD MOSMIX-L station forecast, where the airport has a MOSMIX station
+- noaamos     NOAA LAMP then GFS MOS (as the app uses since PR #97), at US airports
 - metoffice   UK Met Office global spot forecast (only when MET_OFFICE_KEY is set; free tier
               is 360 calls a day, so only METOFFICE_MAX airports per snapshot)
 
@@ -184,6 +185,31 @@ def mosmix(sid):
     return out
 
 
+def noaa_mos(icao):
+    """LAMP where it has the hour, else GFS MOS filled hourly (gaps up to 3 h), as NoaaMos.swift."""
+    def series(model):
+        d = get(f"https://mesonet.agron.iastate.edu/api/1/mos.json?station={icao}&model={model}")
+        pts = {}
+        for r in (d or {}).get("data", []):
+            ft, f = r.get("ftime"), r.get("tmp")
+            if not ft or f is None or not -80 < f < 140:
+                continue
+            pts[iso_hour(ft.replace(" ", "T")[:13] + ":00:00Z")] = (f - 32) * 5 / 9
+        keys = sorted(pts)
+        out = {}
+        for a, b in zip(keys, keys[1:]):
+            gap = (b - a) // 3600
+            if 1 <= gap <= 3:
+                for k in range(gap):
+                    out[a + 3600 * k] = pts[a] + (pts[b] - pts[a]) * k / gap
+        if keys:
+            out[keys[-1]] = pts[keys[-1]]
+        return out
+    allh = series("GFS")
+    allh.update(series("LAV"))
+    return sorted(allh.items()) or None
+
+
 def metoffice(lat, lon, key):
     d = get(f"https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/hourly?latitude={lat:.4f}&longitude={lon:.4f}",
             headers={"apikey": key, "accept": "application/json"})
@@ -219,6 +245,10 @@ def main():
             s = nws(icao, lat, lon, nws_cache)
             if s:
                 series["nws"] = s
+        if icao.startswith("K"):
+            s = noaa_mos(icao)
+            if s:
+                series["noaamos"] = s
         s = metno(lat, lon)
         if s:
             series["metno"] = s

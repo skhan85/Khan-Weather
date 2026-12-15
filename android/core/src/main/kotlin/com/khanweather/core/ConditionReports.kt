@@ -67,6 +67,74 @@ enum class ReportKind {
         rainAndSnow -> 0.15 to 0.15
         freezingRain -> 0.3 to 0.0
     }
+
+    companion object {
+        /** The report that means what the Now card showed, so the relay can tell a "that's wrong"
+         *  report from one that agrees (null when the card's condition isn't known). */
+        fun fromShown(c: WeatherCondition): ReportKind? = when (c) {
+            WeatherCondition.clear, WeatherCondition.mainlyClear -> clear
+            WeatherCondition.partlyCloudy -> partlyCloudy
+            WeatherCondition.mostlyCloudy, WeatherCondition.overcast -> cloudy
+            WeatherCondition.fog -> fog
+            WeatherCondition.drizzle -> drizzle
+            WeatherCondition.freezingDrizzle, WeatherCondition.freezingRain -> freezingRain
+            WeatherCondition.rain, WeatherCondition.rainShowers -> rain
+            WeatherCondition.snow, WeatherCondition.snowGrains, WeatherCondition.snowShowers -> snow
+            WeatherCondition.thunderstorm, WeatherCondition.thunderstormHail -> thunderstorm
+            WeatherCondition.unknown -> null
+        }
+    }
+}
+
+/**
+ * What the relay found when it looked again at a report that disagreed with the Now card
+ * (tools/learn/recheck.py): fresh radar, nearby stations and the models at the spot.
+ */
+@Serializable
+data class ReportCheck(
+    /** "rain" (wet against dry), "type" (snow against rain) or "sky" (sunny against cloudy, fog). */
+    val miss: String? = null,
+    val verdict: Verdict,
+    /** What backed the report, or went against it: "radar", a station's name, "most models". */
+    val backing: List<String> = emptyList(),
+    val against: List<String> = emptyList(),
+    /** The report counts for the forecast (and on other phones): the relay's weighing, from the
+     *  second look, the reporter's track record and other reports nearby. */
+    val counts: Boolean = true,
+) {
+    @Suppress("EnumEntryName")
+    @Serializable
+    enum class Verdict(val wire: String) {
+        /** The relay is still looking. */
+        pending("pending"), backsReport("backs_report"), backsForecast("backs_forecast"), unclear("unclear");
+
+        companion object {
+            fun fromWire(s: String): Verdict? = entries.firstOrNull { it.wire == s }
+        }
+    }
+
+    /** The Now card's line under "Sky from your report". [reportWet]: the report says rain or snow. */
+    fun line(reportWet: Boolean): String {
+        fun join(names: List<String>): String =
+            if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        val learns = if (miss == "rain") " Logged as a miss so the rain forecast here learns from it."
+                     else " Logged as a miss."
+        val tail = if (counts) learns else " Your report stays on your phone until someone nearby reports the same."
+        return when {
+            verdict == Verdict.pending -> "Checking your report against radar and nearby stations…"
+            verdict == Verdict.backsReport && backing.isNotEmpty() ->
+                "Checked again: ${join(backing)} ${if (backing.size == 1) "backs" else "back"} your report." + learns
+            verdict == Verdict.backsForecast && against.isNotEmpty() -> {
+                val one = against.size == 1
+                val says = if (miss == "rain") {
+                    if (reportWet) (if (one) "reads dry here" else "read dry here")
+                    else (if (one) "still shows rain here" else "still show rain here")
+                } else if (one) "agrees with the forecast" else "agree with the forecast"
+                "Checked again: ${join(against)} $says." + tail
+            }
+            else -> "Checked again: nothing nearby could confirm it or rule it out." + tail
+        }
+    }
 }
 
 @Serializable
@@ -78,12 +146,25 @@ data class ConditionReport(
     val longitude: Double,
     /** True for a report made on this phone. */
     val mine: Boolean = true,
+    /** What the Now card showed before the report, sent so the relay can check a disagreement. */
+    val shown: ReportKind? = null,
+    /** The relay's second look (this phone's own report, or one from the relay's list). */
+    val check: ReportCheck? = null,
+    /** From the relay: this report doesn't carry enough weight to count (one person, and radar,
+     *  stations and models all said otherwise). Other phones don't apply it. */
+    val doubt: Boolean? = null,
 ) {
+    /** The report disagrees with what the card showed, so the relay looks again. */
+    val isMiss: Boolean get() = shown != null && shown != kind
+
     val coordinate: Coordinate get() = Coordinate(latitude, longitude)
 
     /** Holds for 45 minutes within 8 km of where it was made, whoever made it (one rule, so the
      *  widget and every phone say the same). */
     fun applies(at: Coordinate, now: Epoch = nowEpoch()): Boolean {
+        // Someone else's report that the relay doesn't believe: one bad tap mustn't change
+        // everyone's card. This phone's own report always shows here.
+        if (!mine && doubt == true) return false
         val age = now - time
         return age >= -300 && age <= MAX_AGE && distanceKm(coordinate, at) <= MAX_KM
     }
@@ -91,9 +172,15 @@ data class ConditionReport(
     companion object {
         const val MAX_AGE = 45 * 60.0
         const val MAX_KM = 8.0
-        /** This phone's reports plus the relay's, without counting this phone's twice. */
+        /** This phone's reports plus the relay's, without counting this phone's twice. When the
+         *  relay's copy of this phone's report has a finished second look and this phone's doesn't
+         *  yet, the relay's look is kept. */
         fun merged(mine: List<ConditionReport>, relay: List<ConditionReport>) =
-            mine + relay.filter { r -> mine.none { it.id == r.id } }
+            mine.map { r ->
+                val theirs = relay.firstOrNull { it.id == r.id }?.check
+                if ((r.check == null || r.check.verdict == ReportCheck.Verdict.pending) &&
+                    theirs != null && theirs.verdict != ReportCheck.Verdict.pending) r.copy(check = theirs) else r
+            } + relay.filter { r -> mine.none { it.id == r.id } }
     }
 }
 
@@ -113,7 +200,8 @@ fun Forecast.applyingReports(reports: List<ConditionReport>, now: Epoch = nowEpo
     if (!report.kind.isWet || report.kind == ReportKind.thunderstorm) copy.radar = null
     copy.nowcastEvidence = (copy.nowcastEvidence ?: NowcastEvidence()).copy(
         reportText = report.kind.conditionText, reportTime = report.time,
-        reportMine = report.mine, reportWet = report.kind.isWet)
+        reportMine = report.mine, reportWet = report.kind.isWet,
+        reportCheck = if (report.mine) report.check?.line(report.kind.isWet) else null)
     val minutes = kotlin.math.max(0, kotlin.math.round((now - report.time) / 60).toInt())
     val ago = if (minutes < 1) "just now" else "$minutes min ago"
     copy.skySource = if (report.mine) "your report, $ago" else {
@@ -133,4 +221,35 @@ fun Forecast.applyingReports(reports: List<ConditionReport>, now: Epoch = nowEpo
         }
     }
     return copy
+}
+
+/** A report as the relay sends it, in GET /v1/reports and the bundle's reports part. */
+@Serializable
+data class ReportWire(
+    val id: String,
+    val kind: String,
+    val t: Double,
+    val lat: Double,
+    val lon: Double,
+    val counts: Boolean? = null,
+    val doubt: Boolean? = null,
+    val check: CheckWire? = null,
+) {
+    @Serializable
+    data class CheckWire(
+        val miss: String? = null,
+        val verdict: String,
+        val backing: List<String>? = null,
+        val against: List<String>? = null,
+    )
+
+    fun report(): ConditionReport? {
+        val k = ReportKind.entries.firstOrNull { it.name == kind } ?: return null
+        val c = check?.let { w ->
+            ReportCheck.Verdict.fromWire(w.verdict)?.let {
+                ReportCheck(w.miss, it, w.backing ?: emptyList(), w.against ?: emptyList(), counts ?: true)
+            }
+        }
+        return ConditionReport(id, k, t, lat, lon, mine = false, check = c, doubt = doubt)
+    }
 }

@@ -43,6 +43,7 @@ sealed class Screen {
     data class Models(val day: DailyForecast) : Screen()
     data object ModelGrid : Screen()
     data object Weekend : Screen()
+    data object Month : Screen()
     data object Accuracy : Screen()
     data object Radar : Screen()
     data object Sources : Screen()
@@ -182,6 +183,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                         is Screen.Models -> forecast?.let { ModelComparisonScreen(screen.day, it, ::nav) }
                         Screen.ModelGrid -> forecast?.let { ModelGridScreen(it) }
                         Screen.Weekend -> forecast?.let { WeekendScreen(it) }
+                        Screen.Month -> forecast?.let { MonthScreen(it, model.normals) }
                         Screen.Accuracy -> AccuracyScreen()
                         Screen.Radar -> RadarScreen(
                             forecast?.location ?: Coordinate.fallback,
@@ -226,6 +228,7 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
         is Screen.Models -> "Compare models"
         Screen.ModelGrid -> "10-day models"
         Screen.Weekend -> "Weekend"
+        Screen.Month -> "Month"
         Screen.Accuracy -> "Forecast accuracy"
         Screen.Radar -> "Radar"
         Screen.Sources -> "Sources"

@@ -72,4 +72,46 @@ class ParityCasesTest {
             close(row.num("dewPoint")!!, FeelsLike.dewPoint(t, rh), 0.001, "t=$t rh=$rh")
         }
     }
+
+    @Test fun detailScale() {
+        val list = rows("detailScale")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val kind = DetailKind.valueOf(row.str("kind")!!)
+            val v = row.num("value")!!
+            val i = DetailScale.index(kind, v)
+            assertEquals(row.str("band"), i?.let { DetailScale.bands(kind)[it].label }, "${kind.name} $v")
+        }
+    }
+
+    @Test fun monthSummary() {
+        val list = rows("monthSummary")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val trends = row.getValue("trends").jsonArray.map { it.jsonPrimitive.intOrNull!! }
+            assertEquals(row.str("summary"), MonthCalendar.summary(trends), "$trends")
+        }
+    }
+
+    @Test fun outdoorWellbeing() {
+        val list = rows("outdoorWellbeing")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val aqhi = row.num("aqhi"); val aqi = row.num("usAQI"); val uv = row.num("uvPeak")
+            assertEquals(row.str("headline"), OutdoorWellbeing.headline(aqhi, aqi, uv), "aqhi $aqhi aqi $aqi uv $uv")
+        }
+    }
+    @Test fun reportCheckLine() {
+        val list = rows("reportCheckLine")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val verdict = requireNotNull(ReportCheck.Verdict.fromWire(row.str("verdict")!!))
+            val backing = row.getValue("backing").jsonArray.map { it.jsonPrimitive.content }
+            val against = row.getValue("against").jsonArray.map { it.jsonPrimitive.content }
+            val counts = row.getValue("counts").jsonPrimitive.content == "true"
+            val wet = row.getValue("reportWet").jsonPrimitive.content == "true"
+            val c = ReportCheck(row.str("miss"), verdict, backing, against, counts)
+            assertEquals(row.str("line"), c.line(wet), "$verdict $backing $against")
+        }
+    }
 }

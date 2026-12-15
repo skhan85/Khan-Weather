@@ -2,10 +2,11 @@
 """Save, once each evening per place, what Khan Weather and other weather apps forecast, so
 tools/score_apps.py can later check them all against the same weather stations.
 
-Run every hour by .github/workflows/app-forecast-log.yml. A place is logged at the first run
-after 5 pm its local time, once per local day, so every app is read at the same moment. If Khan
-Weather's own forecast fails, the place is tried again the next hour, until 11 pm. Each
-line of the log is one place on one evening:
+Run by .github/workflows/app-forecast-log.yml: hourly, and after each run of the other log
+workflows and builds, because GitHub runs the hourly schedule only now and then. A place is logged
+at the first run after 5 pm its local time, once per local day, so every app is read at the same
+moment. If Khan Weather's own forecast fails, the place is tried again at the next run, until 11 pm.
+Each line of the log is one place on one evening:
 
   {"place": id, "date": local date, "fetched": unix,
    "sources": {name: {"rows": [{"date", "high", "low", "pop"}, ...]}}, "errors": {name: text}}
@@ -28,6 +29,8 @@ Not logged: Apple Weather (WeatherKit needs a paid Apple Developer Program membe
 Weather Network, whose pages answer an automated reader with a check that it isn't a robot.
 
   python3 log_apps.py <log.jsonl> [--force] [--only id,id] [--sources name,name]
+  python3 log_apps.py <log.jsonl> --check    # only say which places are due (due=true|false),
+                                             # so a run with nothing to do skips the browser set-up
 """
 import datetime as dt
 import json
@@ -222,6 +225,13 @@ def main():
             continue
         if (force or local.hour >= FROM_HOUR) and (p["id"], local.date().isoformat()) not in done:
             due.append((p, local.date().isoformat(), local.hour))
+    if "--check" in sys.argv:
+        print("due:", ", ".join(p["id"] for p, _, _ in due) or "nothing")
+        out = os.environ.get("GITHUB_OUTPUT")
+        if out:
+            with open(out, "a") as f:
+                f.write(f"due={'true' if due else 'false'}\n")
+        return
     if not due:
         print("nothing due")
         return

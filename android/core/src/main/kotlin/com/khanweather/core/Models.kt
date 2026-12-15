@@ -254,6 +254,10 @@ data class Forecast(
     fun upcomingHours(date: Epoch = nowEpoch(), count: Int = 24): List<HourlyForecast> =
         hourly.filter { it.time + 3600 > date }.take(count)
 
+    /** The hours left today in the forecast's time zone, from the current one (for when to wear sunscreen and today's UV peak). */
+    fun restOfTodayHours(date: Epoch = nowEpoch()): List<HourlyForecast> =
+        upcomingHours(date, 24).filter { cal.isSameDay(it.time, date) }
+
     /**
      * The next hours, with the first one showing current conditions (the same numbers as the
      * "now" card) instead of the forecast for that hour.
@@ -366,7 +370,17 @@ data class Forecast(
     /** The hour of each day's highest and lowest temperature, and of tonight's low. */
     fun dayExtremeTimes(date: Epoch = nowEpoch()): Set<Epoch> {
         val calendar = cal
-        val byDay = hourly.groupBy { calendar.startOfDay(it.time) }
+        // Group by day, looking up a day's bounds only when an hour falls outside the last ones.
+        val byDay = linkedMapOf<Epoch, MutableList<HourlyForecast>>()
+        var dayStart = Double.POSITIVE_INFINITY
+        var dayEnd = Double.NEGATIVE_INFINITY
+        for (h in hourly) {
+            if (h.time < dayStart || h.time >= dayEnd) {
+                dayStart = calendar.startOfDay(h.time)
+                dayEnd = calendar.addingDays(dayStart, 1)
+            }
+            byDay.getOrPut(dayStart) { mutableListOf() }.add(h)
+        }
         val out = mutableSetOf<Epoch>()
         for (hours in byDay.values) {
             hours.maxByOrNull { it.temperature }?.let { out.add(it.time) }
@@ -476,7 +490,11 @@ data class Forecast(
     /** The hours that fall on `day`'s date in the forecast's time zone. */
     fun hoursOn(day: DailyForecast): List<HourlyForecast> {
         val calendar = cal
-        return hourly.filter { calendar.isSameDay(it.time, day.date) }
+        // Two calendar lookups for the day's bounds, not one per hour: this runs for every day row
+        // on every redraw, and with 14 days of hours a per-hour lookup made the app lag.
+        val start = calendar.startOfDay(day.date)
+        val end = calendar.addingDays(start, 1)
+        return hourly.filter { it.time >= start && it.time < end }
     }
 
     /**
@@ -487,9 +505,12 @@ data class Forecast(
     fun highHours(day: DailyForecast): List<HourlyForecast> = highSubset(hoursOn(day), cal)
 
     private fun highSubset(hours: List<HourlyForecast>, calendar: Cal): List<HourlyForecast> {
-        val daytime = hours.filter { calendar.hour(it.time) >= DAYTIME_START_HOUR }
+        // `hours` are one day's, so daytime is everything from that day's 6 am.
+        val first = hours.firstOrNull() ?: return hours
+        val sixAM = calendar.settingHour(first.time, DAYTIME_START_HOUR)
+        val daytime = hours.filter { it.time >= sixAM }
         val dayMax = daytime.maxOfOrNull { it.temperature } ?: return hours
-        val nightMax = hours.filter { calendar.hour(it.time) < DAYTIME_START_HOUR }.maxOfOrNull { it.temperature } ?: return hours
+        val nightMax = hours.filter { it.time < sixAM }.maxOfOrNull { it.temperature } ?: return hours
         return if (nightMax > dayMax + 0.5) daytime else hours
     }
 

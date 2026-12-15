@@ -48,6 +48,33 @@ class NowcastSourcesTest {
         for (c in chips) assertEquals(c.wet == headlineWet, c.agrees)
     }
 
+    /** 13 Dec, 7:18 am in Milton: neither radar answered and the card showed no Radar box. Same as iOS. */
+    @Test fun radarNoReadingChip() {
+        var f = forecast(List(8) { 0.0 })
+        assertFalse(f.nowcastChips(start).any { it.source == "Radar" })
+        val missing = radarGaveNoReading(true, true, true, null, relayHasFrames = false)
+        assertTrue(missing)
+        f = f.markingRadarNoReading(missing)
+        val chip = f.nowcastChips(start).first()
+        assertEquals("Radar", chip.source)
+        assertEquals("No reading", chip.value)
+        assertEquals("Radar didn't answer", chip.detail)
+        assertFalse(chip.agrees)
+        assertEquals("Dry for at least the next 2 hours", f.dryHeadline(start))
+    }
+
+    @Test fun radarNoReadingOnlyWhenBothRadarsGaveNothing() {
+        val reading = RadarNow(0.0, 0.0, start)
+        assertFalse(radarGaveNoReading(false, true, true, null, false))
+        assertFalse(radarGaveNoReading(true, false, true, null, false))
+        assertFalse(radarGaveNoReading(true, true, false, null, false))
+        assertFalse(radarGaveNoReading(true, true, true, reading, false))
+        assertFalse(radarGaveNoReading(true, true, true, null, true))
+        val f = forecast(List(8) { 0.0 })
+        f.nowcastEvidence = NowcastEvidence(radarSource = "ECCC Radar 1km")
+        assertEquals("Dry", f.markingRadarNoReading(true).nowcastChips(start).first { it.source == "Radar" }.value)
+    }
+
     @Test fun reportChip() {
         val f = forecast(List(8) { 0.0 })
             .applyingReports(listOf(ConditionReport(kind = ReportKind.drizzle, time = start - 300, latitude = 43.5, longitude = -79.9)), start)

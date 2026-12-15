@@ -137,10 +137,10 @@ class NetatmoRelayTest {
         assertNull(dry.observation?.conditionText)
     }
 
-    @Test fun modelsBreakTieBetweenWarmClusterAndRoadStation() {
+    @Test fun closeHomeGroupBeatsFarRoadStation() {
         val road = Observation("CR-27 Campbellville", now, 1.0, distanceKm = 8.0, dataProvider = "ON-MTO")
         val cluster = Observation("3 Netatmo stations in Milton", now, 5.0, distanceKm = 0.5, dataProvider = "NETATMO",
-            stationTemperatures = listOf(4.8, 5.0, 5.3), farthestKm = 5.1)
+            stationTemperatures = listOf(4.8, 5.0, 5.3))
         val merged = HyperlocalObservationProvider.merge(road, cluster)
         assertEquals(5.0, merged.temperature)
         assertEquals(1.0, merged.officialTemperature)
@@ -149,13 +149,13 @@ class NetatmoRelayTest {
             listOf(now - 1800, now + 1800).map {
                 HourlyForecast(it, 3.0, condition = WeatherCondition.clear, isDay = false).apply { modelLow = low; modelHigh = high }
             }, emptyList(), "t", now)
+        // The models are closer to the road station, but it's 8 km away and the home stations agree.
         val cold = forecast(0.5, 2.5).applying(merged)
-        assertEquals(1.0, cold.current.temperature)
-        assertEquals("CR-27 Campbellville", cold.observation?.stationName)
-        assertNull(cold.observation?.farthestKm, "one official station, one distance")
-        assertEquals("Campbellville, about 8 km away", WeatherFormat.readingSource(cold.observation!!))
-        assertEquals("Home stations nearby read 5°, but the forecast models side with Campbellville.",
-            WeatherFormat.tieBreakNote(cold.observation!!))
+        assertEquals(5.0, cold.current.temperature)
+        assertEquals("NETATMO", cold.observation?.dataProvider)
+        // A road station within 5 km is still here too, so the models decide.
+        val near = forecast(0.5, 2.5).applying(merged.copy(officialDistanceKm = 4.0))
+        assertEquals(1.0, near.current.temperature)
         val mild = forecast(3.5, 5.5).applying(merged)
         assertEquals(5.0, mild.current.temperature)
         assertEquals("NETATMO", mild.observation?.dataProvider)
@@ -165,7 +165,7 @@ class NetatmoRelayTest {
     @Test fun modelsBreakTieWhenWarmClusterIsTwoDegreesAboveRoadStation() {
         val road = Observation("CR-27 Campbellville", now, 5.0, distanceKm = 8.3, dataProvider = "ON-MTO")
         val cluster = Observation("3 Netatmo stations in Milton", now, 6.9, distanceKm = 2.2, dataProvider = "NETATMO",
-            stationTemperatures = listOf(5.9, 6.6, 6.9, 7.6, 8.4))
+            stationTemperatures = listOf(5.9, 6.6, 6.9, 7.6, 8.4), farthestKm = 5.1)
         val merged = HyperlocalObservationProvider.merge(road, cluster)
         assertEquals(5.0, merged.officialTemperature)
         val fc = Forecast(milton, "America/Toronto",
@@ -175,6 +175,26 @@ class NetatmoRelayTest {
             }, emptyList(), "t", now).applying(merged)
         assertEquals(5.0, fc.current.temperature)
         assertEquals("CR-27 Campbellville", fc.observation?.stationName)
+        assertNull(fc.observation?.farthestKm, "one official station, one distance")
+        assertEquals("Campbellville, about 8 km away", WeatherFormat.readingSource(fc.observation!!))
+        assertEquals("Home stations nearby read 7°, but the forecast models side with Campbellville.",
+            WeatherFormat.tieBreakNote(fc.observation!!))
+    }
+
+    /** 12 Dec, 1:18 am in Milton: home stations 3-6 km away agreed near 2°, Campbellville (8 km) 0°, models -0.1°. */
+    @Test fun closeHomeGroupWinsOnCalmNight() {
+        val road = Observation("CR-27 Campbellville", now, 0.0, distanceKm = 8.3, dataProvider = "ON-MTO")
+        val cluster = Observation("3 Netatmo stations in Milton", now, 1.8, distanceKm = 3.0, dataProvider = "NETATMO",
+            stationTemperatures = listOf(1.6, 1.8, 2.0, 1.5, 2.2), farthestKm = 5.2)
+        val merged = HyperlocalObservationProvider.merge(road, cluster)
+        val fc = Forecast(milton, "America/Toronto",
+            CurrentConditions(now, -0.1, -3.0, FeelsLikeKind.windChill, condition = WeatherCondition.clear, isDay = false),
+            listOf(now - 1800, now + 1800).map {
+                HourlyForecast(it, -0.1, condition = WeatherCondition.clear, isDay = false).apply { modelLow = -0.6; modelHigh = 0.4 }
+            }, emptyList(), "t", now).applying(merged)
+        assertEquals("NETATMO", fc.observation?.dataProvider)
+        assertEquals(1.8, fc.current.temperature)
+        assertEquals("3 home weather stations 3–5 km away", WeatherFormat.readingSource(fc.observation!!))
     }
 
     @Test fun smoothingPreservedWhenNoSunOutlierRemoved() {

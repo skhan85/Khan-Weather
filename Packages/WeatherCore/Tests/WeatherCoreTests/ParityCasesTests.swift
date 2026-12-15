@@ -16,6 +16,17 @@ final class ParityCasesTests: XCTestCase {
         let environmentCanadaText: [Text]
         let feelsLike: [Feels]
         let dewPoint: [Dew]
+        struct Scale: Decodable { let kind: String; let value: Double; let band: String }
+        let detailScale: [Scale]
+        struct Month: Decodable { let trends: [Int]; let summary: String? }
+        let monthSummary: [Month]
+        struct Wellbeing: Decodable { let aqhi: Double?; let usAQI: Double?; let uvPeak: Double?; let headline: String? }
+        let outdoorWellbeing: [Wellbeing]
+        struct CheckLine: Decodable {
+            let miss: String?; let verdict: String; let backing: [String]; let against: [String]
+            let counts: Bool; let reportWet: Bool; let line: String
+        }
+        let reportCheckLine: [CheckLine]
     }
 
     private func load() throws -> Cases {
@@ -58,6 +69,43 @@ final class ParityCasesTests: XCTestCase {
         for c in try load().dewPoint {
             let d = try XCTUnwrap(FeelsLike.dewPoint(temperature: c.temperature, humidity: c.humidity))
             XCTAssertEqual(d, c.dewPoint, accuracy: 0.001, "t=\(c.temperature) rh=\(c.humidity)")
+        }
+    }
+
+    func testDetailScale() throws {
+        let cases = try load().detailScale
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let kind = try XCTUnwrap(DetailKind(rawValue: c.kind), c.kind)
+            let i = try XCTUnwrap(DetailScale.index(kind, value: c.value), "\(c.kind) \(c.value)")
+            XCTAssertEqual(DetailScale.bands(kind)[i].label, c.band, "\(c.kind) \(c.value)")
+        }
+    }
+
+    func testMonthSummary() throws {
+        let cases = try load().monthSummary
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(MonthCalendar.summary(trends: c.trends), c.summary, "\(c.trends)")
+        }
+    }
+
+    func testOutdoorWellbeing() throws {
+        let cases = try load().outdoorWellbeing
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            XCTAssertEqual(OutdoorWellbeing.headline(aqhi: c.aqhi, usAQI: c.usAQI, uvPeak: c.uvPeak), c.headline,
+                           "aqhi \(String(describing: c.aqhi)) aqi \(String(describing: c.usAQI)) uv \(String(describing: c.uvPeak))")
+        }
+    }
+
+    func testReportCheckLine() throws {
+        let cases = try load().reportCheckLine
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let check = ReportCheck(miss: c.miss, verdict: try XCTUnwrap(ReportCheck.Verdict(rawValue: c.verdict)),
+                                    backing: c.backing, against: c.against, counts: c.counts)
+            XCTAssertEqual(check.line(reportWet: c.reportWet), c.line, "\(c.verdict) \(c.backing) \(c.against)")
         }
     }
 }

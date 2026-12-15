@@ -95,13 +95,37 @@ enum AccuracyTracker {
     }
 }
 
+/// Keeps the Next 2 hours scorecard for the user's current location (see `RainScorecard`).
+enum RainScorecardStore {
+    private static let key = "rainScorecard"
+    private static let defaults = UserDefaults.standard
+
+    static var card: RainScorecard {
+        get {
+            guard let data = defaults.data(forKey: key),
+                  let card = try? JSONDecoder().decode(RainScorecard.self, from: data) else { return RainScorecard() }
+            return card
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+
+    @MainActor
+    static func record(_ forecast: Forecast, now: Date = Date()) {
+        var card = self.card
+        card.record(forecast, now: now)
+        self.card = card
+    }
+}
+
 /// How close each model's day-ahead high and low have been to what was recorded.
 struct AccuracyView: View {
     @State private var log = AccuracyTracker.log
+    @State private var rain = RainScorecardStore.card
 
     var body: some View {
         let scores = log.scores()
         List {
+            rainSection
             Section {
                 if scores.isEmpty {
                     Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.")
@@ -139,7 +163,85 @@ struct AccuracyView: View {
         .navigationTitle("Forecast accuracy")
         .skyTitle("Forecast accuracy")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { log = AccuracyTracker.log }
+        .onAppear {
+            log = AccuracyTracker.log
+            rain = RainScorecardStore.card
+        }
+    }
+
+    /// Next 2 hours, graded two hours later against your reports, the home gauges and the radar.
+    @ViewBuilder private var rainSection: some View {
+        let now = Date()
+        let summary = rain.summary(now: now)
+        let recent = Array(rain.graded(now: now).prefix(8))
+        Section {
+            if recent.isEmpty {
+                Text("Khan Weather writes down what Next 2 hours says each time it refreshes here, then checks it two hours later against your own reports and the nearby home rain gauges. Results show here once the app has been open again after the first two hours.")
+                    .font(.subheadline.weight(.medium))
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.checked == 0 ? "No calls checked yet" : "\(summary.right) of \(summary.checked) calls right")
+                        .font(.headline.weight(.heavy))
+                        .foregroundStyle(Brand.gold)
+                    Text(rainTally(summary)).font(.caption).foregroundStyle(.white.opacity(0.7))
+                }
+                ForEach(recent, id: \.call.time) { g in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(g.call.time.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                                .font(.subheadline.weight(.bold))
+                            Text(g.call.wet ? "Said rain" : "Said dry")
+                                .font(.caption).foregroundStyle(.white.opacity(0.7))
+                        }
+                        Spacer(minLength: 4)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(verdictText(g.verdict)).font(.caption.weight(.semibold))
+                                .foregroundStyle(verdictColor(g.verdict))
+                            if let reason = g.reason {
+                                Text(reason).font(.caption2).foregroundStyle(.white.opacity(0.7))
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            SkySectionHeader(title: "Rain calls, next 2 hours", systemImage: "cloud.rain")
+        } footer: {
+            Text(rainFooter(summary)).foregroundStyle(.white.opacity(0.8))
+        }
+        .glassRow()
+    }
+
+    private func rainTally(_ s: RainScorecard.Summary) -> String {
+        var parts: [String] = []
+        if s.missedRain > 0 { parts.append("\(s.missedRain) missed rain") }
+        if s.falseAlarm > 0 { parts.append("\(s.falseAlarm) false alarm\(s.falseAlarm == 1 ? "" : "s")") }
+        if s.unclear > 0 { parts.append("\(s.unclear) with nothing to check against") }
+        return parts.isEmpty ? "No misses" : parts.joined(separator: " · ")
+    }
+
+    private func rainFooter(_ s: RainScorecard.Summary) -> String {
+        let radar = s.radarOnly > 0
+            ? " The radar showed rain the ground didn't get on \(s.radarOnly) call\(s.radarOnly == 1 ? "" : "s")."
+            : ""
+        return "Your own reports count first, then two or more home rain gauges. Only checks while the app is open at your current location, over the last \(RainScorecard.keepDays) days.\(radar)"
+    }
+
+    private func verdictText(_ v: RainScorecard.Verdict) -> String {
+        switch v {
+        case .right: return "Right"
+        case .missedRain: return "Missed rain"
+        case .falseAlarm: return "False alarm"
+        case .unclear: return "Can't tell"
+        }
+    }
+
+    private func verdictColor(_ v: RainScorecard.Verdict) -> Color {
+        switch v {
+        case .right: return .green
+        case .missedRain, .falseAlarm: return .orange
+        case .unclear: return .white.opacity(0.6)
+        }
     }
 
     private var footer: String {

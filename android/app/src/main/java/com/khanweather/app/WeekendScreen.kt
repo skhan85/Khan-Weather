@@ -76,7 +76,7 @@ fun WeekendScreen(forecast: Forecast) {
         DateTimeFormatter.ofPattern("MMM d", Locale.US).format(Instant.ofEpochSecond(epoch.toLong()).atZone(zoneId))
 
     fun summaryText(days: List<DailyForecast>): String {
-        if (days.isEmpty()) return "Next weekend is just beyond the current 10-day forecast window."
+        if (days.isEmpty()) return "Next weekend is just beyond the current 14-day forecast window."
         val parts = days.map { d ->
             val name = dayName(d.date)
             val cond = d.condition.description.lowercase()

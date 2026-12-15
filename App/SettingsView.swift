@@ -202,7 +202,7 @@ struct SettingsView: View {
                         Text("48 hours").tag(48)
                     }
                     Toggle("Today's details", isOn: $showDetails)
-                    Toggle("Air quality and pollen", isOn: $showAirQuality)
+                    Toggle("Outdoor wellbeing (air, pollen and UV)", isOn: $showAirQuality)
                 } header: {
                     Text("Main screen")
                 } footer: {

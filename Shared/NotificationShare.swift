@@ -12,7 +12,11 @@ import WeatherCore
 ///   shared and the same rain isn't announced twice;
 /// - when either last showed rain, drizzle or snow falling now, and where (`publishShownWet`,
 ///   `shownWet`), so a background check that couldn't see it (no station reading) doesn't
-///   announce "Rain starting in about 50 min" under a card that says "Drizzle".
+///   announce "Rain starting in about 50 min" under a card that says "Drizzle";
+/// - the station reading the app last showed where you are (`publishReading`, `appReading`), so a
+///   widget refresh whose own station fetch fails or runs out of time shows the app's "now"
+///   rather than the forecast model's (13 Dec, 7:10 am in Milton: app 9°, feels 8°; widget 7°,
+///   feels 5°).
 enum NotificationShare {
     static let beaconID = "khanweather-settings"
 
@@ -78,5 +82,44 @@ enum NotificationShare {
         let age = now.timeIntervalSince1970 - at
         guard age >= -60, age < RainHeadsUp.shownWetHolds else { return false }
         return EnvironmentCanadaProvider.distanceKm(here, Coordinate(latitude: lat, longitude: lon)) <= 10
+    }
+
+    static let readingID = "khanweather-station-reading"
+    /// How old the app's reading can be and still stand in for the widget's own.
+    static let readingMaxAge: TimeInterval = 45 * 60
+    /// How far the widget can be from where the app read it.
+    static let readingMaxKm: Double = 3
+
+    /// Leaves the station reading the app is showing for `spot` where the widget can read it.
+    static func publishReading(_ o: Observation, at spot: Coordinate) {
+        guard let data = try? JSONEncoder().encode(o) else { return }
+        let content = UNMutableNotificationContent()
+        content.userInfo = ["obs": data, "lat": spot.latitude, "lon": spot.longitude]
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 365 * 86400, repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: readingID, content: content, trigger: trigger))
+    }
+
+    /// The app's last station reading near `here`, if it's recent enough to show as "now".
+    static func appReading(near here: Coordinate, now: Date = Date()) async -> Observation? {
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        guard let info = pending.first(where: { $0.identifier == readingID })?.content.userInfo else { return nil }
+        return reading(info, near: here, now: now)
+    }
+
+    static func reading(_ info: [AnyHashable: Any], near here: Coordinate, now: Date) -> Observation? {
+        guard let data = info["obs"] as? Data, let lat = info["lat"] as? Double, let lon = info["lon"] as? Double,
+              let o = try? JSONDecoder().decode(Observation.self, from: data) else { return nil }
+        let age = now.timeIntervalSince(o.observedAt)
+        guard age >= -300, age < readingMaxAge,
+              EnvironmentCanadaProvider.distanceKm(here, Coordinate(latitude: lat, longitude: lon)) <= readingMaxKm
+        else { return nil }
+        return o
+    }
+
+    /// The newer of the widget's own reading and the app's (its own when they're the same age).
+    static func newer(_ own: Observation?, _ app: Observation?) -> Observation? {
+        guard let app else { return own }
+        guard let own else { return app }
+        return app.observedAt > own.observedAt ? app : own
     }
 }

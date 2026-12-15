@@ -347,6 +347,12 @@ fun Forecast.tieBroken(o: Observation): Observation {
     val official = o.officialTemperature
     if (o.dataProvider != "NETATMO" || official == null ||
         abs(o.temperature - official) <= HyperlocalObservationProvider.tieBreakGap) return o
+    // A close group of home stations is the reading right here; an official station more than
+    // `officialFarKm` away is somewhere else (12 Dec, 1:18 am in Milton: home stations 3-6 km away
+    // all near 1-2° lost to Campbellville, 8 km away, at 0° because the models sat at -0.1°).
+    // Only a loose group, where one may sit by a wall or in the sun, goes to the models.
+    if (HyperlocalObservationProvider.isCloseGroup(o.stationTemperatures) &&
+        (o.officialDistanceKm ?: 0.0) > HyperlocalObservationProvider.officialFarKm) return o
     val low = forecastValue(o.observedAt) { it.modelLow }
     val high = forecastValue(o.observedAt) { it.modelHigh }
     val models = (if (low != null && high != null) (low + high) / 2 else forecastTemperature(o.observedAt)) ?: return o

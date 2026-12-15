@@ -174,13 +174,12 @@ final class NetatmoRelayTests: XCTestCase {
     }
 
     /// A tight warm cluster 4° above a road-weather station: the models break the tie.
-    func testModelsBreakTieBetweenWarmClusterAndRoadStation() {
+    func testCloseHomeGroupBeatsFarRoadStation() {
         var road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 1, distanceKm: 8)
         road.dataProvider = "ON-MTO"
         var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 5, distanceKm: 0.5)
         cluster.dataProvider = "NETATMO"
         cluster.stationTemperatures = [4.8, 5.0, 5.3]
-        cluster.farthestKm = 5.1
         let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
         XCTAssertEqual(merged.temperature, 5, "a tight cluster may stand 4° from the road station")
         XCTAssertEqual(merged.officialTemperature, 1)
@@ -195,14 +194,16 @@ final class NetatmoRelayTests: XCTestCase {
                                                        condition: .clear, isDay: false),
                             hourly: [h0, h1], daily: [], source: "t", fetchedAt: now)
         }
-        // Models 0.5-2.5° (middle 1.5): closer to the road station, which wins.
+        // Models 0.5-2.5° (middle 1.5) are closer to the road station, but it's 8 km away and the
+        // home stations agree within half a degree: they're the reading here.
         let cold = forecast(modelsLow: 0.5, modelsHigh: 2.5).applying(merged)
-        XCTAssertEqual(cold.current.temperature, 1)
-        XCTAssertEqual(cold.observation?.stationName, "CR-27 Campbellville")
-        XCTAssertNil(cold.observation?.farthestKm, "one official station, one distance")
-        XCTAssertEqual(cold.observation.map { WeatherFormat.readingSource($0) }, "Campbellville, about 8 km away")
-        XCTAssertEqual(cold.observation.flatMap { WeatherFormat.tieBreakNote($0) },
-                       "Home stations nearby read 5°, but the forecast models side with Campbellville.")
+        XCTAssertEqual(cold.current.temperature, 5)
+        XCTAssertEqual(cold.observation?.dataProvider, "NETATMO")
+        // A road station within 5 km is still here too, so the models decide.
+        var nearRoad = merged
+        nearRoad.officialDistanceKm = 4
+        let near = forecast(modelsLow: 0.5, modelsHigh: 2.5).applying(nearRoad)
+        XCTAssertEqual(near.current.temperature, 1)
         // Models 3.5-5.5° (middle 4.5): the home stations win.
         let mild = forecast(modelsLow: 3.5, modelsHigh: 5.5).applying(merged)
         XCTAssertEqual(mild.current.temperature, 5)
@@ -216,6 +217,7 @@ final class NetatmoRelayTests: XCTestCase {
         var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 6.9, distanceKm: 2.2)
         cluster.dataProvider = "NETATMO"
         cluster.stationTemperatures = [5.9, 6.6, 6.9, 7.6, 8.4]
+        cluster.farthestKm = 5.1
         let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
         XCTAssertEqual(merged.officialTemperature, 5.0)
 
@@ -229,6 +231,33 @@ final class NetatmoRelayTests: XCTestCase {
                           hourly: [h0, h1], daily: [], source: "t", fetchedAt: now).applying(merged)
         XCTAssertEqual(fc.current.temperature, 5.0)
         XCTAssertEqual(fc.observation?.stationName, "CR-27 Campbellville")
+        XCTAssertNil(fc.observation?.farthestKm, "one official station, one distance")
+        XCTAssertEqual(fc.observation.map { WeatherFormat.readingSource($0) }, "Campbellville, about 8 km away")
+        XCTAssertEqual(fc.observation.flatMap { WeatherFormat.tieBreakNote($0) },
+                       "Home stations nearby read 7°, but the forecast models side with Campbellville.")
+    }
+
+    /// 12 Dec, 1:18 am in Milton: home stations 3-6 km away agreed near 2°, Campbellville (8 km)
+    /// read 0° and the models -0.1°. The home stations are the reading here.
+    func testCloseHomeGroupWinsOnCalmNight() {
+        var road = Observation(stationName: "CR-27 Campbellville", observedAt: now, temperature: 0, distanceKm: 8.3)
+        road.dataProvider = "ON-MTO"
+        var cluster = Observation(stationName: "3 Netatmo stations in Milton", observedAt: now, temperature: 1.8, distanceKm: 3)
+        cluster.dataProvider = "NETATMO"
+        cluster.stationTemperatures = [1.6, 1.8, 2.0, 1.5, 2.2]
+        cluster.farthestKm = 5.2
+        let merged = HyperlocalObservationProvider.merge(official: road, netatmo: cluster)
+        var h0 = HourlyForecast(time: now.addingTimeInterval(-1800), temperature: -0.1, condition: .clear, isDay: false)
+        var h1 = HourlyForecast(time: now.addingTimeInterval(1800), temperature: -0.1, condition: .clear, isDay: false)
+        h0.modelLow = -0.6; h0.modelHigh = 0.4
+        h1.modelLow = -0.6; h1.modelHigh = 0.4
+        let fc = Forecast(location: milton, timeZoneIdentifier: "America/Toronto",
+                          current: CurrentConditions(time: now, temperature: -0.1, feelsLike: -3, feelsLikeKind: .windChill,
+                                                     condition: .clear, isDay: false),
+                          hourly: [h0, h1], daily: [], source: "t", fetchedAt: now).applying(merged)
+        XCTAssertEqual(fc.observation?.dataProvider, "NETATMO")
+        XCTAssertEqual(fc.current.temperature, 1.8)
+        XCTAssertEqual(fc.observation.map { WeatherFormat.readingSource($0) }, "3 home weather stations 3–5 km away")
     }
 
     func testShadedStationIsPreservedWhenNeighborsSitInSun() throws {

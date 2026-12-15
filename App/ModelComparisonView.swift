@@ -10,7 +10,8 @@ struct ModelComparisonView: View {
     var appDays: [DailyForecast] = []
 
     @State private var rows: [ModelDay] = []
-    @State private var failed = false
+    /// Why the models didn't load, shown in place of the list.
+    @State private var failure: String?
     @State private var loading = true
     @State private var externalSources: [RelayConsensus.Source] = []
 
@@ -24,10 +25,17 @@ struct ModelComparisonView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .glassRow()
-            } else if failed {
-                ContentUnavailableView("Couldn't load the models", systemImage: "exclamationmark.triangle",
-                                       description: Text("Check your connection and try again."))
-                    .glassRow()
+            } else if let failure {
+                ContentUnavailableView {
+                    Label("Couldn't load the models", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
+                .glassRow()
             } else {
                 if !externalSources.isEmpty {
                     Section {
@@ -153,21 +161,26 @@ struct ModelComparisonView: View {
         return "The models differ on the high, from \(WeatherFormat.temperature(lo)) to \(WeatherFormat.temperature(hi)). Treat this day as less certain."
     }
 
+    /// The models show as soon as Open-Meteo answers; the other weather services (from the relay,
+    /// which asks several outside services and can take a few seconds) fill in when they arrive.
     private func load() async {
-        defer { loading = false }
+        loading = true
+        failure = nil
+        async let extTask = RelayExtrasProvider().consensus(near: location)
         do {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
-            async let extTask = RelayExtrasProvider().consensus(near: location)
             let sameDay = try await ModelComparisonProvider().days(at: location)
                 .filter { calendar.isDate($0.date, inSameDayAs: day.date) }
             let used = usedModel
             let ordered = sameDay.filter { $0.model == used } + sameDay.filter { $0.model != used }
             rows = ModelComparisonProvider.showingApp(ordered, appDays: appDays.isEmpty ? [day] : appDays, used: used, timeZone: timeZone)
-            externalSources = await extTask?.sources ?? []
-            failed = rows.isEmpty
+            if rows.isEmpty { failure = ModelComparisonProvider.noModelsReason }
         } catch {
-            failed = true
+            if Task.isCancelled { return }
+            failure = ModelComparisonProvider.failureReason(error)
         }
+        loading = false
+        externalSources = await extTask?.sources ?? []
     }
 }

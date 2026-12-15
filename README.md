@@ -2,7 +2,7 @@
 
 A personal weather app for **iPhone, iPad, and Android**, built on free and open meteorological data sources with multi-model blending, hyperlocal observations, live radar, and self-hosted per-place learning.
 
-There is no Apple Watch app: free-Apple-ID sideloading tools (Impactor, Sideloadly) can't install watchOS apps, so it was removed in favour of a simpler install. It is in the git history if a paid developer account is ever used.
+There is no Apple Watch app: free-Apple-ID sideloading tools (Impactor, Sideloadly) can't install watchOS apps, so it was removed in favour of a simpler install. It is in the git history if a paid developer account is ever used. The rain countdown still reaches the watch: on iOS 18 and watchOS 11 the iPhone's Live Activity shows in the watch's Smart Stack, with a layout made for the watch.
 
 - **Forecasts & blending:** [Open-Meteo](https://open-meteo.com) regional multi-model weighted blend (`Packages/WeatherCore/blend-regions.json`) with live anchor re-weighting, short-range weights, elevation/diurnal bias correction, and optional relay supplements (DWD MOSMIX, Google Weather, per-place learned corrections).
 - **Observations:** Environment and Climate Change Canada (SWOB-realtime + partner stations), US National Weather Service, Bright Sky / DWD, NOAA METARs (up to 80 km IDW neighbour correction), national regional stations via the relay, and vetted Netatmo / CWOP / Weather Underground PWS stations.
@@ -48,6 +48,7 @@ cd android
 **Learner tests (Python):**
 ```sh
 python3 tools/learn/test_learner.py
+python3 tools/learn/test_reports.py
 ```
 
 ## Data attribution

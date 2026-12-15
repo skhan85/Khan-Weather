@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Umbrella
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,7 +18,10 @@ import com.khanweather.core.*
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Writes down tomorrow's forecast from each model, and later checks it against what Environment
@@ -101,12 +105,39 @@ object AccuracyTracker {
     }
 }
 
+/** Keeps the Next 2 hours scorecard for the user's current location (see `RainScorecard`). Port of the iOS RainScorecardStore. */
+object RainScorecardStore {
+    private const val KEY = "rainScorecard"
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private var cached: RainScorecard? = null
+
+    val card: RainScorecard
+        @Synchronized get() = cached ?: (Prefs.prefs.getString(KEY, null)
+            ?.let { runCatching { json.decodeFromString(RainScorecard.serializer(), it) }.getOrNull() }
+            ?: RainScorecard()).also { cached = it }
+
+    /** A copy for the screen, so a refresh noting a new call can't change it mid-draw. */
+    @Synchronized fun snapshot(): RainScorecard = card.let { RainScorecard(it.calls.toMutableList(), it.samples.toMutableList()) }
+
+    /** Called on every redraw of the forecast on screen; saves only when something new was noted. */
+    @Synchronized fun record(forecast: Forecast, now: Epoch = nowEpoch()) {
+        val card = card
+        val before = card.calls.size to card.samples.size
+        val firstBefore = card.samples.firstOrNull()?.time
+        card.record(forecast, now)
+        if (before != (card.calls.size to card.samples.size) || firstBefore != card.samples.firstOrNull()?.time) {
+            Prefs.prefs.edit().putString(KEY, json.encodeToString(RainScorecard.serializer(), card)).apply()
+        }
+    }
+}
+
 /** How close each model's day-ahead high and low have been to what was recorded. */
 @Composable
 fun AccuracyScreen() {
     val log = remember { AccuracyTracker.log }
     val scores = remember(log) { log.scores() }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        RainScorecardSection()
         Section("Average miss, day-ahead", Icons.Filled.TrackChanges) {
             if (scores.isEmpty()) {
                 Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.",
@@ -139,4 +170,64 @@ fun AccuracyScreen() {
 private fun error(celsius: Double): String {
     val value = if (UnitSettings.current.temperature != TemperatureUnit.celsius) celsius * 9 / 5 else celsius
     return fmt("%.1f°", value)
+}
+
+/** Next 2 hours, graded two hours later against your reports, the home gauges and the radar. */
+@Composable
+private fun RainScorecardSection() {
+    val now = remember { nowEpoch() }
+    val card = remember { RainScorecardStore.snapshot() }
+    val summary = remember(card) { card.summary(now) }
+    val recent = remember(card) { card.graded(now).take(8) }
+    val timeFormat = remember { DateTimeFormatter.ofPattern("EEE h:mm a", Locale.getDefault()) }
+    Section("Rain calls, next 2 hours", Icons.Filled.Umbrella) {
+        if (recent.isEmpty()) {
+            Text("Khan Weather writes down what Next 2 hours says each time it refreshes here, then checks it two hours later against your own reports and the nearby home rain gauges. Results show here once the app has been open again after the first two hours.",
+                style = style(15.sp, FontWeight.Medium))
+        } else {
+            Text(if (summary.checked == 0) "No calls checked yet" else "${summary.right} of ${summary.checked} calls right",
+                style = style(17.sp, FontWeight.Black, Gold))
+            Text(rainTally(summary), style = style(12.sp, color = Color.White.copy(alpha = 0.7f)),
+                modifier = Modifier.padding(bottom = 6.dp))
+            RowDivider()
+            recent.forEachIndexed { i, g ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val time = Instant.ofEpochMilli((g.call.time * 1000).toLong()).atZone(ZoneId.systemDefault())
+                        Text(timeFormat.format(time), style = style(15.sp, FontWeight.Bold))
+                        Text(if (g.call.wet) "Said rain" else "Said dry", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(verdictText(g.verdict), style = style(12.sp, FontWeight.SemiBold, verdictColor(g.verdict)))
+                        g.reason?.let { Text(it, style = style(11.sp, color = Color.White.copy(alpha = 0.7f))) }
+                    }
+                }
+                if (i < recent.size - 1) RowDivider()
+            }
+        }
+    }
+    val radar = if (summary.radarOnly > 0) " The radar showed rain the ground didn't get on ${summary.radarOnly} call${if (summary.radarOnly == 1) "" else "s"}." else ""
+    Text("Your own reports count first, then two or more home rain gauges. Only checks while the app is open at your current location, over the last ${RainScorecard.KEEP_DAYS} days.$radar",
+        style = style(12.sp, color = Color.White.copy(alpha = 0.8f)), modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 14.dp))
+}
+
+private fun rainTally(s: RainScorecard.Summary): String {
+    val parts = mutableListOf<String>()
+    if (s.missedRain > 0) parts += "${s.missedRain} missed rain"
+    if (s.falseAlarm > 0) parts += "${s.falseAlarm} false alarm${if (s.falseAlarm == 1) "" else "s"}"
+    if (s.unclear > 0) parts += "${s.unclear} with nothing to check against"
+    return if (parts.isEmpty()) "No misses" else parts.joinToString(" · ")
+}
+
+private fun verdictText(v: RainScorecard.Verdict) = when (v) {
+    RainScorecard.Verdict.right -> "Right"
+    RainScorecard.Verdict.missedRain -> "Missed rain"
+    RainScorecard.Verdict.falseAlarm -> "False alarm"
+    RainScorecard.Verdict.unclear -> "Can't tell"
+}
+
+private fun verdictColor(v: RainScorecard.Verdict) = when (v) {
+    RainScorecard.Verdict.right -> Color(0xFF7CD992)
+    RainScorecard.Verdict.missedRain, RainScorecard.Verdict.falseAlarm -> Color(0xFFFFB061)
+    RainScorecard.Verdict.unclear -> Color.White.copy(alpha = 0.6f)
 }

@@ -16,6 +16,15 @@ public struct NowcastEvidence: Codable, Equatable, Sendable {
     public var reportTime: Date?
     public var reportMine: Bool?
     public var reportWet: Bool?
+    /// What the relay's second look at a "that's wrong" report found, for the Now card
+    /// (`ReportCheck.line`). Only for this phone's own report.
+    public var reportCheck: String?
+    /// The radar was asked for this spot and nothing came back: no checked reading over the spot
+    /// and no extrapolation from the relay. Next 2 hours then shows a "No reading" Radar box, so a
+    /// "Dry" headline doesn't look like the radar agreed. 13 Dec, 7:18 am in Milton: neither radar
+    /// answered, the card said "Dry for at least the next 2 hours" with no Radar box at all, and
+    /// AccuWeather's radar showed rain over the town.
+    public var radarNoReading: Bool?
 
     public init(modelFirstWet: Date? = nil, modelKind: Nowcast.Kind? = nil, radarSource: String? = nil,
                 radarFirstEcho: Date? = nil) {
@@ -119,6 +128,9 @@ public extension Forecast {
             add(.radar, when(max(first, now.addingTimeInterval(6 * 60)), noun(at: first)), ev?.radarSource.map(Self.radarName), wet: true)
         } else if let source = ev?.radarSource {
             add(.radar, "Dry", Self.radarName(source), wet: false)
+        } else if ev?.radarNoReading == true {
+            // Grey, like a box that disagrees: it says nothing either way.
+            chips.append(NowcastChip(source: .radar, value: "No reading", detail: "Radar didn't answer", wet: false, agrees: false))
         }
 
         // Models: their own 15-minute data before radar and stations.
@@ -163,6 +175,24 @@ public extension Forecast {
             add(.reports, text, "\(who), \(mins < 1 ? "just now" : "\(mins) min ago")", wet: ev?.reportWet == true)
         }
         return chips
+    }
+
+    /// Notes that the radar was asked for this spot and gave nothing back (`NowcastEvidence.radarNoReading`).
+    /// Call after `applyingRadarNowcast`, once both the radar check and the relay have answered or timed out.
+    func markingRadarNoReading(_ noReading: Bool) -> Forecast {
+        guard noReading else { return self }
+        var copy = self
+        var evidence = copy.nowcastEvidence ?? NowcastEvidence()
+        evidence.radarNoReading = true
+        copy.nowcastEvidence = evidence
+        return copy
+    }
+
+    /// True when the radar covers `coordinate`, both radar answers are in (or timed out), and neither
+    /// gave anything: no checked reading over the spot and no relay extrapolation with frames.
+    static func radarGaveNoReading(covered: Bool, checkDone: Bool, relayDone: Bool,
+                                   check: RadarNow?, relayHasFrames: Bool) -> Bool {
+        covered && checkDone && relayDone && check == nil && !relayHasFrames
     }
 
     /// "ECCC radar", "MET Norway radar", "Radar motion".
