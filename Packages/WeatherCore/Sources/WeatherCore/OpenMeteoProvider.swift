@@ -389,7 +389,7 @@ public struct OpenMeteoProvider: ForecastProvider {
                 hour.windDirection = h.windDirection.value(at: i)
                 hour.uvIndex = h.uvIndex.value(at: i)
                 hour.rain = Self.sum(h.rain.value(at: i), h.showers.value(at: i))
-                hour.snowfall = h.snowfall.value(at: i)
+                hour.snowfall = SnowWater.fromOpenMeteo(h.snowfall.value(at: i))
                 hour.visibility = h.visibility.value(at: i)
                 hour.pressure = h.pressure.value(at: i)
                 hourly.append(hour)
@@ -414,7 +414,7 @@ public struct OpenMeteoProvider: ForecastProvider {
                 let loShift = ModelBlend.elevationAdjustment(modelElevation: r.elevation, coordinate: targetCoord,
                                                              windSpeed: d.windSpeedMax.value(at: i), isDay: false)
                 let rain = Self.sum(d.rainSum.value(at: i), d.showersSum.value(at: i))
-                let snow = d.snowfallSum.value(at: i)
+                let snow = SnowWater.fromOpenMeteo(d.snowfallSum.value(at: i))
                 // Snow cm and rain mm are added only to judge "is this a trace".
                 let total = rain == nil && snow == nil ? nil : (rain ?? 0) + (snow ?? 0)
                 var day = DailyForecast(
@@ -448,7 +448,7 @@ public struct OpenMeteoProvider: ForecastProvider {
                     time: Date(timeIntervalSince1970: TimeInterval(time)),
                     precipitation: p,
                     rain: m.rain.value(at: i) ?? 0,
-                    snowfall: m.snowfall.value(at: i) ?? 0
+                    snowfall: SnowWater.fromOpenMeteo(m.snowfall.value(at: i) ?? 0)
                 ))
             }
         }
@@ -642,7 +642,7 @@ public extension Forecast {
                 if let g = t.windGusts { h.windGusts = max(h.windSpeed ?? 0, g) }
                 if let dp = t.dewPoint { h.dewPoint = min(h.temperature, dp) }
                 if let p = t.precipitationMean {
-                    let s = t.snowfallMean ?? 0
+                    let s = SnowWater.fromOpenMeteo(t.snowfallMean ?? 0)
                     h.precipitation = p
                     h.snowfall = s
                     h.rain = max(0, p - s * 0.7)

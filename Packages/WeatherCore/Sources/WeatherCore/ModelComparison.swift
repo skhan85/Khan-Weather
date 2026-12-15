@@ -211,7 +211,7 @@ public struct ModelComparisonProvider: Sendable {
                 out.append(ModelDay(model: model, date: Date(timeIntervalSince1970: t.doubleValue),
                                     high: at(hi), low: at(lo),
                                     condition: WeatherCondition(wmoCode: at(code).map { Int($0) }),
-                                    rainMm: OpenMeteoProvider.sum(at(rain), at(showers)), snowCm: at(snow)))
+                                    rainMm: OpenMeteoProvider.sum(at(rain), at(showers)), snowCm: SnowWater.fromOpenMeteo(at(snow))))
             }
         }
         return out + blendRows(out, region: region)

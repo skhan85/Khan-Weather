@@ -329,7 +329,7 @@ class OpenMeteoProvider(
                         isDay = hrIsDay,
                         humidity = rh.at(i), dewPoint = dew.at(i), windSpeed = hrWind, windGusts = wg.at(i),
                         windDirection = wd.at(i), uvIndex = uv.at(i), rain = sum(rain.at(i), showers.at(i)),
-                        snowfall = snow.at(i), visibility = vis.at(i), pressure = press.at(i),
+                        snowfall = SnowWater.fromOpenMeteo(snow.at(i)), visibility = vis.at(i), pressure = press.at(i),
                     ))
                 }
             }
@@ -351,7 +351,7 @@ class OpenMeteoProvider(
                     val hiShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, wMax, true)
                     val loShift = ModelBlend.elevationAdjustment(modelElev, targetCoord, wMax, false)
                     val rain = sum(rs.at(i), ss.at(i))
-                    val snow = sn.at(i)
+                    val snow = SnowWater.fromOpenMeteo(sn.at(i))
                     val total = if (rain == null && snow == null) null else (rain ?: 0.0) + (snow ?: 0.0)
                     daily.add(DailyForecast(
                         date = t ?: continue, high = high + hiShift, low = low + loShift,
@@ -372,7 +372,7 @@ class OpenMeteoProvider(
                 val p = m["precipitation"].doubles(); val rain = m["rain"].doubles(); val snow = m["snowfall"].doubles()
                 for ((i, t) in time.withIndex()) {
                     val pv = p.at(i) ?: continue
-                    minutely.add(PrecipitationSlot(t ?: continue, pv, rain.at(i) ?: 0.0, snow.at(i) ?: 0.0))
+                    minutely.add(PrecipitationSlot(t ?: continue, pv, rain.at(i) ?: 0.0, SnowWater.fromOpenMeteo(snow.at(i) ?: 0.0)))
                 }
             }
 
@@ -427,7 +427,7 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
             t.windGusts?.let { h.windGusts = max(h.windSpeed ?: 0.0, it) }
             t.dewPoint?.let { h.dewPoint = min(h.temperature, it) }
             t.precipitationMean?.let { p ->
-                val s = t.snowfallMean ?: 0.0
+                val s = SnowWater.fromOpenMeteo(t.snowfallMean ?: 0.0)
                 h.precipitation = p
                 h.snowfall = s
                 h.rain = max(0.0, p - s * 0.7)

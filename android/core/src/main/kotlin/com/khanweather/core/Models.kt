@@ -162,6 +162,18 @@ data class DailyForecast(
 
 /** Fifteen minutes of precipitation from the short-range forecast. */
 @Serializable
+/** Snow and the water it melts to. The app counts 0.7 mm of water per cm of snow (about 14:1),
+ *  what Great Lakes airports measured on snow days at or below 0 °C (13.8:1 over 360 days,
+ *  tools/score_snow_ratio.py). Open-Meteo's snowfall is 7:1 (0.7 cm per mm of water), half that,
+ *  so its centimetres are converted when they come in. The models' rain-or-snow vote still reads
+ *  their own snowfall. */
+object SnowWater {
+    const val MM_PER_CM = 0.7
+    /** Open-Meteo snowfall (cm at 7:1) as the app's snow (cm at 14:1). */
+    fun fromOpenMeteo(cm: Double): Double = cm / 0.7 / MM_PER_CM
+    fun fromOpenMeteo(cm: Double?): Double? = cm?.let { fromOpenMeteo(it) }
+}
+
 data class PrecipitationSlot(
     val time: Epoch,
     /** Total precipitation in mm (water equivalent). */
