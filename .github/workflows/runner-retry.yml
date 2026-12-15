@@ -1,8 +1,10 @@
 name: Retry Runner Allocation Timeout
 
-# Automatically retries the iOS build job if GitHub Actions hosted macOS runner pool
-# times out before allocating a runner ("The job was not acquired by Runner of type hosted").
-# Retries up to 3 attempts with a 2-minute cooldown.
+# Automatically retries the iOS build when no GitHub Mac took it: either build.yml's
+# mac-watchdog cancelled the run after waiting (no failure email), or GitHub dropped the job
+# ("The job was not acquired by Runner of type hosted"). Up to 6 attempts with a 2-minute
+# cooldown; the watchdog leaves the 6th attempt to GitHub, so a long Mac outage still ends in
+# one failure email. Keep the 6 in step with LAST_ATTEMPT in build.yml.
 #
 # Before retrying it checks that the build still needs it: if the build was already
 # restarted (by hand or by another retry), or a newer build of the same branch has
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   auto-retry:
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 3
+    if: (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && github.event.workflow_run.run_attempt < 6
     steps:
       - name: Check for runner allocation timeout and retry
         env:
@@ -42,20 +44,22 @@ jobs:
           set -euo pipefail
           api() { gh api "repos/${GITHUB_REPOSITORY}/$1" "${@:2}"; }
 
-          # 1. Only act when a job of this attempt was cancelled because no runner was assigned.
+          # 1. Only act when no Mac took a job of this attempt: GitHub dropped it, or the
+          #    watchdog cancelled the run for that reason. Other cancels (a newer push, by hand)
+          #    and real build failures are left alone.
           timed_out=""
           for job_id in $(api "actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id'); do
-            if api "check-runs/${job_id}/annotations" --jq '.[].message' | grep -qi "not acquired by Runner"; then
+            if api "check-runs/${job_id}/annotations" --jq '.[].message' | grep -qiE "not acquired by Runner|No GitHub Mac took this build"; then
               timed_out="${job_id}"
               break
             fi
           done
           if [ -z "${timed_out}" ]; then
-            echo "Failure was not due to runner allocation timeout; not retrying automatically."
+            echo "The run did not end for want of a Mac; not retrying automatically."
             exit 0
           fi
 
-          echo "Job ${timed_out} failed due to GitHub hosted runner pool timeout. Waiting ${RETRY_DELAY}s before retrying..."
+          echo "No GitHub Mac took job ${timed_out} (attempt ${RUN_ATTEMPT}). Waiting ${RETRY_DELAY}s before retrying..."
           sleep "${RETRY_DELAY}"
 
           # 2. Skip if the build was restarted meanwhile.
