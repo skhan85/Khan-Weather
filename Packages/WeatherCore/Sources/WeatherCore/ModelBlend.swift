@@ -500,6 +500,28 @@ public enum ModelBlend {
     /// Everywhere else best-match did as well or better, so it keeps its sky.
     public static let skyBlendRegions: Set<String> = ["sw_asia"]
 
+    /// Ensembles behind the hourly chance of rain (Open-Meteo Ensemble API ids). Each runs its model
+    /// 20-50 times with small changes; the share of runs with a wet hour is a direct chance of rain.
+    /// tools/score_ensembles.py scored 23 snapshots at 70 airports (Nov 28-Dec 12 2026) against
+    /// METAR rain reports: these four scored best (picked on the other regions, each region held
+    /// out), and mixing their mean share into the app's hourly chance cut the Brier score 4-7% at
+    /// every lead in 6 of 7 regions. Europe got worse at every lead, so it keeps today's chance.
+    public static let ensembleChanceModels = ["icon_seamless", "ukmo_global_ensemble_20km", "ecmwf_ifs025", "gem_global"]
+    public static let ensembleChanceSkipRegions: Set<String> = ["europe"]
+    /// Hours of ensemble data asked for (the scored range).
+    public static let ensembleChanceHours = 120
+
+    /// How much of the hourly chance comes from the ensembles at `leadHours` (fitted held out by region).
+    public static func ensembleChanceWeight(leadHours: Double) -> Double {
+        leadHours < 48 ? 0.7 : leadHours < 72 ? 0.8 : 0.9
+    }
+
+    /// The hourly chance with the ensembles' wet share (0-100) mixed in.
+    public static func ensembleChance(_ chance: Double?, share: Double, weight: Double) -> Double {
+        guard let chance else { return share.rounded() }
+        return (weight * share + (1 - weight) * chance).rounded()
+    }
+
     /// The sky for a blended cloud cover (%), with the class edges the scorer used:
     /// under 30 % clear, 30-69 % partly cloudy, 70 % and over cloudy.
     public static func skyCondition(cloudCover c: Double) -> WeatherCondition {

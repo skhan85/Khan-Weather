@@ -99,6 +99,11 @@ public struct HourlyForecast: Equatable, Codable, Sendable, Identifiable {
     /// Each blend model's precipitation this hour (mm), by its Open-Meteo name, for the list behind
     /// the Models box under Next 2 hours.
     public var modelPrecipitation: [String: Double]?
+    /// Share of ensemble runs wet this hour (0-100) and how much of it to mix into the chance of
+    /// rain (ModelBlend.ensembleChance). Set by `applying`, used and cleared by
+    /// `calibratingEnsemblePop` after the daily chances are made, so days keep today's recipe.
+    public var ensembleWetShare: Double?
+    public var ensembleWeight: Double?
     public var id: Date { time }
 
     /// What a precipitation chance for this hour would be.
