@@ -576,6 +576,7 @@ public struct Forecast: Equatable, Codable, Sendable {
             let allowance = extremesIncludePeak == true ? ModelBlend.highAllowance : 0
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
+        rows[todayIndex] = restOfToday(rows[todayIndex], at: date)
         if let tonight = tonightLow(from: date) {
             let allowance = extremesIncludePeak == true ? ModelBlend.lowAllowance : 0
             var low = tonight - allowance
@@ -593,6 +594,47 @@ public struct Forecast: Equatable, Codable, Sendable {
             rows[todayIndex].low = min(low, rows[todayIndex].high)
         }
         return rows
+    }
+
+    /// Today's row counts only what's left of today, from the hour we're in, like the Today and
+    /// tonight cards and the hourly curve. Without this, rain or snow that ended before you looked
+    /// kept today's chance high: on 15 Dec 2026 at 7:33 AM Milton's list said 77% and 2 mm of
+    /// snow for today, from flurries that ended by 1 AM, while Morning to Overnight and the
+    /// hourly Rain tab showed a dry, cloudy day. The chance is the day recipe (`dailyChance`)
+    /// over the rest of the day's model totals, never below the wettest hour left; the amounts
+    /// drop what fell in the past hours; the icon is re-picked from the hours left.
+    func restOfToday(_ day: DailyForecast, at date: Date) -> DailyForecast {
+        let all = hours(on: day)
+        let rest = all.filter { $0.time.addingTimeInterval(3600) > date }
+        guard !rest.isEmpty, rest.count < all.count else { return day }
+        let past = all.filter { $0.time.addingTimeInterval(3600) <= date }
+        var d = day
+        let peak = rest.compactMap(\.precipitationProbability).max()
+        var totals: [String: Double] = [:], counts: [String: Int] = [:]
+        for h in rest {
+            for (model, mm) in h.modelPrecipitation ?? [:] {
+                totals[model, default: 0] += mm
+                counts[model, default: 0] += 1
+            }
+        }
+        let full = totals.filter { counts[$0.key] == rest.count }
+        if var chance = ModelBlend.dailyChance(openMeteo: peak,
+                                               wet: full.values.filter { $0 >= ModelBlend.wetDayMm }.count,
+                                               of: full.count, dayIndex: 0) {
+            if let whole = day.precipitationProbability { chance = min(chance, whole) }
+            if let peak { chance = max(chance, peak) }
+            d.precipitationProbability = chance
+        }
+        if let rain = d.rainSum {
+            d.rainSum = max(0, rain - past.reduce(0) { $0 + ($1.rain ?? 0) })
+        }
+        if let snow = d.snowfallSum {
+            d.snowfallSum = max(0, snow - past.reduce(0) { $0 + ($1.snowfall ?? 0) })
+        }
+        if let wetHours = d.precipitationHours {
+            d.precipitationHours = max(0, wetHours - Double(past.filter { ($0.precipitation ?? 0) >= 0.1 }.count))
+        }
+        return Self.headline(d, hours: rest)
     }
 
     /// Today's row as displayed (see `displayDaily`).
@@ -728,43 +770,46 @@ public extension Forecast {
     /// makes a 13° day say "Snow". Re-pick each day's headline from its hours.
     func withDailyHeadlines() -> Forecast {
         var copy = self
-        copy.daily = daily.map { day in
-            var d = day
-            d.summary = nil
-            let hours = self.hours(on: day)
-            guard d.condition.isPrecipitation || d.condition == .thunderstorm || d.condition == .thunderstormHail,
-                  !hours.isEmpty else { return d }
-            // A low chance only means a dry day when the models also expect little: 2 mm over
-            // 7 hours is a wet day whatever the probability says.
-            let wetHours = hours.filter { ($0.precipitation ?? 0) >= 0.1 }.count
-            let total = (d.rainSum ?? 0) + (d.snowfallSum ?? 0) * 0.7
-            let substantial = total >= 1 || wetHours >= 3
-            if (d.precipitationProbability ?? 100) < Self.headlineChance, !substantial {
-                d.condition = Self.dryHeadline(hours)
-                return d
-            }
-            // Which kind falls when, from the wet hours.
-            let wet = hours.filter { ($0.precipitation ?? 0) >= 0.1 || ($0.snowfall ?? 0) > 0 || ($0.rain ?? 0) > 0 }
-            let kinds = wet.map { h -> PrecipitationKind in
-                if (h.snowfall ?? 0) > 0 && (h.rain ?? 0) <= 0 { return .snow }
-                if (h.rain ?? 0) > 0 && (h.snowfall ?? 0) <= 0 { return .rain }
-                return h.temperature <= 1 ? .snow : .rain
-            }
-            guard let first = kinds.first, let last = kinds.last else { return d }
-            let hasRain = kinds.contains(.rain), hasSnow = kinds.contains(.snow)
-            if hasRain && hasSnow {
-                d.summary = first == .rain && last == .snow ? "Rain then snow"
-                    : first == .snow && last == .rain ? "Snow then rain" : "Rain and snow"
-                let snowHours = kinds.filter { $0 == .snow }.count
-                d.condition = snowHours * 2 > kinds.count ? .snow : .rain
-            } else if hasRain, d.condition == .snow || d.condition == .snowShowers || d.condition == .snowGrains {
-                d.condition = .rain
-            } else if hasSnow, d.condition == .rain || d.condition == .rainShowers || d.condition == .drizzle {
-                d.condition = .snow
-            }
+        copy.daily = daily.map { Self.headline($0, hours: hours(on: $0)) }
+        return copy
+    }
+
+    /// One day's headline and "Rain then snow" summary, picked from `hours` (the day's, or for
+    /// today's displayed row the hours left).
+    internal static func headline(_ day: DailyForecast, hours: [HourlyForecast]) -> DailyForecast {
+        var d = day
+        d.summary = nil
+        guard d.condition.isPrecipitation || d.condition == .thunderstorm || d.condition == .thunderstormHail,
+              !hours.isEmpty else { return d }
+        // A low chance only means a dry day when the models also expect little: 2 mm over
+        // 7 hours is a wet day whatever the probability says.
+        let wetHours = hours.filter { ($0.precipitation ?? 0) >= 0.1 }.count
+        let total = (d.rainSum ?? 0) + (d.snowfallSum ?? 0) * 0.7
+        let substantial = total >= 1 || wetHours >= 3
+        if (d.precipitationProbability ?? 100) < Self.headlineChance, !substantial {
+            d.condition = Self.dryHeadline(hours)
             return d
         }
-        return copy
+        // Which kind falls when, from the wet hours.
+        let wet = hours.filter { ($0.precipitation ?? 0) >= 0.1 || ($0.snowfall ?? 0) > 0 || ($0.rain ?? 0) > 0 }
+        let kinds = wet.map { h -> PrecipitationKind in
+            if (h.snowfall ?? 0) > 0 && (h.rain ?? 0) <= 0 { return .snow }
+            if (h.rain ?? 0) > 0 && (h.snowfall ?? 0) <= 0 { return .rain }
+            return h.temperature <= 1 ? .snow : .rain
+        }
+        guard let first = kinds.first, let last = kinds.last else { return d }
+        let hasRain = kinds.contains(.rain), hasSnow = kinds.contains(.snow)
+        if hasRain && hasSnow {
+            d.summary = first == .rain && last == .snow ? "Rain then snow"
+                : first == .snow && last == .rain ? "Snow then rain" : "Rain and snow"
+            let snowHours = kinds.filter { $0 == .snow }.count
+            d.condition = snowHours * 2 > kinds.count ? .snow : .rain
+        } else if hasRain, d.condition == .snow || d.condition == .snowShowers || d.condition == .snowGrains {
+            d.condition = .rain
+        } else if hasSnow, d.condition == .rain || d.condition == .rainShowers || d.condition == .drizzle {
+            d.condition = .snow
+        }
+        return d
     }
 
     /// The most common sky among the day's daylight hours, ignoring the odd wet one.

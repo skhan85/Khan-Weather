@@ -1,0 +1,100 @@
+import XCTest
+@testable import WeatherCore
+
+/// Today's row in the daily list counts only the rest of today, so it agrees with the Today and
+/// tonight cards and the hourly curve (15 Dec 2026, Milton: 77% and 2 mm of snow on the list
+/// from flurries that ended by 1 AM, while every card and hour after 7 AM was dry and cloudy).
+final class RestOfTodayTests: XCTestCase {
+    let toronto = TimeZone(identifier: "America/Toronto")!
+    let models = ["gem_seamless", "gfs_seamless", "ecmwf_ifs025", "icon_seamless", "ukmo_seamless", "hrrr"]
+
+    /// Midnight, 15 Dec 2026, Toronto.
+    var midnight: Date {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = toronto
+        return c.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+    }
+
+    struct Wet {
+        var chance: Double
+        var mm: Double
+        var snow: Bool
+    }
+
+    /// Two days of hours from midnight on the 15th. `wet(h)` gives an hour's chance, mm and kind.
+    func forecast(wet: (Int) -> Wet?) -> Forecast {
+        let hours = (0..<48).map { h -> HourlyForecast in
+            let w = wet(h)
+            var hour = HourlyForecast(time: midnight.addingTimeInterval(Double(h) * 3600), temperature: 1,
+                                      precipitationProbability: w?.chance ?? 2, precipitation: w?.mm ?? 0,
+                                      condition: w.map { $0.snow ? WeatherCondition.snow : WeatherCondition.rain } ?? .overcast,
+                                      isDay: (7...16).contains(h % 24))
+            hour.rain = w.map { $0.snow ? 0 : $0.mm } ?? 0
+            hour.snowfall = w.map { $0.snow ? $0.mm / SnowWater.mmPerCm : 0 } ?? 0
+            hour.modelPrecipitation = Dictionary(uniqueKeysWithValues: models.map { ($0, w?.mm ?? 0) })
+            return hour
+        }
+        let dayHours = hours.prefix(24)
+        let current = CurrentConditions(time: midnight, temperature: 1, feelsLike: -2, feelsLikeKind: .apparent,
+                                        condition: .overcast, isDay: false)
+        var today = DailyForecast(date: midnight, high: 4, low: -1, precipitationProbability: 77, condition: .snow,
+                                  rainSum: dayHours.reduce(0) { $0 + ($1.rain ?? 0) },
+                                  snowfallSum: dayHours.reduce(0) { $0 + ($1.snowfall ?? 0) })
+        today.precipitationHours = Double(dayHours.filter { ($0.precipitation ?? 0) >= 0.1 }.count)
+        let tomorrow = DailyForecast(date: midnight.addingTimeInterval(86400), high: 2, low: -2,
+                                     precipitationProbability: 20, condition: .overcast)
+        return Forecast(location: Coordinate(latitude: 43.52, longitude: -79.88), timeZoneIdentifier: "America/Toronto",
+                        current: current, hourly: hours, daily: [today, tomorrow], source: "test", fetchedAt: midnight)
+    }
+
+    func testSnowThatEndedOvernightLeavesTodayDry() throws {
+        // 1 mm of snow at midnight and 1 AM, dry after.
+        let f = forecast { h -> Wet? in
+            if h == 0 { return Wet(chance: 83, mm: 1, snow: true) }
+            if h == 1 { return Wet(chance: 42, mm: 1, snow: true) }
+            return nil
+        }
+        let morning = midnight.addingTimeInterval(7 * 3600 + 33 * 60)
+        let today = try XCTUnwrap(f.displayDay(at: morning))
+        XCTAssertEqual(today.precipitationProbability, 2)
+        XCTAssertEqual(today.snowfallSum ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(today.rainSum ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(today.precipitationHours, 0)
+        XCTAssertEqual(today.condition, .overcast)
+        XCTAssertFalse(today.isMixedPrecipitation)
+        // The cards agree: no part of the rest of today is wet.
+        XCTAssertTrue(f.dayParts(at: morning).allSatisfy { !$0.condition.isPrecipitation })
+        // Tomorrow is untouched.
+        XCTAssertEqual(f.displayDaily(at: morning)[1].precipitationProbability, 20)
+    }
+
+    func testBeforeAnyHourHasPassedTheWholeDayCounts() throws {
+        let f = forecast { h -> Wet? in
+            if h == 0 { return Wet(chance: 83, mm: 1, snow: true) }
+            if h == 1 { return Wet(chance: 42, mm: 1, snow: true) }
+            return nil
+        }
+        let justAfterMidnight = midnight.addingTimeInterval(30 * 60)
+        let today = try XCTUnwrap(f.displayDay(at: justAfterMidnight))
+        XCTAssertEqual(today.precipitationProbability, 77)
+        XCTAssertEqual(today.condition, .snow)
+        XCTAssertEqual(today.snowfallSum ?? 0, 2 / SnowWater.mmPerCm, accuracy: 1e-9)
+    }
+
+    func testRainStillToComeKeepsTodayWet() throws {
+        // Overnight snow, then rain from 2 to 4 PM that every model has.
+        let f = forecast { h -> Wet? in
+            if h == 0 { return Wet(chance: 83, mm: 1, snow: true) }
+            if (14...16).contains(h) { return Wet(chance: 70, mm: 0.6, snow: false) }
+            return nil
+        }
+        let morning = midnight.addingTimeInterval(7 * 3600 + 33 * 60)
+        let today = try XCTUnwrap(f.displayDay(at: morning))
+        // All six models are wet over the rest of the day: 0.25 * 70 + 0.75 * 100, below the day's 77.
+        XCTAssertEqual(today.precipitationProbability, 77)
+        XCTAssertEqual(today.rainSum ?? 0, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(today.snowfallSum ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(today.condition, .rain)
+        XCTAssertNil(today.summary)
+    }
+}
