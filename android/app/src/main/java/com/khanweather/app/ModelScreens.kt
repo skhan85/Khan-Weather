@@ -130,7 +130,7 @@ fun ModelComparisonScreen(day: DailyForecast, forecast: Forecast, nav: (Screen) 
                 modelHighs = r.filter { it.model != used }.mapNotNull { it.high },
             )
             if (whyBullets.isNotEmpty()) {
-                Section("Why this forecast changed", Icons.Filled.AutoAwesome, PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                Section("Why this forecast changed", Icons.Filled.Info, PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (line in whyBullets) {
                             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

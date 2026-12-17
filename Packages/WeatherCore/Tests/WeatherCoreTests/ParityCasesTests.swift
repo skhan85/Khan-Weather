@@ -169,8 +169,10 @@ final class ParityCasesTests: XCTestCase {
         for c in cases {
             var obs: Observation? = nil
             if let name = c.stationName {
-                obs = Observation(stationName: name, observedAt: t0, temperature: 18,
-                                  distanceKm: c.distanceKm, dataProvider: c.dataProvider)
+                var o = Observation(stationName: name, observedAt: t0, temperature: 18,
+                                    distanceKm: c.distanceKm)
+                o.dataProvider = c.dataProvider
+                obs = o
             }
             let unit: TemperatureUnit = c.unit == "fahrenheit" ? .fahrenheit : .celsius
             let actual = ForecastAttribution.bullets(

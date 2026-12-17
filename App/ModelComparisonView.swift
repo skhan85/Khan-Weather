@@ -80,7 +80,7 @@ struct ModelComparisonView: View {
                     learned: ModelBlend.learned(for: location),
                     observation: observation,
                     appHigh: rows.first(where: { $0.model == usedModel })?.high,
-                    modelHighs: rows.filter { $0.model != usedModel }.map(\.high)
+                    modelHighs: rows.filter { $0.model != usedModel }.compactMap(\.high)
                 )
                 if !whyBullets.isEmpty {
                     Section {
