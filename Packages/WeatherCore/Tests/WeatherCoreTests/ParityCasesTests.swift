@@ -33,6 +33,11 @@ final class ParityCasesTests: XCTestCase {
             let title: String; let body: String
         }
         let winterHeadsUp: [Winter]
+        struct ActivityCase: Decodable {
+            let kind: String; let temperature: Double; let windGusts: Double; let pop: Double
+            let condition: String; let score: Int; let rating: String; let reason: String?
+        }
+        let activityScore: [ActivityCase]
     }
 
     private func load() throws -> Cases {
@@ -132,6 +137,23 @@ final class ParityCasesTests: XCTestCase {
                 XCTAssertEqual(WinterHeadsUp.snowTitle(snow, unit: unit), c.title)
                 XCTAssertEqual(WinterHeadsUp.snowBody(start: c.start, end: c.end), c.body)
             }
+        }
+    }
+
+    func testActivityScore() throws {
+        let cases = try load().activityScore
+        XCTAssertFalse(cases.isEmpty)
+        let t0 = Date(timeIntervalSince1970: 1_795_000_000)
+        for c in cases {
+            let kind = try XCTUnwrap(ActivityKind(rawValue: c.kind))
+            let cond = try XCTUnwrap(WeatherCondition(rawValue: c.condition))
+            var hour = HourlyForecast(time: t0, temperature: c.temperature,
+                                      precipitationProbability: c.pop, condition: cond)
+            hour.windGusts = c.windGusts
+            let res = ActivityWindows.scoreHour(hour, kind: kind)
+            XCTAssertEqual(res.score, c.score, "\(c.kind) \(c.condition)")
+            XCTAssertEqual(ActivityWindows.rating(for: res.score).rawValue, c.rating)
+            XCTAssertEqual(res.reason, c.reason)
         }
     }
 }

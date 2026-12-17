@@ -1,6 +1,49 @@
 import SwiftUI
 import WeatherCore
 
+/// Best 2-hour daytime windows for Run/Bike, Walk, and Patio from `ActivityWindows`.
+struct ActivityWindowsView: View {
+    let windows: [ActivityWindow]
+    let timeZone: TimeZone
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(windows) { w in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text(w.kind.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 2)
+                        Text(w.rating.label)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(ratingColor(w.rating))
+                    }
+                    Text("\(TimeText.hour(w.start, timeZone))–\(TimeText.hour(w.end, timeZone))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text(w.note)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+    }
+
+    private func ratingColor(_ rating: ActivityRating) -> Color {
+        switch rating {
+        case .great: return .green
+        case .fair: return .yellow
+        case .poor: return .orange
+        }
+    }
+}
+
 /// Morning, afternoon, evening and overnight: icon, temperature, feels-like and chance of rain.
 /// Built from the same hours as the hourly curve (`Forecast.dayParts`).
 struct DayPartsView: View {

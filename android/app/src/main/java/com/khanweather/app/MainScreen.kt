@@ -122,6 +122,13 @@ fun ForecastList(
             vsNormal, vsYesterday, ownReport, onReport, onUndoReport, alerts,
             trend = listOfNotNull(Outlook.text(forecast, hourText = hourText).takeIf { it != Outlook.headline(forecast, hourText = hourText) },
                 Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null })
+        val activityWindows = ActivityWindows.best(forecast, airQuality)
+        if (activityWindows.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Section("Best windows", Icons.Filled.DirectionsRun, PaddingValues(10.dp)) {
+                ActivityWindowsRow(activityWindows, zone)
+            }
+        }
         Spacer(Modifier.height(14.dp))
     }
 
@@ -564,6 +571,33 @@ fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double
 }
 
 /** Morning, afternoon, evening and overnight. */
+@Composable
+private fun ActivityWindowsRow(windows: List<ActivityWindow>, zone: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (w in windows) {
+            val ratingColor = when (w.rating) {
+                ActivityRating.great -> rgb(0.30, 0.85, 0.45)
+                ActivityRating.fair -> Gold
+                ActivityRating.poor -> rgb(1.0, 0.62, 0.25)
+            }
+            Column(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(w.kind.label, style = style(11.sp, FontWeight.SemiBold, Color.White), maxLines = 1)
+                    Text(w.rating.label, style = style(10.sp, FontWeight.Bold, ratingColor), maxLines = 1)
+                }
+                Spacer(Modifier.height(2.dp))
+                Text("${TimeText.hour(w.start, zone)}–${TimeText.hour(w.end, zone)}", style = style(13.sp, FontWeight.SemiBold, Color.White), maxLines = 1)
+                Text(w.note, style = style(10.sp, color = Color.White.copy(alpha = 0.75f)), maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 fun DayPartsRow(parts: List<DayPart>) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
