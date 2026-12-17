@@ -132,4 +132,24 @@ class ParityCasesTest {
             }
         }
     }
+
+    @Test fun activityScore() {
+        val list = rows("activityScore")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val kind = ActivityKind.valueOf(row.str("kind")!!)
+            val cond = WeatherCondition.valueOf(row.str("condition")!!)
+            val hour = HourlyForecast(
+                time = 1_795_000_000.0,
+                temperature = row.num("temperature")!!,
+                precipitationProbability = row.num("pop"),
+                condition = cond,
+                windGusts = row.num("windGusts"),
+            )
+            val (score, reason) = ActivityWindows.scoreHour(hour, kind)
+            assertEquals(row.num("score")!!.toInt(), score, "${row.str("kind")} ${row.str("condition")}")
+            assertEquals(row.str("rating"), ActivityWindows.rating(score).name)
+            assertEquals(row.str("reason"), reason)
+        }
+    }
 }

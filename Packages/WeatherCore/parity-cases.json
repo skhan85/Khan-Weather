@@ -868,5 +868,47 @@
       "title": "About 2.4 in of snow tonight",
       "body": "Snow from about 8 pm to 2 am. Leave time to clear the driveway in the morning."
     }
+  ],
+  "activityScore": [
+    {
+      "kind": "runBike",
+      "temperature": 18,
+      "windGusts": 12,
+      "pop": 10,
+      "condition": "clear",
+      "score": 100,
+      "rating": "great",
+      "reason": null
+    },
+    {
+      "kind": "runBike",
+      "temperature": 16,
+      "windGusts": 48,
+      "pop": 15,
+      "condition": "partlyCloudy",
+      "score": 65,
+      "rating": "fair",
+      "reason": "Windy"
+    },
+    {
+      "kind": "patio",
+      "temperature": 12,
+      "windGusts": 10,
+      "pop": 70,
+      "condition": "rain",
+      "score": 30,
+      "rating": "poor",
+      "reason": "Rain"
+    },
+    {
+      "kind": "walk",
+      "temperature": 21,
+      "windGusts": 15,
+      "pop": 35,
+      "condition": "cloudy",
+      "score": 80,
+      "rating": "great",
+      "reason": "Chance of rain"
+    }
   ]
 }

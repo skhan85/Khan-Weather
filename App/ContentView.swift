@@ -402,6 +402,16 @@ private struct ForecastList: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
+
+            let windows = ActivityWindows.best(forecast: forecast, airQuality: airQuality)
+            if !windows.isEmpty {
+                Section {
+                    ActivityWindowsView(windows: windows, timeZone: forecast.timeZone)
+                } header: {
+                    SkySectionHeader(title: "Best windows", systemImage: "figure.run")
+                }
+                .glassRow()
+            }
     }
 
     private func hourText(_ d: Date) -> String { TimeText.hour(d, forecast.timeZone) }
