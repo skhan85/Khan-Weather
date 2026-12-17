@@ -123,6 +123,24 @@ fun ModelComparisonScreen(day: DailyForecast, forecast: Forecast, nav: (Screen) 
                 else "The models differ on the high, from ${WeatherFormat.temperature(highs.min())} to ${WeatherFormat.temperature(highs.max())}. Treat this day as less certain."
                 Section(null, null) { LabelLine(Icons.Filled.BarChart, text) }
             }
+            val whyBullets = ForecastAttribution.bullets(
+                learned = ModelBlend.learned(location),
+                observation = forecast.observation,
+                appHigh = r.firstOrNull { it.model == used }?.high,
+                modelHighs = r.filter { it.model != used }.mapNotNull { it.high },
+            )
+            if (whyBullets.isNotEmpty()) {
+                Section("Why this forecast changed", Icons.Filled.AutoAwesome, PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (line in whyBullets) {
+                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.padding(top = 6.dp).size(5.dp).clip(RoundedCornerShape(50)).background(Gold))
+                                Text(line, style = style(13.sp, color = Color.White.copy(alpha = 0.9f)))
+                            }
+                        }
+                    }
+                }
+            }
             Section("High and low by model", Icons.Filled.BarChart, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                 r.forEachIndexed { i, row ->
                     Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -152,4 +152,31 @@ class ParityCasesTest {
             assertEquals(row.str("reason"), reason)
         }
     }
+
+    @Test fun forecastAttribution() {
+        val list = rows("forecastAttribution")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val obs = row.str("stationName")?.let { name ->
+                Observation(
+                    stationName = name,
+                    observedAt = 1_795_000_000.0,
+                    temperature = 18.0,
+                    distanceKm = row.num("distanceKm"),
+                    dataProvider = row.str("dataProvider"),
+                )
+            }
+            val modelHighs = row.getValue("modelHighs").jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
+            val expected = row.getValue("bullets").jsonArray.map { it.jsonPrimitive.content }
+            val unit = if (row.str("unit") == "fahrenheit") TemperatureUnit.fahrenheit else TemperatureUnit.celsius
+            val actual = ForecastAttribution.bullets(
+                learned = null,
+                observation = obs,
+                appHigh = row.num("appHigh"),
+                modelHighs = modelHighs,
+                temperatureUnit = unit,
+            )
+            assertEquals(expected, actual)
+        }
+    }
 }

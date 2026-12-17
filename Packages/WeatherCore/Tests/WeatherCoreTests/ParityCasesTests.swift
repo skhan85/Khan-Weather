@@ -38,6 +38,11 @@ final class ParityCasesTests: XCTestCase {
             let condition: String; let score: Int; let rating: String; let reason: String?
         }
         let activityScore: [ActivityCase]
+        struct AttributionCase: Decodable {
+            let stationName: String?; let distanceKm: Double?; let dataProvider: String?
+            let appHigh: Double?; let modelHighs: [Double]; let unit: String; let bullets: [String]
+        }
+        let forecastAttribution: [AttributionCase]
     }
 
     private func load() throws -> Cases {
@@ -154,6 +159,25 @@ final class ParityCasesTests: XCTestCase {
             XCTAssertEqual(res.score, c.score, "\(c.kind) \(c.condition)")
             XCTAssertEqual(ActivityWindows.rating(for: res.score).rawValue, c.rating)
             XCTAssertEqual(res.reason, c.reason)
+        }
+    }
+
+    func testForecastAttribution() throws {
+        let cases = try load().forecastAttribution
+        XCTAssertFalse(cases.isEmpty)
+        let t0 = Date(timeIntervalSince1970: 1_795_000_000)
+        for c in cases {
+            var obs: Observation? = nil
+            if let name = c.stationName {
+                obs = Observation(stationName: name, observedAt: t0, temperature: 18,
+                                  distanceKm: c.distanceKm, dataProvider: c.dataProvider)
+            }
+            let unit: TemperatureUnit = c.unit == "fahrenheit" ? .fahrenheit : .celsius
+            let actual = ForecastAttribution.bullets(
+                learned: nil, observation: obs, appHigh: c.appHigh,
+                modelHighs: c.modelHighs, temperatureUnit: unit
+            )
+            XCTAssertEqual(actual, c.bullets)
         }
     }
 }

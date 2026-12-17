@@ -910,5 +910,28 @@
       "rating": "great",
       "reason": "Chance of rain"
     }
+  ],
+  "forecastAttribution": [
+    {
+      "stationName": "Toronto Pearson",
+      "distanceKm": 11.4,
+      "dataProvider": "ECCC",
+      "appHigh": 20.0,
+      "modelHighs": [22.0, 22.5],
+      "unit": "celsius",
+      "bullets": [
+        "Anchored to Toronto Pearson (11 km away) via ECCC.",
+        "App high is 2° cooler than the raw model average."
+      ]
+    },
+    {
+      "stationName": null,
+      "distanceKm": null,
+      "dataProvider": null,
+      "appHigh": 21.0,
+      "modelHighs": [20.8, 21.2],
+      "unit": "celsius",
+      "bullets": []
+    }
   ]
 }
