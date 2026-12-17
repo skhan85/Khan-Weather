@@ -407,10 +407,15 @@ private struct ForecastList: View {
     private func hourText(_ d: Date) -> String { TimeText.hour(d, forecast.timeZone) }
     /// The pill: the most notable thing now or coming.
     private var headline: String? { Outlook.headline(forecast, hourText: hourText) }
-    /// The temperature outlook, under the pill when the headline is about something else.
+    /// The temperature outlook (under the pill when the headline is about something else) and
+    /// any dry window on a wet day.
     private var trend: String? {
         let t = Outlook.text(forecast, hourText: hourText)
-        return t == headline ? nil : t
+        let parts = [
+            t == headline ? nil : t,
+            Outlook.dryWindow(forecast, hourText: hourText)
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     @ViewBuilder private func cardSection(_ card: HomeCard) -> some View {

@@ -215,6 +215,21 @@ def test_band_ramp_matches_app():
     assert abs(L.factor_at(f, "a", 24) - 1.5) < 1e-9 and L.factor_at(f, "b", 3) == 1.0
 
 
+def test_nowcast_scorecard_tracks_hits_misses_and_false_alarms():
+    ps = [
+        # (issued, v, lead, err, share, pop, wet, models, obs_t, cloud, wind)
+        (NOW - 3600, NOW, 1, None, 0.8, 0.8, 1, None, None, None, None),  # hit
+        (NOW - 3600, NOW, 2, None, 0.1, 0.1, 1, None, None, None, None),  # miss
+        (NOW - 3600, NOW, 2, None, 0.7, 0.7, 0, None, None, None, None),  # false alarm
+        (NOW - 3600, NOW, 1, None, 0.1, 0.1, 0, None, None, None, None),  # correct dry
+        (NOW - 3600, NOW, 5, None, 0.9, 0.9, 0, None, None, None, None),  # lead > 2 ignored
+    ]
+    sc = L.nowcast_scorecard(ps, NOW)
+    assert sc is not None and sc["checked"] == 4, sc
+    assert sc["hits"] == 1 and sc["misses"] == 1 and sc["false_alarms"] == 1 and sc["correct_dry"] == 1, sc
+    assert L.nowcast_scorecard([], NOW) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

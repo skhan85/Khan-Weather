@@ -49,14 +49,15 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Home screen widgets: small, medium, large | `Shared/WidgetViews.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | Same content. iPhone has one widget in three sizes; Android has three widgets. Android widgets draw the app's saved forecast; the iPhone widget fetches its own (no shared storage without a paid Apple ID) and takes the app's latest station reading through `NotificationShare` when its own is missing or older, so both show the same "now" |
 | Widget settings | `Widget/KhanWeatherWidget.swift` | `android/app/src/main/java/com/khanweather/app/widget/Widgets.kt` | iPhone widgets have their own settings; Android widgets follow the app's |
 
+| Home card layout on wide screens (iPad / Android tablet) | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Two-column layout using `HomeCard.leftColumn` |
+| Dry spell line (`Outlook.dryWindow`) in the Now card trend | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
+
 ## Only on one platform, on purpose
 
 | What | Where | Why |
 |---|---|---|
 | Lock Screen widgets (inline, circular, rectangular) | `Shared/WidgetViews.swift` | Android phones have no lock screen widgets; the rain countdown notification covers the lock screen |
-| iPad two-column layout | `App/ContentView.swift` | No Android tablet layout yet |
 | "Update available" notification | `android/app/src/main/java/com/khanweather/app/Notifier.kt` | The APK is installed from GitHub; the iPhone build is installed another way |
-| Dry spell line in the Now card trend | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Android extra; candidate for iPhone |
 
 ## The Parity check
 

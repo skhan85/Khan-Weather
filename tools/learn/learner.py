@@ -818,6 +818,40 @@ def timing(ps, now):
             "note": "+ means rain here tends to come later than forecast"}
 
 
+def nowcast_scorecard(ps, now):
+    """Next-2-hours (lead <= 2h) rain scorecard over the last CHECK_DAYS against observed truth."""
+    since = now - CHECK_DAYS * 86400
+    hits = misses = false_alarms = correct_dry = 0
+    brier_sum = 0.0
+    for issued, v, lead, err, share, pop, wet, *_ in ps:
+        if wet is None or lead > 2 or issued < since:
+            continue
+        p = _app_pop(share, pop)
+        if p is None:
+            continue
+        predicted_wet = p >= 0.4
+        if predicted_wet and wet == 1:
+            hits += 1
+        elif not predicted_wet and wet == 1:
+            misses += 1
+        elif predicted_wet and wet == 0:
+            false_alarms += 1
+        else:
+            correct_dry += 1
+        brier_sum += (p - wet) ** 2
+    total = hits + misses + false_alarms + correct_dry
+    if total == 0:
+        return None
+    return {
+        "checked": total,
+        "hits": hits,
+        "misses": misses,
+        "false_alarms": false_alarms,
+        "correct_dry": correct_dry,
+        "brier": round(brier_sum / total, 4),
+    }
+
+
 # ---------------------------------------------------------------- track record of each model
 def band_share(lead):
     """How much of the next-day ('short') multiplier applies at `lead` h; the rest is days 2-5.
@@ -1058,6 +1092,7 @@ def learn(cell, now):
         "hours_with_truth": sum(1 for r in obs if r["wet"] is not None),
         "missed_light_share": round(len(missed) / len(near), 3) if near else None,
         "timing": timing(ps, now),
+        "nowcast_scorecard": nowcast_scorecard(ps, now),
         "truth": max(set(wsrcs), key=wsrcs.count) if wsrcs else None,
     }
     out["models"] = models_out

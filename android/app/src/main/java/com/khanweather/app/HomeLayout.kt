@@ -40,6 +40,9 @@ enum class HomeCard(val title: String, val icon: ImageVector) {
     details("Today's details", Icons.Filled.WbSunny),
     airQuality("Outdoor wellbeing", Icons.Filled.Hiking);
 
+    val leftColumn: Boolean
+        get() = this == nextTwoHours || this == todayTonight || this == hourly || this == radar
+
     companion object {
         /** The saved order, then any card not in it (new since it was saved) in its usual order. */
         fun order(stored: String): List<HomeCard> {

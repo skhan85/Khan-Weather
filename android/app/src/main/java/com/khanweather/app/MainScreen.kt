@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,8 +74,22 @@ fun ForecastList(
     val vsNormal = today?.let { t -> normalHigh(t)?.let { n -> NormalComparison.shortText(t.high, n) to NormalComparison.trend(t.high, n) } }
     val vsYesterday = forecast.changeSinceYesterday()?.let { YesterdayComparison.shortText(it) to YesterdayComparison.trend(it) }
     val hourText: (Epoch) -> String = { TimeText.hour(it, zone) }
+    val twoColumns = LocalConfiguration.current.screenWidthDp >= 700
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp)) {
+    var orderText by remember { mutableStateOf(Prefs.homeCardOrder) }
+    var hiddenText by remember { mutableStateOf(Prefs.homeCardsHidden) }
+    var showDetails by remember { mutableStateOf(Prefs.showDetails) }
+    var showAir by remember { mutableStateOf(Prefs.showAirQuality) }
+    var customizing by remember { mutableStateOf(Prefs.prefs.getBoolean("customizeScreen", false)) }
+    fun isShown(card: HomeCard) = when (card) {
+        HomeCard.details -> showDetails
+        HomeCard.airQuality -> showAir
+        else -> card !in HomeCard.hidden(hiddenText)
+    }
+    val shownCards = HomeCard.order(orderText).filter { isShown(it) }
+
+    @Composable
+    fun NowTopBlock() {
         if (usingFallbackLocation) {
             Section(null, null) {
                 NoteRow(Icons.Filled.LocationOff, "Location is off, so this shows Toronto. Allow location for Khan Weather for weather where you are.")
@@ -108,19 +123,11 @@ fun ForecastList(
             trend = listOfNotNull(Outlook.text(forecast, hourText = hourText).takeIf { it != Outlook.headline(forecast, hourText = hourText) },
                 Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null })
         Spacer(Modifier.height(14.dp))
+    }
 
-        var orderText by remember { mutableStateOf(Prefs.homeCardOrder) }
-        var hiddenText by remember { mutableStateOf(Prefs.homeCardsHidden) }
-        var showDetails by remember { mutableStateOf(Prefs.showDetails) }
-        var showAir by remember { mutableStateOf(Prefs.showAirQuality) }
-        var customizing by remember { mutableStateOf(Prefs.prefs.getBoolean("customizeScreen", false)) }
-        fun isShown(card: HomeCard) = when (card) {
-            HomeCard.details -> showDetails
-            HomeCard.airQuality -> showAir
-            else -> card !in HomeCard.hidden(hiddenText)
-        }
-        for (card in HomeCard.order(orderText).filter { isShown(it) }) {
-            when (card) {
+    @Composable
+    fun RenderCard(card: HomeCard) {
+        when (card) {
                 HomeCard.nextTwoHours -> {
                     val n = forecast.nowcast()
                     val dry = if (n == null) forecast.dryHeadline() else null
@@ -202,15 +209,16 @@ fun ForecastList(
                     val uvPeak = rest.mapNotNull { it.uvIndex }.maxOrNull()
                     val hasAir = airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)
                     if (hasAir || uvNow != null || uvPeak != null) {
-                        val zone = forecast.timeZoneIdentifier
                         Section("Outdoor wellbeing", Icons.Filled.Hiking) {
                             OutdoorWellbeingCard(airQuality, uvNow, uvPeak, DetailNotes.uv(rest) { t -> TimeText.hour(t, zone) })
                         }
                     }
                 }
             }
-        }
+    }
 
+    @Composable
+    fun FooterBlock() {
         Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().clickable { customizing = true }.padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -219,30 +227,6 @@ fun ForecastList(
                 Text("Customize weather screen", style = style(14.sp, FontWeight.SemiBold))
             }
         }
-        if (customizing) {
-            CustomizeHomeDialog(
-                order = HomeCard.order(orderText), isShown = { isShown(it) },
-                onOrder = { cards -> orderText = cards.joinToString(",") { it.name }; Prefs.homeCardOrder = orderText },
-                onShown = { card, on ->
-                    when (card) {
-                        HomeCard.details -> { showDetails = on; Prefs.showDetails = on }
-                        HomeCard.airQuality -> { showAir = on; Prefs.showAirQuality = on }
-                        else -> {
-                            val hidden = HomeCard.hidden(hiddenText).toMutableSet()
-                            if (on) hidden.remove(card) else hidden.add(card)
-                            hiddenText = hidden.map { it.name }.sorted().joinToString(",")
-                            Prefs.homeCardsHidden = hiddenText
-                        }
-                    }
-                },
-                onReset = {
-                    orderText = ""; hiddenText = ""; showDetails = true; showAir = true
-                    Prefs.homeCardOrder = ""; Prefs.homeCardsHidden = ""; Prefs.showDetails = true; Prefs.showAirQuality = true
-                },
-                onDismiss = { customizing = false; Prefs.prefs.edit().putBoolean("customizeScreen", false).apply() },
-            )
-        }
-
         Section(null, null, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             LinkRow({ nav(Screen.Sources) }) {
                 Column {
@@ -251,6 +235,49 @@ fun ForecastList(
                 }
             }
         }
+    }
+
+    if (twoColumns) {
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp)) {
+                NowTopBlock()
+                for (card in shownCards.filter { it.leftColumn }) RenderCard(card)
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp)) {
+                for (card in shownCards.filter { !it.leftColumn }) RenderCard(card)
+                FooterBlock()
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp)) {
+            NowTopBlock()
+            for (card in shownCards) RenderCard(card)
+            FooterBlock()
+        }
+    }
+
+    if (customizing) {
+        CustomizeHomeDialog(
+            order = HomeCard.order(orderText), isShown = { isShown(it) },
+            onOrder = { cards -> orderText = cards.joinToString(",") { it.name }; Prefs.homeCardOrder = orderText },
+            onShown = { card, on ->
+                when (card) {
+                    HomeCard.details -> { showDetails = on; Prefs.showDetails = on }
+                    HomeCard.airQuality -> { showAir = on; Prefs.showAirQuality = on }
+                    else -> {
+                        val hidden = HomeCard.hidden(hiddenText).toMutableSet()
+                        if (on) hidden.remove(card) else hidden.add(card)
+                        hiddenText = hidden.map { it.name }.sorted().joinToString(",")
+                        Prefs.homeCardsHidden = hiddenText
+                    }
+                }
+            },
+            onReset = {
+                orderText = ""; hiddenText = ""; showDetails = true; showAir = true
+                Prefs.homeCardOrder = ""; Prefs.homeCardsHidden = ""; Prefs.showDetails = true; Prefs.showAirQuality = true
+            },
+            onDismiss = { customizing = false; Prefs.prefs.edit().putBoolean("customizeScreen", false).apply() },
+        )
     }
 }
 

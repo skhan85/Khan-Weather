@@ -1,0 +1,119 @@
+name: Score and probe suite
+
+# Consolidated manual runner for tools/score_*.py and tools/probe_*.py.
+# Scheduled workflows (score-apps.yml, score-radar-motion.yml) remain separate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which score or probe script to run
+        type: choice
+        required: true
+        default: bias
+        options:
+          - bias
+          - dayhigh
+          - drizzle
+          - extremes
+          - forward
+          - highlow
+          - leads
+          - national-forward
+          - national
+          - neighbours
+          - precip-type
+          - precip
+          - ptype
+          - regions
+          - satellite
+          - short-range
+          - sky
+          - probe-compare
+          - probe-day
+          - probe-rain
+      args:
+        description: Optional extra arguments (e.g. date for probe-day)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: score-and-probe-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out forecast-log (for forward)
+        if: inputs.target == 'forward'
+        uses: actions/checkout@v4
+        with:
+          ref: forecast-log
+          path: forecast-log
+
+      - name: Check out national-log (for national-forward)
+        if: inputs.target == 'national-forward'
+        uses: actions/checkout@v4
+        with:
+          ref: national-log
+          path: national-log
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: tools/verify-cache
+          key: verify-cache-${{ github.run_id }}
+          restore-keys: verify-cache-
+
+      - name: Run ${{ inputs.target }}
+        working-directory: tools
+        env:
+          TARGET: ${{ inputs.target }}
+          EXTRA_ARGS: ${{ inputs.args }}
+        run: |
+          set -o pipefail
+          case "$TARGET" in
+            bias)             python3 score_bias.py | tee bias-report.txt ;;
+            dayhigh)          NB_STAGE=obs python3 score_dayhigh.py && python3 score_dayhigh.py | tee dayhigh-report.txt ;;
+            drizzle)          python3 score_drizzle.py | tee drizzle-report.txt ;;
+            extremes)         python3 score_extremes.py | tee extremes-report.txt ;;
+            forward)          python3 score_forward.py ../forecast-log/forecast-log.jsonl | tee forward-report.txt ;;
+            highlow)          HL_STAGE=obs python3 score_highlow.py && python3 score_highlow.py | tee highlow-report.txt ;;
+            leads)            python3 score_leads.py | tee lead-report.txt ;;
+            national-forward) python3 score_national_forward.py ../national-log | tee national-forward-report.txt ;;
+            national)         NAT_STAGE=obs python3 score_national.py && python3 score_national.py | tee national-report.txt ;;
+            neighbours)       NB_STAGE=obs python3 score_neighbours.py && python3 score_neighbours.py | tee neighbour-report.txt ;;
+            precip-type)      python3 score_precip_type.py | tee precip-type-report.txt ;;
+            precip)           python3 score_precip.py | tee precip-report.txt ;;
+            ptype)            python3 score_ptype.py | tee ptype-report.txt ;;
+            regions)          REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-report.txt ;;
+            satellite)        SAT_STAGE=obs python3 score_satellite.py && python3 score_satellite.py | tee satellite-report.txt ;;
+            short-range)      SHORT_STAGE=obs python3 score_short_range.py && SHORT_STRIDE=2 python3 score_short_range.py | tee short-range-report.txt ;;
+            sky)              SKY_STAGE=obs python3 score_sky.py && python3 score_sky.py | tee sky-report.txt ;;
+            probe-compare)    python3 probe_compare.py | tee probe-compare-report.txt ;;
+            probe-day)        python3 probe_day.py ${EXTRA_ARGS:-2026-12-03} | tee probe-day-report.txt ;;
+            probe-rain)       python3 -u probe_rain.py | tee probe-rain-report.txt ;;
+          esac
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: tools/verify-cache
+          key: verify-cache-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.target }}-results
+          path: |
+            tools/*-report.txt
+            tools/*-report.json
+            tools/*-results.json
+          if-no-files-found: ignore
