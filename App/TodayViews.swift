@@ -5,32 +5,134 @@ import WeatherCore
 struct ActivityWindowsView: View {
     let windows: [ActivityWindow]
     let timeZone: TimeZone
+    var onSelect: (ActivityWindow) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(windows) { w in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text(w.kind.label)
-                            .font(.caption.weight(.semibold))
+                Button {
+                    onSelect(w)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Text(w.kind.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Spacer(minLength: 2)
+                            Text(w.rating.label)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(ratingColor(w.rating))
+                        }
+                        Text("\(TimeText.hour(w.start, timeZone))–\(TimeText.hour(w.end, timeZone))")
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
-                        Spacer(minLength: 2)
-                        Text(w.rating.label)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(ratingColor(w.rating))
+                        Text(w.note)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
                     }
-                    Text("\(TimeText.hour(w.start, timeZone))–\(TimeText.hour(w.end, timeZone))")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(w.note)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 8)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func ratingColor(_ rating: ActivityRating) -> Color {
+        switch rating {
+        case .great: return .green
+        case .fair: return .yellow
+        case .poor: return .orange
+        }
+    }
+}
+
+struct ActivityWindowsDetailSheet: View {
+    @State var selectedKind: ActivityKind
+    let windows: [ActivityWindow]
+    let forecast: Forecast
+    let airQuality: AirQuality?
+    @Environment(\.dismiss) private var dismiss
+
+    private var activeWindow: ActivityWindow? {
+        windows.first { $0.kind == selectedKind } ?? windows.first
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Activity", selection: $selectedKind) {
+                        ForEach(ActivityKind.allCases, id: \.self) { kind in
+                            Text(kind.label).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    if let w = activeWindow {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(TimeText.hour(w.start, forecast.timeZone))–\(TimeText.hour(w.end, forecast.timeZone))")
+                                    .font(.title3.weight(.bold))
+                                Text(w.note)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(w.rating.label)
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(ratingColor(w.rating))
+                                Text("\(w.score)/100")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section("How it's rated") {
+                    Text("Each daytime hour (6 am–10 pm) starts at 100 and subtracts penalties for rain/snow, wind gusts, feels-like temperature, high UV, and air quality.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Great: 75–100  ·  Fair: 45–74  ·  Poor: 0–44")
+                        .font(.footnote.weight(.semibold))
+                }
+
+                Section("Hourly breakdown") {
+                    let hours = forecast.hoursStartingNow(count: 16)
+                    ForEach(hours) { h in
+                        let scored = ActivityWindows.scoreHour(h, kind: selectedKind, airQuality: airQuality)
+                        let r = ActivityWindows.rating(for: scored.score)
+                        HStack {
+                            Text(TimeText.hour(h.time, forecast.timeZone))
+                                .font(.subheadline.weight(.semibold))
+                                .frame(width: 54, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Feels \(WeatherFormat.temperature(h.feelsLike ?? h.temperature)) · Wind \(WeatherFormat.wind(h.windGusts ?? h.windSpeed ?? 0))")
+                                    .font(.caption)
+                                if let reason = scored.reason {
+                                    Text(reason)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Text("\(r.label) (\(scored.score))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ratingColor(r))
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Best windows")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
             }
         }
     }

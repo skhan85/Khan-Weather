@@ -179,6 +179,7 @@ private struct ForecastList: View {
     var onUndoReport: () -> Void = {}
     var compareSummary: CommuteCompare.Summary? = nil
     @State private var showingReport = false
+    @State private var selectedActivity: ActivityWindow? = nil
     @AppStorage(DisplaySettings.hourlyCountKey) private var hourlyCount = 24
     @AppStorage(DisplaySettings.showDetailsKey) private var showDetails = true
     @AppStorage(DisplaySettings.showAirQualityKey) private var showAirQuality = true
@@ -258,6 +259,15 @@ private struct ForecastList: View {
                 showingReport = false
             }
             .presentationDetents([.medium, .large])
+            .tint(.blue)
+        }
+        .sheet(item: $selectedActivity) { w in
+            ActivityWindowsDetailSheet(
+                selectedKind: w.kind,
+                windows: ActivityWindows.best(forecast: forecast, airQuality: airQuality),
+                forecast: forecast,
+                airQuality: airQuality
+            )
             .tint(.blue)
         }
         .task(id: forecast.fetchedAt) {
@@ -407,16 +417,6 @@ private struct ForecastList: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
-
-            let windows = ActivityWindows.best(forecast: forecast, airQuality: airQuality)
-            if !windows.isEmpty {
-                Section {
-                    ActivityWindowsView(windows: windows, timeZone: forecast.timeZone)
-                } header: {
-                    SkySectionHeader(title: "Best windows", systemImage: "figure.run")
-                }
-                .glassRow()
             }
             if let compare = compareSummary {
                 Section {
@@ -597,10 +597,16 @@ private struct ForecastList: View {
         let uvNow = forecast.hour()?.uvIndex
         let uvPeak = rest.compactMap(\.uvIndex).max()
         let hasAir = airQuality?.usAQI != nil || airQuality?.aqhi != nil
-        if showAirQuality, hasAir || uvNow != nil || uvPeak != nil {
+        let windows = ActivityWindows.best(forecast: forecast, airQuality: airQuality)
+        if showAirQuality, hasAir || uvNow != nil || uvPeak != nil || !windows.isEmpty {
             Section {
-                OutdoorWellbeingView(air: airQuality, uvNow: uvNow, uvPeak: uvPeak,
-                                     uvNote: DetailNotes.uv(hours: rest, hourText: { TimeText.hour($0, tz) }))
+                if hasAir || uvNow != nil || uvPeak != nil {
+                    OutdoorWellbeingView(air: airQuality, uvNow: uvNow, uvPeak: uvPeak,
+                                         uvNote: DetailNotes.uv(hours: rest, hourText: { TimeText.hour($0, tz) }))
+                }
+                if !windows.isEmpty {
+                    ActivityWindowsView(windows: windows, timeZone: tz) { selectedActivity = $0 }
+                }
             } header: {
                 SkySectionHeader(title: "Outdoor wellbeing", systemImage: "figure.walk")
             }
