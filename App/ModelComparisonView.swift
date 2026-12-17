@@ -8,6 +8,7 @@ struct ModelComparisonView: View {
     let timeZone: TimeZone
     /// The app's calendar-day rows (`Forecast.daily`), so Today compares midnight-to-midnight alongside the other models.
     var appDays: [DailyForecast] = []
+    var observation: Observation? = nil
 
     @State private var rows: [ModelDay] = []
     /// Why the models didn't load, shown in place of the list.
@@ -72,6 +73,30 @@ struct ModelComparisonView: View {
                                 .fontDesign(.rounded)
                         }
                         .padding(.vertical, 4)
+                    }
+                    .glassRow()
+                }
+                let whyBullets = ForecastAttribution.bullets(
+                    learned: ModelBlend.learned(for: location),
+                    observation: observation,
+                    appHigh: rows.first(where: { $0.model == usedModel })?.high,
+                    modelHighs: rows.filter { $0.model != usedModel }.compactMap(\.high)
+                )
+                if !whyBullets.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(whyBullets, id: \.self) { line in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Circle().fill(Brand.gold).frame(width: 5, height: 5).padding(.top, 6)
+                                    Text(line)
+                                        .font(.footnote)
+                                        .foregroundStyle(.white.opacity(0.9))
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    } header: {
+                        SkySectionHeader(title: "Why this forecast changed", systemImage: "sparkles")
                     }
                     .glassRow()
                 }
