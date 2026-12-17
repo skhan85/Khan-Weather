@@ -933,5 +933,21 @@
       "unit": "celsius",
       "bullets": []
     }
+  ],
+  "morningBriefingDiff": [
+    {
+      "yesterdayHigh": 22.0,
+      "todayHigh": 15.0,
+      "todayLow": 7.0,
+      "pop": 10.0,
+      "expectedPrefix": "7° colder than yesterday"
+    },
+    {
+      "yesterdayHigh": 18.0,
+      "todayHigh": 19.5,
+      "todayLow": 10.0,
+      "pop": 10.0,
+      "expectedPrefix": "Dry day expected"
+    }
   ]
 }

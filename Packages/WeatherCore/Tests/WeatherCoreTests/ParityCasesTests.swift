@@ -43,6 +43,11 @@ final class ParityCasesTests: XCTestCase {
             let appHigh: Double?; let modelHighs: [Double]; let unit: String; let bullets: [String]
         }
         let forecastAttribution: [AttributionCase]
+        struct BriefingDiffCase: Decodable {
+            let yesterdayHigh: Double; let todayHigh: Double; let todayLow: Double
+            let pop: Double; let expectedPrefix: String
+        }
+        let morningBriefingDiff: [BriefingDiffCase]
     }
 
     private func load() throws -> Cases {
@@ -180,6 +185,27 @@ final class ParityCasesTests: XCTestCase {
                 modelHighs: c.modelHighs, temperatureUnit: unit
             )
             XCTAssertEqual(actual, c.bullets)
+        }
+    }
+
+    func testMorningBriefingDiff() throws {
+        let cases = try load().morningBriefingDiff
+        XCTAssertFalse(cases.isEmpty)
+        let tz = TimeZone(identifier: "America/Toronto")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let now = cal.date(from: DateComponents(year: 2026, month: 5, day: 10, hour: 6, minute: 0))!
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now)!
+        for c in cases {
+            var d0 = DailyForecast(date: yesterday, high: c.yesterdayHigh, low: 8, condition: .clear)
+            d0.precipitationProbability = 10
+            var d1 = DailyForecast(date: now, high: c.todayHigh, low: c.todayLow, condition: .clear)
+            d1.precipitationProbability = c.pop
+            let cur = CurrentConditions(time: now, temperature: 12, feelsLike: 12, condition: .clear)
+            let fc = Forecast(location: Coordinate(latitude: 43.65, longitude: -79.38),
+                              timeZone: tz, current: cur, hourly: [], daily: [d0, d1])
+            let msg = try XCTUnwrap(MorningBriefing.next(fc, now: now))
+            XCTAssertTrue(msg.body.hasPrefix(c.expectedPrefix), "Got: \(msg.body)")
         }
     }
 }

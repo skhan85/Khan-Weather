@@ -179,4 +179,27 @@ class ParityCasesTest {
             assertEquals(expected, actual)
         }
     }
+
+    @Test fun morningBriefingDiff() {
+        val list = rows("morningBriefingDiff")
+        check(list.isNotEmpty())
+        val tz = "America/Toronto"
+        val now = 1_778_407_200.0 // 2026-05-10 06:00 EDT
+        val yesterday = now - 86400.0
+        for (row in list) {
+            val d0 = DailyForecast(date = yesterday, high = row.num("yesterdayHigh")!!, low = 8.0, condition = WeatherCondition.clear, precipitationProbability = 10.0)
+            val d1 = DailyForecast(date = now, high = row.num("todayHigh")!!, low = row.num("todayLow")!!, condition = WeatherCondition.clear, precipitationProbability = row.num("pop"))
+            val cur = CurrentConditions(time = now, temperature = 12.0, feelsLike = 12.0, condition = WeatherCondition.clear)
+            val fc = Forecast(
+                location = Coordinate(43.65, -79.38),
+                timeZoneId = tz,
+                current = cur,
+                hourly = emptyList(),
+                daily = listOf(d0, d1),
+            )
+            val msg = requireNotNull(MorningBriefing.next(fc, now = now))
+            val prefix = row.str("expectedPrefix")!!
+            assertEquals(true, msg.body.startsWith(prefix), "Got: ${msg.body}")
+        }
+    }
 }
