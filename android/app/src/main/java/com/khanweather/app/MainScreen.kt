@@ -82,6 +82,16 @@ fun ForecastList(
     var showDetails by remember { mutableStateOf(Prefs.showDetails) }
     var showAir by remember { mutableStateOf(Prefs.showAirQuality) }
     var customizing by remember { mutableStateOf(Prefs.prefs.getBoolean("customizeScreen", false)) }
+    var selectedActivity by remember { mutableStateOf<ActivityWindow?>(null) }
+    selectedActivity?.let { sel ->
+        ActivityWindowsDetailDialog(
+            initialKind = sel.kind,
+            windows = ActivityWindows.best(forecast, airQuality),
+            forecast = forecast,
+            airQuality = airQuality,
+            onDismiss = { selectedActivity = null },
+        )
+    }
     fun isShown(card: HomeCard) = when (card) {
         HomeCard.details -> showDetails
         HomeCard.airQuality -> showAir
@@ -123,13 +133,6 @@ fun ForecastList(
             vsNormal, vsYesterday, ownReport, onReport, onUndoReport, alerts,
             trend = listOfNotNull(Outlook.text(forecast, hourText = hourText).takeIf { it != Outlook.headline(forecast, hourText = hourText) },
                 Outlook.dryWindow(forecast, hourText = hourText)).joinToString("\n").ifEmpty { null })
-        val activityWindows = ActivityWindows.best(forecast, airQuality)
-        if (activityWindows.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Section("Best windows", Icons.Filled.DirectionsRun, PaddingValues(10.dp)) {
-                ActivityWindowsRow(activityWindows, zone)
-            }
-        }
         if (compareSummary != null) {
             Spacer(Modifier.height(10.dp))
             Section("Quick compare", Icons.Filled.SwapHoriz, PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
@@ -230,9 +233,16 @@ fun ForecastList(
                     val uvNow = forecast.hour()?.uvIndex
                     val uvPeak = rest.mapNotNull { it.uvIndex }.maxOrNull()
                     val hasAir = airQuality != null && (airQuality.usAQI != null || airQuality.aqhi != null)
-                    if (hasAir || uvNow != null || uvPeak != null) {
+                    val activityWindows = ActivityWindows.best(forecast, airQuality)
+                    if (hasAir || uvNow != null || uvPeak != null || activityWindows.isNotEmpty()) {
                         Section("Outdoor wellbeing", Icons.Filled.Hiking) {
-                            OutdoorWellbeingCard(airQuality, uvNow, uvPeak, DetailNotes.uv(rest) { t -> TimeText.hour(t, zone) })
+                            if (hasAir || uvNow != null || uvPeak != null) {
+                                OutdoorWellbeingCard(airQuality, uvNow, uvPeak, DetailNotes.uv(rest) { t -> TimeText.hour(t, zone) })
+                            }
+                            if (activityWindows.isNotEmpty()) {
+                                if (hasAir || uvNow != null || uvPeak != null) Spacer(Modifier.height(10.dp))
+                                ActivityWindowsRow(activityWindows, zone) { selectedActivity = it }
+                            }
                         }
                     }
                 }
@@ -587,7 +597,7 @@ fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double
 
 /** Morning, afternoon, evening and overnight. */
 @Composable
-private fun ActivityWindowsRow(windows: List<ActivityWindow>, zone: String) {
+private fun ActivityWindowsRow(windows: List<ActivityWindow>, zone: String, onSelect: (ActivityWindow) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (w in windows) {
             val ratingColor = when (w.rating) {
@@ -599,6 +609,7 @@ private fun ActivityWindowsRow(windows: List<ActivityWindow>, zone: String) {
                 Modifier.weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.White.copy(alpha = 0.08f))
+                    .clickable { onSelect(w) }
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -611,6 +622,64 @@ private fun ActivityWindowsRow(windows: List<ActivityWindow>, zone: String) {
             }
         }
     }
+}
+
+@Composable
+private fun ActivityWindowsDetailDialog(
+    initialKind: ActivityKind,
+    windows: List<ActivityWindow>,
+    forecast: Forecast,
+    airQuality: AirQuality?,
+    onDismiss: () -> Unit,
+) {
+    var selectedKind by remember { mutableStateOf(initialKind) }
+    val active = windows.firstOrNull { it.kind == selectedKind } ?: windows.firstOrNull()
+    val zone = forecast.timeZoneIdentifier
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E293B),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Best windows", style = style(18.sp, FontWeight.Bold)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (k in ActivityKind.entries) {
+                        val isSel = k == selectedKind
+                        Box(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSel) Gold else Color.White.copy(alpha = 0.1f))
+                                .clickable { selectedKind = k }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(k.label, style = style(11.sp, FontWeight.SemiBold, if (isSel) Color.Black else Color.White), maxLines = 1)
+                        }
+                    }
+                }
+                if (active != null) {
+                    Text("${TimeText.hour(active.start, zone)}–${TimeText.hour(active.end, zone)} · ${active.rating.label} (${active.score}/100)",
+                        style = style(14.sp, FontWeight.Bold, Gold))
+                    Text(active.note, style = style(12.sp, color = White82))
+                }
+                Text("How it's rated: Each daytime hour (6 am–10 pm) starts at 100 and subtracts penalties for rain/snow, wind gusts, feels-like temp, UV, and air quality. Great 75–100 · Fair 45–74 · Poor 0–44.",
+                    style = style(11.sp, color = White82))
+                for (h in forecast.hoursStartingNow(count = 12)) {
+                    val (score, reason) = ActivityWindows.scoreHour(h, selectedKind, airQuality)
+                    val r = ActivityWindows.rating(score)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${TimeText.hour(h.time, zone)} · Feels ${WeatherFormat.temperature(h.feelsLike ?: h.temperature)}${reason?.let { " ($it)" } ?: ""}",
+                            style = style(11.sp, color = Color.White), modifier = Modifier.weight(1f))
+                        Text("${r.label} ($score)", style = style(11.sp, FontWeight.SemiBold, Gold))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done", color = Gold) }
+        },
+    )
 }
 
 @Composable
