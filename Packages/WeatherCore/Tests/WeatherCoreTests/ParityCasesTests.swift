@@ -54,6 +54,13 @@ final class ParityCasesTests: XCTestCase {
             let expectedHeadline: String
         }
         let commuteCompare: [CommuteCompareCase]
+        struct ThresholdCase: Decodable {
+            let gust: Double; let minGust: Double
+            let dewPoint: Double; let minDewPoint: Double
+            let aqhi: Double; let minAqhi: Double
+            let expectedKinds: [String]
+        }
+        let thresholdAlerts: [ThresholdCase]
     }
 
     private func load() throws -> Cases {
@@ -239,6 +246,27 @@ final class ParityCasesTests: XCTestCase {
             let summary = CommuteCompare.summarize(primaryName: c.primaryName, primary: pFc,
                                                    compareName: c.compareName, compare: cFc, now: now)
             XCTAssertEqual(summary.headline, c.expectedHeadline)
+        }
+    }
+
+    func testThresholdAlerts() throws {
+        let cases = try load().thresholdAlerts
+        XCTAssertFalse(cases.isEmpty)
+        let now = Date(timeIntervalSince1970: 1_778_407_200)
+        let coord = Coordinate(latitude: 43.65, longitude: -79.38)
+        for c in cases {
+            let cur = CurrentConditions(time: now, temperature: 22, feelsLike: 24,
+                                        feelsLikeKind: .apparent, condition: .clear, isDay: true)
+            var hr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: 22, feelsLike: 24,
+                                    condition: .clear, isDay: true)
+            hr.dewPoint = c.dewPoint
+            hr.windGusts = c.gust
+            let fc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cur,
+                              hourly: [hr], daily: [], source: "test", fetchedAt: now)
+            let aq = AirQuality(time: now, aqhi: c.aqhi)
+            let rules = ThresholdAlerts.Rules(gustKmh: c.minGust, dewPointC: c.minDewPoint, aqhi: c.minAqhi)
+            let hits = ThresholdAlerts.evaluate(forecast: fc, airQuality: aq, rules: rules, now: now, hourText: { _ in "7 am" })
+            XCTAssertEqual(hits.map(\.kind), c.expectedKinds)
         }
     }
 }

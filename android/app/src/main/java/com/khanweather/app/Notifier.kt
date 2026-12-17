@@ -185,6 +185,31 @@ object Notifier {
             checkIce(context, forecast, now)
             checkSnowTonight(context, forecast, now)
         } else wm.cancelAllWorkByTag(WINTER_AHEAD)
+        checkThresholds(context, forecast, now = now)
+    }
+
+    private fun checkThresholds(context: Context, forecast: Forecast, airQuality: AirQuality? = null, now: Epoch) {
+        val rules = ThresholdAlerts.Rules(
+            gustKmh = Prefs.thresholdGustKmh.takeIf { it > 0 },
+            dewPointC = Prefs.thresholdDewPointC.takeIf { it > 0 },
+            aqhi = Prefs.thresholdAqhi.takeIf { it > 0 },
+        )
+        if (rules.gustKmh == null && rules.dewPointC == null && rules.aqhi == null) return
+        val hits = ThresholdAlerts.evaluate(
+            forecast = forecast,
+            airQuality = airQuality,
+            rules = rules,
+            now = now,
+            hourText = { TimeText.hour(it, forecast.timeZoneIdentifier) },
+        )
+        val cooldown = Prefs.quietPeriodSeconds
+        for ((idx, hit) in hits.withIndex()) {
+            val key = "lastThreshold_${hit.kind}"
+            val last = Prefs.prefs.getFloat(key, 0f).toDouble()
+            if (last > 0 && now - last < cooldown) continue
+            Prefs.prefs.edit().putFloat(key, now.toFloat()).apply()
+            post(context, RAIN, 20 + idx, hit.title, hit.body)
+        }
     }
 
     /**

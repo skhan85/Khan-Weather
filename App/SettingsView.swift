@@ -26,6 +26,9 @@ struct SettingsView: View {
     @AppStorage(AlertNotifier.stormKey) private var stormNotifications: Bool?
     @AppStorage(AlertNotifier.morningBriefingKey) private var morningBriefing = true
     @AppStorage(AlertNotifier.frequencyKey) private var notificationFrequency = AlertNotifier.Frequency.frequent.rawValue
+    @AppStorage(AlertNotifier.thresholdGustKey) private var thresholdGustKmh = 0.0
+    @AppStorage(AlertNotifier.thresholdDewPointKey) private var thresholdDewPointC = 0.0
+    @AppStorage(AlertNotifier.thresholdAqhiKey) private var thresholdAqhi = 0.0
     @AppStorage(DisplaySettings.showAirQualityKey) private var showAirQuality = true
     @AppStorage(ObservationSource.hyperlocalKey) private var useHyperlocalPWS = ObservationSource.hyperlocalDefault
     @State private var notificationsDenied = false
@@ -151,6 +154,24 @@ struct SettingsView: View {
                         }
                     Picker("Rain & storm frequency", selection: $notificationFrequency) {
                         ForEach(AlertNotifier.Frequency.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Picker("Wind gust alert", selection: $thresholdGustKmh) {
+                        Text("Off").tag(0.0)
+                        Text("40+ km/h").tag(40.0)
+                        Text("50+ km/h").tag(50.0)
+                        Text("60+ km/h").tag(60.0)
+                    }
+                    Picker("Muggy dew point alert", selection: $thresholdDewPointC) {
+                        Text("Off").tag(0.0)
+                        Text("18+ °C").tag(18.0)
+                        Text("20+ °C").tag(20.0)
+                        Text("22+ °C").tag(22.0)
+                    }
+                    Picker("AQHI alert", selection: $thresholdAqhi) {
+                        Text("Off").tag(0.0)
+                        Text("5+ (Moderate)").tag(5.0)
+                        Text("7+ (High)").tag(7.0)
+                        Text("9+ (Very High)").tag(9.0)
                     }
                 } header: {
                     Text("Notifications")

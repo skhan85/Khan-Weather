@@ -231,4 +231,27 @@ class ParityCasesTest {
             assertEquals(row.str("expectedHeadline"), summary.headline)
         }
     }
+
+    @Test fun thresholdAlerts() {
+        val list = rows("thresholdAlerts")
+        check(list.isNotEmpty())
+        val now = 1_778_407_200.0
+        val coord = Coordinate(43.65, -79.38)
+        for (row in list) {
+            val cur = CurrentConditions(time = now, temperature = 22.0, feelsLike = 24.0,
+                feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true)
+            val hr = HourlyForecast(time = now + 3600.0, temperature = 22.0, feelsLike = 24.0,
+                condition = WeatherCondition.clear, isDay = true, dewPoint = row.num("dewPoint"),
+                windGusts = row.num("gust"))
+            val fc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = cur,
+                hourly = listOf(hr), daily = emptyList(), source = "test", fetchedAt = now)
+            val aq = AirQuality(time = now, aqhi = row.num("aqhi"))
+            val rules = ThresholdAlerts.Rules(gustKmh = row.num("minGust"), dewPointC = row.num("minDewPoint"), aqhi = row.num("minAqhi"))
+            val hits = ThresholdAlerts.evaluate(fc, aq, rules, now) { "7 am" }
+            val expected = (row["expectedKinds"] as? kotlinx.serialization.json.JsonArray)?.map {
+                (it as kotlinx.serialization.json.JsonPrimitive).content
+            } ?: emptyList()
+            assertEquals(expected, hits.map { it.kind })
+        }
+    }
 }

@@ -88,6 +88,15 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 Choice("Rain & storm frequency", listOf("frequent", "standard"), Prefs.notificationFrequency,
                     { if (it == "standard") "Standard (3 h cooldown)" else "Frequent (1 h cooldown)" }) { Prefs.notificationFrequency = it; changed() }
+                RowDivider()
+                Choice("Wind gust alert", listOf(0.0, 40.0, 50.0, 60.0), Prefs.thresholdGustKmh,
+                    { if (it <= 0) "Off" else "${it.toInt()}+ km/h" }) { Prefs.thresholdGustKmh = it; changed() }
+                RowDivider()
+                Choice("Muggy dew point alert", listOf(0.0, 18.0, 20.0, 22.0), Prefs.thresholdDewPointC,
+                    { if (it <= 0) "Off" else "${it.toInt()}+ °C" }) { Prefs.thresholdDewPointC = it; changed() }
+                RowDivider()
+                Choice("AQHI alert", listOf(0.0, 5.0, 7.0, 9.0), Prefs.thresholdAqhi,
+                    { if (it <= 0) "Off" else "${it.toInt()}+" }) { Prefs.thresholdAqhi = it; changed() }
             }
             Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm, frost, freezing rain and snow tonight heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or a background check runs.")
             Section("Notification status", Icons.Filled.NotificationsActive, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
