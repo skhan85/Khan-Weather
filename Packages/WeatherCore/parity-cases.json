@@ -969,5 +969,25 @@
       "comparePop": 70.0,
       "expectedHeadline": "Work has 70% precip next 4h"
     }
+  ],
+  "thresholdAlerts": [
+    {
+      "gust": 55.0,
+      "minGust": 50.0,
+      "dewPoint": 21.0,
+      "minDewPoint": 20.0,
+      "aqhi": 7.0,
+      "minAqhi": 7.0,
+      "expectedKinds": ["gust", "dewPoint", "aqhi"]
+    },
+    {
+      "gust": 35.0,
+      "minGust": 50.0,
+      "dewPoint": 15.0,
+      "minDewPoint": 20.0,
+      "aqhi": 3.0,
+      "minAqhi": 7.0,
+      "expectedKinds": []
+    }
   ]
 }

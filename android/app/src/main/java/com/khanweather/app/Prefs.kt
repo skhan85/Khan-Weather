@@ -117,6 +117,15 @@ object Prefs {
         set(v) = sp.edit().putString("notificationFrequency", v).apply()
     val quietPeriodSeconds: Double
         get() = if (notificationFrequency == "standard") 3.0 * 3600 else 3600.0
+    var thresholdGustKmh: Double
+        get() = sp.getFloat("thresholdGustKmh", 0f).toDouble()
+        set(v) = sp.edit().putFloat("thresholdGustKmh", v.toFloat()).apply()
+    var thresholdDewPointC: Double
+        get() = sp.getFloat("thresholdDewPointC", 0f).toDouble()
+        set(v) = sp.edit().putFloat("thresholdDewPointC", v.toFloat()).apply()
+    var thresholdAqhi: Double
+        get() = sp.getFloat("thresholdAqhi", 0f).toDouble()
+        set(v) = sp.edit().putFloat("thresholdAqhi", v.toFloat()).apply()
     var frostNotifications: Boolean
         get() = sp.getBoolean("frostNotifications", false)
         set(v) = sp.edit().putBoolean("frostNotifications", v).apply()

@@ -18,6 +18,9 @@ enum AlertNotifier {
     static let stormKey = "stormNotifications"
     static let morningBriefingKey = "morningBriefingNotifications"
     static let frequencyKey = "notificationFrequency"
+    static let thresholdGustKey = "thresholdGustKmh"
+    static let thresholdDewPointKey = "thresholdDewPointC"
+    static let thresholdAqhiKey = "thresholdAqhi"
     private static let lastStormKey = "lastStormNotification"
     private static let lastFrostDayKey = "lastFrostNotificationDay"
     private static let lastSnowTonightDayKey = "lastSnowTonightDay"
@@ -54,6 +57,16 @@ enum AlertNotifier {
         Frequency(rawValue: defaults.string(forKey: frequencyKey) ?? "") ?? .frequent
     }
     static var rainQuietPeriod: TimeInterval { frequency.cooldown }
+    static var thresholdRules: ThresholdAlerts.Rules {
+        let gust = defaults.double(forKey: thresholdGustKey)
+        let dew = defaults.double(forKey: thresholdDewPointKey)
+        let aqhi = defaults.double(forKey: thresholdAqhiKey)
+        return ThresholdAlerts.Rules(
+            gustKmh: gust > 0 ? gust : nil,
+            dewPointC: dew > 0 ? dew : nil,
+            aqhi: aqhi > 0 ? aqhi : nil
+        )
+    }
 
     // MARK: Scheduling
 
@@ -288,6 +301,33 @@ enum AlertNotifier {
             await checkIce(forecast, now: now)
             await checkSnowTonight(forecast, now: now)
         } else { center.removePendingNotificationRequests(withIdentifiers: winterAheadIDs) }
+        await checkThresholds(forecast, now: now)
+    }
+
+    private static func checkThresholds(_ forecast: Forecast, airQuality: AirQuality? = nil, now: Date = Date()) async {
+        let rules = thresholdRules
+        guard rules.gustKmh != nil || rules.dewPointC != nil || rules.aqhi != nil else { return }
+        let hits = ThresholdAlerts.evaluate(
+            forecast: forecast,
+            airQuality: airQuality,
+            rules: rules,
+            now: now,
+            hourText: { TimeText.hour($0, forecast.timeZone) }
+        )
+        let center = UNUserNotificationCenter.current()
+        for hit in hits {
+            let key = "lastThreshold_\(hit.kind)"
+            if let last = defaults.object(forKey: key) as? Date, now.timeIntervalSince(last) < rainQuietPeriod {
+                continue
+            }
+            defaults.set(now, forKey: key)
+            let content = UNMutableNotificationContent()
+            content.title = hit.title
+            content.body = hit.body
+            content.sound = .default
+            let req = UNNotificationRequest(identifier: "threshold-\(hit.kind)", content: content, trigger: nil)
+            try? await center.add(req)
+        }
     }
 
     /// A scheduled heads-up whose time has passed has been shown: count it as sent. Pending ones

@@ -54,6 +54,13 @@ final class ParityCasesTests: XCTestCase {
             let expectedHeadline: String
         }
         let commuteCompare: [CommuteCompareCase]
+        struct ThresholdCase: Decodable {
+            let gust: Double; let minGust: Double
+            let dewPoint: Double; let minDewPoint: Double
+            let aqhi: Double; let minAqhi: Double
+            let expectedKinds: [String]
+        }
+        let thresholdAlerts: [ThresholdCase]
     }
 
     private func load() throws -> Cases {
@@ -218,6 +225,11 @@ final class ParityCasesTests: XCTestCase {
 
     func testCommuteCompare() throws {
         let cases = try load().commuteCompare
+        }
+    }
+
+    func testThresholdAlerts() throws {
+        let cases = try load().thresholdAlerts
         XCTAssertFalse(cases.isEmpty)
         let now = Date(timeIntervalSince1970: 1_778_407_200)
         let coord = Coordinate(latitude: 43.65, longitude: -79.38)
@@ -239,6 +251,17 @@ final class ParityCasesTests: XCTestCase {
             let summary = CommuteCompare.summarize(primaryName: c.primaryName, primary: pFc,
                                                    compareName: c.compareName, compare: cFc, now: now)
             XCTAssertEqual(summary.headline, c.expectedHeadline)
+            let cur = CurrentConditions(time: now, temperature: 22, feelsLike: 24,
+                                        feelsLikeKind: .apparent, condition: .clear, isDay: true)
+            let hr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: 22, feelsLike: 24,
+                                    feelsLikeKind: .apparent, dewPoint: c.dewPoint,
+                                    windGusts: c.gust, condition: .clear, isDay: true)
+            let fc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cur,
+                              hourly: [hr], daily: [], source: "test", fetchedAt: now)
+            let aq = AirQuality(fetchedAt: now, aqhi: c.aqhi)
+            let rules = ThresholdAlerts.Rules(gustKmh: c.minGust, dewPointC: c.minDewPoint, aqhi: c.minAqhi)
+            let hits = ThresholdAlerts.evaluate(forecast: fc, airQuality: aq, rules: rules, now: now, hourText: { _ in "7 am" })
+            XCTAssertEqual(hits.map(\.kind), c.expectedKinds)
         }
     }
 }
