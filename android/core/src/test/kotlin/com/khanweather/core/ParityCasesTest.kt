@@ -220,11 +220,9 @@ class ParityCasesTest {
             val cCur = CurrentConditions(time = now, temperature = cTemp, feelsLike = cTemp,
                 feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.cloudy, isDay = true)
             val pHr = HourlyForecast(time = now + 3600.0, temperature = pTemp, feelsLike = pTemp,
-                feelsLikeKind = FeelsLikeKind.apparent, precipitationProbability = pPop,
-                condition = WeatherCondition.clear, isDay = true)
+                precipitationProbability = pPop, condition = WeatherCondition.clear, isDay = true)
             val cHr = HourlyForecast(time = now + 3600.0, temperature = cTemp, feelsLike = cTemp,
-                feelsLikeKind = FeelsLikeKind.apparent, precipitationProbability = cPop,
-                condition = WeatherCondition.cloudy, isDay = true)
+                precipitationProbability = cPop, condition = WeatherCondition.cloudy, isDay = true)
             val pFc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = pCur,
                 hourly = listOf(pHr), daily = emptyList(), source = "test", fetchedAt = now)
             val cFc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = cCur,
