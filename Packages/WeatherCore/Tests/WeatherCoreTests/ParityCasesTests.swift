@@ -201,9 +201,10 @@ final class ParityCasesTests: XCTestCase {
             d0.precipitationProbability = 10
             var d1 = DailyForecast(date: now, high: c.todayHigh, low: c.todayLow, condition: .clear)
             d1.precipitationProbability = c.pop
-            let cur = CurrentConditions(time: now, temperature: 12, feelsLike: 12, condition: .clear)
+            let cur = CurrentConditions(time: now, temperature: 12, feelsLike: 12, feelsLikeKind: .apparent, condition: .clear, isDay: true)
             let fc = Forecast(location: Coordinate(latitude: 43.65, longitude: -79.38),
-                              timeZone: tz, current: cur, hourly: [], daily: [d0, d1])
+                              timeZoneIdentifier: tz.identifier, current: cur, hourly: [], daily: [d0, d1],
+                              source: "test", fetchedAt: now)
             let msg = try XCTUnwrap(MorningBriefing.next(fc, now: now))
             XCTAssertTrue(msg.body.hasPrefix(c.expectedPrefix), "Got: \(msg.body)")
         }

@@ -189,13 +189,15 @@ class ParityCasesTest {
         for (row in list) {
             val d0 = DailyForecast(date = yesterday, high = row.num("yesterdayHigh")!!, low = 8.0, condition = WeatherCondition.clear, precipitationProbability = 10.0)
             val d1 = DailyForecast(date = now, high = row.num("todayHigh")!!, low = row.num("todayLow")!!, condition = WeatherCondition.clear, precipitationProbability = row.num("pop"))
-            val cur = CurrentConditions(time = now, temperature = 12.0, feelsLike = 12.0, condition = WeatherCondition.clear)
+            val cur = CurrentConditions(time = now, temperature = 12.0, feelsLike = 12.0, feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true)
             val fc = Forecast(
                 location = Coordinate(43.65, -79.38),
-                timeZoneId = tz,
+                timeZoneIdentifier = tz,
                 current = cur,
                 hourly = emptyList(),
                 daily = listOf(d0, d1),
+                source = "test",
+                fetchedAt = now,
             )
             val msg = requireNotNull(MorningBriefing.next(fc, now = now))
             val prefix = row.str("expectedPrefix")!!
