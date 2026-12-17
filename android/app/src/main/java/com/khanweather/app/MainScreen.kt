@@ -128,6 +128,8 @@ fun ForecastList(
             Spacer(Modifier.height(10.dp))
             Section("Best windows", Icons.Filled.DirectionsRun, PaddingValues(10.dp)) {
                 ActivityWindowsRow(activityWindows, zone)
+            }
+        }
         if (compareSummary != null) {
             Spacer(Modifier.height(10.dp))
             Section("Quick compare", Icons.Filled.SwapHoriz, PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
