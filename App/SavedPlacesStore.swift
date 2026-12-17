@@ -9,10 +9,15 @@ final class SavedPlacesStore: ObservableObject {
     @Published var selectedID: UUID? {
         didSet { defaults.set(selectedID?.uuidString, forKey: Self.selectedKey) }
     }
+    /// Saved place pinned for quick commute comparison alongside the active location.
+    @Published var pinnedCompareID: UUID? {
+        didSet { defaults.set(pinnedCompareID?.uuidString, forKey: Self.pinnedCompareKey) }
+    }
 
     private let defaults: UserDefaults
     private static let placesKey = "savedPlaces"
     private static let selectedKey = "selectedPlaceID"
+    private static let pinnedCompareKey = "pinnedComparePlaceID"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -22,9 +27,16 @@ final class SavedPlacesStore: ObservableObject {
         }
         let id = defaults.string(forKey: Self.selectedKey).flatMap(UUID.init(uuidString:))
         selectedID = places.contains { $0.id == id } ? id : nil
+        let pinID = defaults.string(forKey: Self.pinnedCompareKey).flatMap(UUID.init(uuidString:))
+        pinnedCompareID = places.contains { $0.id == pinID } ? pinID : nil
     }
 
     var selected: SavedPlace? { places.first { $0.id == selectedID } }
+    var pinnedCompare: SavedPlace? { places.first { $0.id == pinnedCompareID && $0.id != selectedID } }
+
+    func togglePinCompare(_ id: UUID) {
+        pinnedCompareID = (pinnedCompareID == id) ? nil : id
+    }
 
     func add(_ place: SavedPlace) {
         places.append(place)
@@ -41,6 +53,7 @@ final class SavedPlacesStore: ObservableObject {
         let removed = offsets.map { places[$0].id }
         places.remove(atOffsets: offsets)
         if let selectedID, removed.contains(selectedID) { self.selectedID = nil }
+        if let pinnedCompareID, removed.contains(pinnedCompareID) { self.pinnedCompareID = nil }
         save()
     }
 

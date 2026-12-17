@@ -48,6 +48,12 @@ final class ParityCasesTests: XCTestCase {
             let pop: Double; let expectedPrefix: String
         }
         let morningBriefingDiff: [BriefingDiffCase]
+        struct CommuteCompareCase: Decodable {
+            let primaryName: String; let primaryTemp: Double; let primaryPop: Double
+            let compareName: String; let compareTemp: Double; let comparePop: Double
+            let expectedHeadline: String
+        }
+        let commuteCompare: [CommuteCompareCase]
     }
 
     private func load() throws -> Cases {
@@ -207,6 +213,32 @@ final class ParityCasesTests: XCTestCase {
                               source: "test", fetchedAt: now)
             let msg = try XCTUnwrap(MorningBriefing.next(fc, now: now))
             XCTAssertTrue(msg.body.hasPrefix(c.expectedPrefix), "Got: \(msg.body)")
+        }
+    }
+
+    func testCommuteCompare() throws {
+        let cases = try load().commuteCompare
+        XCTAssertFalse(cases.isEmpty)
+        let now = Date(timeIntervalSince1970: 1_778_407_200)
+        let coord = Coordinate(latitude: 43.65, longitude: -79.38)
+        for c in cases {
+            let pCur = CurrentConditions(time: now, temperature: c.primaryTemp, feelsLike: c.primaryTemp,
+                                         feelsLikeKind: .apparent, condition: .clear, isDay: true)
+            let cCur = CurrentConditions(time: now, temperature: c.compareTemp, feelsLike: c.compareTemp,
+                                         feelsLikeKind: .apparent, condition: .cloudy, isDay: true)
+            let pHr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: c.primaryTemp,
+                                     feelsLike: c.primaryTemp, feelsLikeKind: .apparent,
+                                     precipitationProbability: c.primaryPop, condition: .clear, isDay: true)
+            let cHr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: c.compareTemp,
+                                     feelsLike: c.compareTemp, feelsLikeKind: .apparent,
+                                     precipitationProbability: c.comparePop, condition: .cloudy, isDay: true)
+            let pFc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: pCur,
+                               hourly: [pHr], daily: [], source: "test", fetchedAt: now)
+            let cFc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cCur,
+                               hourly: [cHr], daily: [], source: "test", fetchedAt: now)
+            let summary = CommuteCompare.summarize(primaryName: c.primaryName, primary: pFc,
+                                                   compareName: c.compareName, compare: cFc, now: now)
+            XCTAssertEqual(summary.headline, c.expectedHeadline)
         }
     }
 }

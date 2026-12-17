@@ -167,13 +167,28 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                     is LoadState.Loaded -> {
                                         @Suppress("UNUSED_VARIABLE") val v = model.reportVersion
                                         val here = selectedId == null && !model.usingFallbackLocation
+                                        val compareSummary = Prefs.pinnedCompareId
+                                            ?.takeIf { it != selectedId }
+                                            ?.let { pinId -> Prefs.places.firstOrNull { it.id == pinId } }
+                                            ?.let { pin ->
+                                                model.cachedForecast(pin)?.let { cf ->
+                                                    CommuteCompare.summarize(
+                                                        primaryName = model.placeName ?: "Here",
+                                                        primary = state.forecast,
+                                                        compareName = pin.name,
+                                                        compare = cf,
+                                                        now = System.currentTimeMillis() / 1000.0,
+                                                    )
+                                                }
+                                            }
                                         ForecastList(state.forecast, model.alerts, model.airQuality, model.normals,
                                             model.placeName, selectedId != null, model.usingFallbackLocation, ::nav,
                                             ownReport = if (here) model.activeOwnReport else null,
                                             // Reports are for where you're standing, so only on Current location.
                                             onReport = if (here) { k -> model.report(k) } else null,
                                             onUndoReport = { model.undoReport() },
-                                            refreshing = model.refreshing)
+                                            refreshing = model.refreshing,
+                                            compareSummary = compareSummary)
                                     }
                                 }
                             }

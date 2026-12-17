@@ -204,4 +204,33 @@ class ParityCasesTest {
             assertEquals(true, msg.body.startsWith(prefix), "Got: ${msg.body}")
         }
     }
+
+    @Test fun commuteCompare() {
+        val list = rows("commuteCompare")
+        check(list.isNotEmpty())
+        val now = 1_778_407_200.0
+        val coord = Coordinate(43.65, -79.38)
+        for (row in list) {
+            val pTemp = row.num("primaryTemp")!!
+            val cTemp = row.num("compareTemp")!!
+            val pPop = row.num("primaryPop")!!
+            val cPop = row.num("comparePop")!!
+            val pCur = CurrentConditions(time = now, temperature = pTemp, feelsLike = pTemp,
+                feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true)
+            val cCur = CurrentConditions(time = now, temperature = cTemp, feelsLike = cTemp,
+                feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.cloudy, isDay = true)
+            val pHr = HourlyForecast(time = now + 3600.0, temperature = pTemp, feelsLike = pTemp,
+                feelsLikeKind = FeelsLikeKind.apparent, precipitationProbability = pPop,
+                condition = WeatherCondition.clear, isDay = true)
+            val cHr = HourlyForecast(time = now + 3600.0, temperature = cTemp, feelsLike = cTemp,
+                feelsLikeKind = FeelsLikeKind.apparent, precipitationProbability = cPop,
+                condition = WeatherCondition.cloudy, isDay = true)
+            val pFc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = pCur,
+                hourly = listOf(pHr), daily = emptyList(), source = "test", fetchedAt = now)
+            val cFc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = cCur,
+                hourly = listOf(cHr), daily = emptyList(), source = "test", fetchedAt = now)
+            val summary = CommuteCompare.summarize(row.str("primaryName")!!, pFc, row.str("compareName")!!, cFc, now)
+            assertEquals(row.str("expectedHeadline"), summary.headline)
+        }
+    }
 }

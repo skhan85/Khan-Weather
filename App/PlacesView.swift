@@ -59,6 +59,10 @@ struct PlacesView: View {
                                 renaming = place
                             }
                             .tint(.orange)
+                            Button(store.pinnedCompareID == place.id ? "Unpin" : "Compare") {
+                                store.togglePinCompare(place.id)
+                            }
+                            .tint(.blue)
                         }
                     }
                     .onDelete { store.remove(atOffsets: $0) }

@@ -53,6 +53,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Dry spell line (`Outlook.dryWindow`) in the Now card trend | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same |
 | Best windows strip (Run/Bike, Walk, Patio) | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same scoring and windows from `ActivityWindows` |
 | "Why this forecast changed" attribution card on Model Comparison | `App/ModelComparisonView.swift` | `android/app/src/main/java/com/khanweather/app/ModelScreens.kt` | Same bullets from `ForecastAttribution` |
+| Quick compare (pinned saved place vs active location) | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same rules from `CommuteCompare` |
 
 ## Only on one platform, on purpose
 

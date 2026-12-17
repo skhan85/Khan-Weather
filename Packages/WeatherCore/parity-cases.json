@@ -949,5 +949,25 @@
       "pop": 10.0,
       "expectedPrefix": "Dry day expected"
     }
+  ],
+  "commuteCompare": [
+    {
+      "primaryName": "Home",
+      "primaryTemp": 18.0,
+      "primaryPop": 10.0,
+      "compareName": "Work",
+      "compareTemp": 14.0,
+      "comparePop": 20.0,
+      "expectedHeadline": "Work is 4° cooler"
+    },
+    {
+      "primaryName": "Home",
+      "primaryTemp": 15.0,
+      "primaryPop": 10.0,
+      "compareName": "Work",
+      "compareTemp": 15.5,
+      "comparePop": 70.0,
+      "expectedHeadline": "Work has 70% precip next 4h"
+    }
   ]
 }

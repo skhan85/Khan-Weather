@@ -154,6 +154,9 @@ object Prefs {
     var selectedPlaceId: String?
         get() = sp.getString("selectedPlace", null)
         set(v) = sp.edit().putString("selectedPlace", v).apply()
+    var pinnedCompareId: String?
+        get() = sp.getString("pinnedComparePlace", null)
+        set(v) = sp.edit().putString("pinnedComparePlace", v).apply()
 
     /** Where "current location" last was, for background checks and widgets. */
     var lastLocation: Coordinate?
