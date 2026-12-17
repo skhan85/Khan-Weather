@@ -127,7 +127,7 @@ object ActivityWindows {
         kind: ActivityKind,
         hours: List<HourlyForecast>,
         airQuality: AirQuality?,
-        calendar: TimeZoneCal,
+        calendar: Cal,
         now: Epoch,
     ): ActivityWindow? {
         if (hours.isEmpty()) return null

@@ -905,7 +905,7 @@
       "temperature": 21,
       "windGusts": 15,
       "pop": 35,
-      "condition": "cloudy",
+      "condition": "overcast",
       "score": 80,
       "rating": "great",
       "reason": "Chance of rain"
