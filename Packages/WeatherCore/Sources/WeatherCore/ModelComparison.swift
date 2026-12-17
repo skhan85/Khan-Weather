@@ -253,9 +253,10 @@ public struct ModelComparisonProvider: Sendable {
             let codes = values("weather_code")
             guard let worst = codes.max() else { continue }   // no hours from this model
             let rain = values("rain") + values("showers"), snow = values("snowfall")
+            let snowTotal: Double = snow.reduce(0, +)
             out[row].condition = WeatherCondition(wmoCode: Int(worst))
             out[row].rainMm = rain.isEmpty ? nil : rain.reduce(0, +)
-            out[row].snowCm = snow.isEmpty ? nil : SnowWater.fromOpenMeteo(snow.reduce(0, +))
+            out[row].snowCm = snow.isEmpty ? nil : SnowWater.fromOpenMeteo(snowTotal) as Double
         }
         return out
     }
