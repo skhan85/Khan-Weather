@@ -441,6 +441,17 @@ object MorningBriefing {
         val dayKey = AccuracyLog.dayString(fireAt, cal.zone)
         val title = "Today: ${day.summary ?: day.condition.description} · ${WeatherFormat.temperature(day.high)} / ${WeatherFormat.temperature(day.low)}"
         val notes = mutableListOf<String>()
+        val prevDayDate = cal.addingDays(day.date, -1)
+        val prevDay = forecast.daily.firstOrNull { cal.isSameDay(it.date, prevDayDate) }
+        val diffC = if (prevDay != null) day.high - prevDay.high else forecast.changeSinceYesterday(fireAt)
+        if (diffC != null && kotlin.math.abs(diffC) >= 3.0) {
+            val scale = if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0
+            val shown = (kotlin.math.abs(diffC) * scale).rndInt()
+            if (shown > 0) {
+                val dir = if (diffC > 0) "warmer" else "colder"
+                notes += "$shown° $dir than yesterday"
+            }
+        }
         val pop = day.precipitationProbability
         if (pop != null && pop >= 20) {
             val rounded = ((pop / 10.0).rndInt()) * 10

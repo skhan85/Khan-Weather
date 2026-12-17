@@ -519,6 +519,23 @@ public enum MorningBriefing {
         let dayKey = AccuracyLog.dayString(fireAt, timeZone: forecast.timeZone)
         let title = "Today: \(day.summary ?? day.condition.description) · \(WeatherFormat.temperature(day.high)) / \(WeatherFormat.temperature(day.low))"
         var notes: [String] = []
+        if let prevDayDate = calendar.date(byAdding: .day, value: -1, to: day.date),
+           let prevDay = forecast.daily.first(where: { calendar.isDate($0.date, inSameDayAs: prevDayDate) }) {
+            let delta = day.high - prevDay.high
+            if abs(delta) >= 3 {
+                let scale = UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1.0
+                let shown = Int((abs(delta) * scale).rounded())
+                if shown > 0 {
+                    notes.append("\(shown)° \(delta > 0 ? "warmer" : "colder") than yesterday")
+                }
+            }
+        } else if let delta = forecast.changeSinceYesterday(at: fireAt), abs(delta) >= 3 {
+            let scale = UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1.0
+            let shown = Int((abs(delta) * scale).rounded())
+            if shown > 0 {
+                notes.append("\(shown)° \(delta > 0 ? "warmer" : "colder") than yesterday")
+            }
+        }
         if let pop = day.precipitationProbability, pop >= 20 {
             let rounded = Int((pop / 10).rounded()) * 10
             notes.append("\(rounded)% chance of \(day.precipitationKind.noun)")
