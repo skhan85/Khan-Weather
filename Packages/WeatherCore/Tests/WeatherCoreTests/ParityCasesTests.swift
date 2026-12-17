@@ -225,13 +225,13 @@ final class ParityCasesTests: XCTestCase {
             let pCur = CurrentConditions(time: now, temperature: c.primaryTemp, feelsLike: c.primaryTemp,
                                          feelsLikeKind: .apparent, condition: .clear, isDay: true)
             let cCur = CurrentConditions(time: now, temperature: c.compareTemp, feelsLike: c.compareTemp,
-                                         feelsLikeKind: .apparent, condition: .cloudy, isDay: true)
+                                         feelsLikeKind: .apparent, condition: .overcast, isDay: true)
             let pHr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: c.primaryTemp,
                                      feelsLike: c.primaryTemp, precipitationProbability: c.primaryPop,
                                      condition: .clear, isDay: true)
             let cHr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: c.compareTemp,
                                      feelsLike: c.compareTemp, precipitationProbability: c.comparePop,
-                                     condition: .cloudy, isDay: true)
+                                     condition: .overcast, isDay: true)
             let pFc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: pCur,
                                hourly: [pHr], daily: [], source: "test", fetchedAt: now)
             let cFc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cCur,
