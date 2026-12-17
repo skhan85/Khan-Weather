@@ -207,11 +207,6 @@ class ParityCasesTest {
 
     @Test fun commuteCompare() {
         val list = rows("commuteCompare")
-        }
-    }
-
-    @Test fun thresholdAlerts() {
-        val list = rows("thresholdAlerts")
         check(list.isNotEmpty())
         val now = 1_778_407_200.0
         val coord = Coordinate(43.65, -79.38)
@@ -234,6 +229,15 @@ class ParityCasesTest {
                 hourly = listOf(cHr), daily = emptyList(), source = "test", fetchedAt = now)
             val summary = CommuteCompare.summarize(row.str("primaryName")!!, pFc, row.str("compareName")!!, cFc, now)
             assertEquals(row.str("expectedHeadline"), summary.headline)
+        }
+    }
+
+    @Test fun thresholdAlerts() {
+        val list = rows("thresholdAlerts")
+        check(list.isNotEmpty())
+        val now = 1_778_407_200.0
+        val coord = Coordinate(43.65, -79.38)
+        for (row in list) {
             val cur = CurrentConditions(time = now, temperature = 22.0, feelsLike = 24.0,
                 feelsLikeKind = FeelsLikeKind.apparent, condition = WeatherCondition.clear, isDay = true)
             val hr = HourlyForecast(time = now + 3600.0, temperature = 22.0, feelsLike = 24.0,

@@ -225,11 +225,6 @@ final class ParityCasesTests: XCTestCase {
 
     func testCommuteCompare() throws {
         let cases = try load().commuteCompare
-        }
-    }
-
-    func testThresholdAlerts() throws {
-        let cases = try load().thresholdAlerts
         XCTAssertFalse(cases.isEmpty)
         let now = Date(timeIntervalSince1970: 1_778_407_200)
         let coord = Coordinate(latitude: 43.65, longitude: -79.38)
@@ -251,6 +246,15 @@ final class ParityCasesTests: XCTestCase {
             let summary = CommuteCompare.summarize(primaryName: c.primaryName, primary: pFc,
                                                    compareName: c.compareName, compare: cFc, now: now)
             XCTAssertEqual(summary.headline, c.expectedHeadline)
+        }
+    }
+
+    func testThresholdAlerts() throws {
+        let cases = try load().thresholdAlerts
+        XCTAssertFalse(cases.isEmpty)
+        let now = Date(timeIntervalSince1970: 1_778_407_200)
+        let coord = Coordinate(latitude: 43.65, longitude: -79.38)
+        for c in cases {
             let cur = CurrentConditions(time: now, temperature: 22, feelsLike: 24,
                                         feelsLikeKind: .apparent, condition: .clear, isDay: true)
             var hr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: 22, feelsLike: 24,
