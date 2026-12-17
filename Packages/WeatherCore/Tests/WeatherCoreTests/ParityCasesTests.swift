@@ -254,11 +254,10 @@ final class ParityCasesTests: XCTestCase {
             let cur = CurrentConditions(time: now, temperature: 22, feelsLike: 24,
                                         feelsLikeKind: .apparent, condition: .clear, isDay: true)
             let hr = HourlyForecast(time: now.addingTimeInterval(3600), temperature: 22, feelsLike: 24,
-                                    feelsLikeKind: .apparent, dewPoint: c.dewPoint,
-                                    windGusts: c.gust, condition: .clear, isDay: true)
+                                    condition: .clear, isDay: true, dewPoint: c.dewPoint, windGusts: c.gust)
             let fc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cur,
                               hourly: [hr], daily: [], source: "test", fetchedAt: now)
-            let aq = AirQuality(fetchedAt: now, aqhi: c.aqhi)
+            let aq = AirQuality(time: now, aqhi: c.aqhi)
             let rules = ThresholdAlerts.Rules(gustKmh: c.minGust, dewPointC: c.minDewPoint, aqhi: c.minAqhi)
             let hits = ThresholdAlerts.evaluate(forecast: fc, airQuality: aq, rules: rules, now: now, hourText: { _ in "7 am" })
             XCTAssertEqual(hits.map(\.kind), c.expectedKinds)
