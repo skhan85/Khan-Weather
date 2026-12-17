@@ -5,6 +5,7 @@ package com.khanweather.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** Air quality and pollen at one spot (Open-Meteo CAMS, plus ECCC AQHI in Canada). */
 @Serializable
@@ -269,8 +270,10 @@ class ModelComparisonProvider(
         val url = buildUrl("https://api.open-meteo.com/v1/forecast", "latitude" to dstr(c.latitude), "longitude" to dstr(c.longitude),
             "daily" to "weather_code,temperature_2m_max,temperature_2m_min,rain_sum,showers_sum,snowfall_sum",
             "models" to models.joinToString(",") { it.raw }, "timezone" to "auto", "timeformat" to "unixtime",
-            "forecast_days" to forecastDays.toString())
-        return parse(loader.fetch(url), models, BlendRegion.at(coordinate))
+            "forecast_days" to forecastDays.toString(),
+            // The next 24 hours, so today's rain, snow and icon can count only the hours still to come.
+            "hourly" to "weather_code,rain,showers,snowfall", "forecast_hours" to "24")
+        return parse(loader.fetch(url), models, BlendRegion.at(coordinate), now())
     }
 
     companion object {
@@ -299,8 +302,10 @@ class ModelComparisonProvider(
             else -> "The models couldn't load: ${e.message ?: e::class.simpleName}"
         }
 
-        fun parse(data: ByteArray, models: List<WeatherModel> = WeatherModel.requested, region: BlendRegion = BlendRegion.home): List<ModelDay> {
-            val daily = parseJson(data)["daily"].obj ?: throw ForecastException("missing daily")
+        fun parse(data: ByteArray, models: List<WeatherModel> = WeatherModel.requested, region: BlendRegion = BlendRegion.home,
+                  now: Epoch? = null): List<ModelDay> {
+            val root = parseJson(data)
+            val daily = root["daily"].obj ?: throw ForecastException("missing daily")
             val times = daily["time"].doubles()
             fun series(field: String, m: WeatherModel) = (daily["${field}_${m.raw}"] ?: daily[field]).doubles()
             val out = mutableListOf<ModelDay>()
@@ -314,7 +319,46 @@ class ModelComparisonProvider(
                         OpenMeteoProvider.sum(rain.at(i), showers.at(i)), SnowWater.fromOpenMeteo(snow.at(i))))
                 }
             }
-            return out + blendRows(out, region)
+            val hourly = root["hourly"].obj
+            val days = if (now != null && hourly != null) restOfToday(out, hourly, times, models, now) else out
+            return days + blendRows(days, region)
+        }
+
+        /**
+         * Today's rain, snow and icon from only the hours still to come, like the app's Today row
+         * (`Forecast.restOfToday`), so rain or snow that already fell doesn't show as today's.
+         * The high and low stay midnight to midnight. Each hour's amount covers the hour before it,
+         * so an hour counts while any of it is still ahead and it started before midnight.
+         * A model with no hours left keeps its whole-day numbers.
+         */
+        fun restOfToday(days: List<ModelDay>, hourly: JsonObject, dayStarts: List<Double?>,
+                        models: List<WeatherModel>, now: Epoch): List<ModelDay> {
+            val i = dayStarts.indexOfLast { it != null && it <= now }
+            if (i < 0) return days
+            val start = dayStarts[i] ?: return days
+            val end = dayStarts.at(i + 1) ?: (start + 86_400)
+            if (now >= end) return days
+            val times = hourly["time"].doubles()
+            val rest = times.indices.filter { j -> times[j]?.let { it > now && it - 3600 < end } == true }
+            if (rest.isEmpty()) return days
+            val out = days.toMutableList()
+            for (model in models) {
+                val row = out.indexOfFirst { it.model == model && it.date == start }
+                if (row < 0) continue
+                fun values(field: String): List<Double> {
+                    val s = (hourly["${field}_${model.raw}"] ?: hourly[field]).doubles()
+                    return rest.mapNotNull { s.at(it) }
+                }
+                val worst = values("weather_code").maxOrNull() ?: continue   // no hours from this model
+                val rain = values("rain") + values("showers")
+                val snow = values("snowfall")
+                out[row] = out[row].copy(
+                    condition = WeatherCondition.fromWmo(worst.toInt()),
+                    rainMm = if (rain.isEmpty()) null else rain.sum(),
+                    snowCm = if (snow.isEmpty()) null else SnowWater.fromOpenMeteo(snow.sum()),
+                )
+            }
+            return out
         }
 
         /** The Khan Weather row shows the app's own displayed high and low for each day. */

@@ -124,6 +124,8 @@ public struct ModelComparisonProvider: Sendable {
     }
 
     static let fields = ["weather_code", "temperature_2m_max", "temperature_2m_min", "rain_sum", "showers_sum", "snowfall_sum"]
+    /// The next 24 hours, so today's rain, snow and icon can count only the hours still to come.
+    static let hourlyFields = ["weather_code", "rain", "showers", "snowfall"]
 
     /// Models that have been on the comparison from the start, used again if a newer one is refused.
     static let core: [WeatherModel] = [.bestMatch, .canada, .us, .europe, .germany]
@@ -181,18 +183,20 @@ public struct ModelComparisonProvider: Sendable {
             URLQueryItem(name: "latitude", value: String(c.latitude)),
             URLQueryItem(name: "longitude", value: String(c.longitude)),
             URLQueryItem(name: "daily", value: Self.fields.joined(separator: ",")),
+            URLQueryItem(name: "hourly", value: Self.hourlyFields.joined(separator: ",")),
+            URLQueryItem(name: "forecast_hours", value: "24"),
             URLQueryItem(name: "models", value: models.map(\.rawValue).joined(separator: ",")),
             URLQueryItem(name: "timezone", value: "auto"),
             URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "forecast_days", value: String(forecastDays)),
         ]
         return try Self.parse(try await fetch(parts.url!, loader: loader), models: models,
-                              region: BlendRegion.at(coordinate))
+                              region: BlendRegion.at(coordinate), now: now())
     }
 
     /// With several models, Open-Meteo suffixes each field: "temperature_2m_max_gem_seamless".
     static func parse(_ data: Data, models: [WeatherModel] = WeatherModel.requested,
-                      region: BlendRegion = .home) throws -> [ModelDay] {
+                      region: BlendRegion = .home, now: Date? = nil) throws -> [ModelDay] {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let daily = root["daily"] as? [String: Any],
               let times = daily["time"] as? [NSNumber] else { throw ForecastError.missingData("daily") }
@@ -214,7 +218,47 @@ public struct ModelComparisonProvider: Sendable {
                                     rainMm: OpenMeteoProvider.sum(at(rain), at(showers)), snowCm: SnowWater.fromOpenMeteo(at(snow))))
             }
         }
+        if let now, let hourly = root["hourly"] as? [String: Any] {
+            out = restOfToday(out, hourly: hourly, dayStarts: times.map(\.doubleValue), models: models, now: now)
+        }
         return out + blendRows(out, region: region)
+    }
+
+    /// Today's rain, snow and icon from only the hours still to come, like the app's Today row
+    /// (`Forecast.restOfToday`), so rain or snow that already fell doesn't show as today's.
+    /// The high and low stay midnight to midnight. Each hour's amount covers the hour before it,
+    /// so an hour counts while any of it is still ahead and it started before midnight.
+    /// A model with no hours left keeps its whole-day numbers.
+    static func restOfToday(_ days: [ModelDay], hourly: [String: Any], dayStarts: [Double],
+                            models: [WeatherModel], now: Date) -> [ModelDay] {
+        let t = now.timeIntervalSince1970
+        guard let i = dayStarts.lastIndex(where: { $0 <= t }),
+              let times = (hourly["time"] as? [NSNumber])?.map(\.doubleValue) else { return days }
+        let start = dayStarts[i]
+        let end = i + 1 < dayStarts.count ? dayStarts[i + 1] : start + 86_400
+        guard t < end else { return days }
+        let rest = times.indices.filter { times[$0] > t && times[$0] - 3600 < end }
+        guard !rest.isEmpty else { return days }
+        func series(_ field: String, _ model: WeatherModel) -> [Double?] {
+            let raw = (hourly["\(field)_\(model.rawValue)"] ?? hourly[field]) as? [Any] ?? []
+            return raw.map { ($0 as? NSNumber)?.doubleValue }
+        }
+        var out = days
+        for model in models {
+            guard let row = out.firstIndex(where: { $0.model == model && $0.date.timeIntervalSince1970 == start }) else { continue }
+            func values(_ field: String) -> [Double] {
+                let s = series(field, model)
+                return rest.compactMap { $0 < s.count ? s[$0] : nil }
+            }
+            let codes = values("weather_code")
+            guard let worst = codes.max() else { continue }   // no hours from this model
+            let rain = values("rain") + values("showers"), snow = values("snowfall")
+            let snowTotal: Double = snow.reduce(0, +)
+            out[row].condition = WeatherCondition(wmoCode: Int(worst))
+            out[row].rainMm = rain.isEmpty ? nil : rain.reduce(0, +)
+            out[row].snowCm = snow.isEmpty ? nil : SnowWater.fromOpenMeteo(snowTotal) as Double
+        }
+        return out
     }
 
     /// The row for the model Khan Weather uses shows the app's own high and low for the day
