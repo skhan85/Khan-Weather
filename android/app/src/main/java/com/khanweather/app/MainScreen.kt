@@ -63,6 +63,7 @@ fun ForecastList(
     onUndoReport: () -> Unit = {},
     /** A refresh is running: an old copy on screen says "Updating" rather than "Couldn't refresh". */
     refreshing: Boolean = false,
+    compareSummary: CommuteCompare.Summary? = null,
 ) {
     val zone = forecast.timeZoneIdentifier
     val days = forecast.displayDaily()
@@ -127,6 +128,20 @@ fun ForecastList(
             Spacer(Modifier.height(10.dp))
             Section("Best windows", Icons.Filled.DirectionsRun, PaddingValues(10.dp)) {
                 ActivityWindowsRow(activityWindows, zone)
+            }
+        }
+        if (compareSummary != null) {
+            Spacer(Modifier.height(10.dp))
+            Section("Quick compare", Icons.Filled.SwapHoriz, PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(compareSummary.headline, style = style(12.sp, FontWeight.SemiBold, Gold))
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CompareColumn(Modifier.weight(1f), compareSummary.primaryName, compareSummary.primaryTemp,
+                        compareSummary.primaryCondition, compareSummary.primaryIsDay, compareSummary.primaryPrecipChance)
+                    Box(Modifier.width(1.dp).height(40.dp).background(Color.White.copy(alpha = 0.2f)))
+                    CompareColumn(Modifier.weight(1f), compareSummary.compareName, compareSummary.compareTemp,
+                        compareSummary.compareCondition, compareSummary.compareIsDay, compareSummary.comparePrecipChance)
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -1034,5 +1049,33 @@ fun MoonGlyph(illumination: Double, waxing: Boolean) {
         }
         path.close()
         drawPath(path, Color.White)
+    }
+}
+
+@Composable
+private fun CompareColumn(
+    modifier: Modifier,
+    name: String,
+    temp: Double,
+    condition: WeatherCondition,
+    isDay: Boolean,
+    pop: Double?,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(name, style = style(12.sp, color = White82), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ConditionIcon(condition, isDay, 22.dp)
+            Text(WeatherFormat.temperature(temp), style = style(16.sp, FontWeight.SemiBold))
+            if (pop != null && pop >= 10.0) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF38BDF8).copy(alpha = 0.22f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("${kotlin.math.round(pop).toInt()}%", style = style(11.sp, FontWeight.SemiBold, Color(0xFF7DD3FC)))
+                }
+            }
+        }
     }
 }

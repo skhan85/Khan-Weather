@@ -49,6 +49,7 @@ fun PlacesScreen(
 ) {
     val context = LocalContext.current
     var places by remember { mutableStateOf(Prefs.places) }
+    var pinnedId by remember { mutableStateOf(Prefs.pinnedCompareId) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
@@ -116,9 +117,16 @@ fun PlacesScreen(
                         places = m; Prefs.places = m
                     }) else null,
                     onRename = { renaming = p; renameText = p.name },
+                    pinned = pinnedId == p.id,
+                    onTogglePin = {
+                        val next = if (pinnedId == p.id) null else p.id
+                        pinnedId = next
+                        Prefs.pinnedCompareId = next
+                    },
                     onDelete = {
                         places = places.filter { it.id != p.id }
                         Prefs.places = places
+                        if (pinnedId == p.id) { pinnedId = null; Prefs.pinnedCompareId = null }
                         if (selectedId == p.id) onDeletedSelected()
                     },
                 )
@@ -162,6 +170,8 @@ private fun PlaceRow(
     onClick: () -> Unit,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
+    pinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
@@ -181,6 +191,7 @@ private fun PlaceRow(
         if (selected) Icon(Icons.Filled.Check, null, tint = Gold)
         if (onMoveUp != null) IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.KeyboardArrowUp, "Move up", tint = White82) }
         if (onMoveDown != null) IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.KeyboardArrowDown, "Move down", tint = White82) }
+        if (onTogglePin != null) IconButton(onClick = onTogglePin) { Icon(Icons.Filled.SwapHoriz, "Compare", tint = if (pinned) Gold else White82) }
         if (onRename != null) IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "Rename", tint = White82) }
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove", tint = White82) }
     }

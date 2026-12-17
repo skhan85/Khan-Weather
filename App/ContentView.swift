@@ -56,7 +56,12 @@ struct ContentView: View {
                                  // Reports are for where you're standing, so only on Current location.
                                  onReport: places.selected == nil && !model.usingFallbackLocation
                                      ? { model.report($0) } : nil,
-                                 onUndoReport: { model.undoReport() })
+                                 onUndoReport: { model.undoReport() },
+                                 compareSummary: places.pinnedCompare.flatMap { p in
+                                     model.cachedForecast(for: p).map {
+                                         CommuteCompare.summarize(primaryName: model.placeName ?? "Here", primary: forecast, compareName: p.name, compare: $0)
+                                     }
+                                 })
                         .id([temperatureUnit, windUnit, precipitationUnit, pressureUnit, distanceUnit, clock,
                              mainTemperature, String(hourlyCount)].joined(separator: "-"))
                         .refreshable { await reload() }
@@ -172,6 +177,7 @@ private struct ForecastList: View {
     /// nil hides the "What's it doing?" button (saved places, or no real location).
     var onReport: ((ReportKind) -> Void)? = nil
     var onUndoReport: () -> Void = {}
+    var compareSummary: CommuteCompare.Summary? = nil
     @State private var showingReport = false
     @AppStorage(DisplaySettings.hourlyCountKey) private var hourlyCount = 24
     @AppStorage(DisplaySettings.showDetailsKey) private var showDetails = true
@@ -412,6 +418,53 @@ private struct ForecastList: View {
                 }
                 .glassRow()
             }
+            if let compare = compareSummary {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(compare.headline)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Brand.gold)
+                        HStack(spacing: 12) {
+                            compareColumn(name: compare.primaryName, temp: compare.primaryTemp,
+                                          condition: compare.primaryCondition, isDay: compare.primaryIsDay,
+                                          pop: compare.primaryPrecipChance)
+                            Divider().overlay(.white.opacity(0.2))
+                            compareColumn(name: compare.compareName, temp: compare.compareTemp,
+                                          condition: compare.compareCondition, isDay: compare.compareIsDay,
+                                          pop: compare.comparePrecipChance)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    SkySectionHeader(title: "Quick compare", systemImage: "arrow.left.arrow.right")
+                }
+                .glassRow()
+            }
+    }
+
+    private func compareColumn(name: String, temp: Double, condition: WeatherCondition, isDay: Bool, pop: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.82))
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                Image(systemName: condition.symbolName(isDay: isDay))
+                    .symbolRenderingMode(.multicolor)
+                Text(WeatherFormat.temperature(temp))
+                    .font(.headline.weight(.semibold))
+                    .monospacedDigit()
+                if let pop, pop >= 10 {
+                    Text("\(Int(pop.rounded()))%")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.cyan)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.cyan.opacity(0.18), in: Capsule())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func hourText(_ d: Date) -> String { TimeText.hour(d, forecast.timeZone) }

@@ -517,16 +517,20 @@ final class WeatherViewModel: ObservableObject {
     }
 
     /// Cached temperature & sky condition for a saved place, for quick preview rows in PlacesView.
-    func cachedPreview(for place: SavedPlace) -> (temperature: Double, condition: WeatherCondition, isDay: Bool)? {
+    func cachedForecast(for place: SavedPlace) -> Forecast? {
         if let snap = cache[place.id], Date().timeIntervalSince(snap.at) < 2 * 3600 {
-            let c = snap.forecast.current
-            return (c.temperature, c.condition, c.isDay)
+            return snap.forecast
         }
         if let disk = Self.loadDiskCache(for: place.id, maxAge: 6 * 3600) {
-            let c = disk.forecast.rolledForward().current
-            return (c.temperature, c.condition, c.isDay)
+            return disk.forecast.rolledForward()
         }
         return nil
+    }
+
+    func cachedPreview(for place: SavedPlace) -> (temperature: Double, condition: WeatherCondition, isDay: Bool)? {
+        guard let f = cachedForecast(for: place) else { return nil }
+        let c = f.current
+        return (c.temperature, c.condition, c.isDay)
     }
 
     /// Fetches saved places in the background so the first switch to each one is instant.

@@ -387,14 +387,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Cached temperature & sky condition for a saved place, for quick preview rows in PlacesScreen. */
-    fun cachedPreview(place: SavedPlace): Triple<Double, WeatherCondition, Boolean>? {
+    fun cachedForecast(place: SavedPlace): Forecast? {
         val mem = cache[place.id]?.takeIf { nowEpoch() - it.savedAt < 2 * 3600 }
-        if (mem != null) {
-            val c = mem.forecast.current
-            return Triple(c.temperature, c.condition, c.isDay)
-        }
+        if (mem != null) return mem.forecast
         val disk = SnapshotStore.load(context, place.id, maxAge = 6 * 3600.0) ?: return null
-        val c = disk.forecast.rolledForward().current
+        return disk.forecast.rolledForward()
+    }
+
+    fun cachedPreview(place: SavedPlace): Triple<Double, WeatherCondition, Boolean>? {
+        val c = cachedForecast(place)?.current ?: return null
         return Triple(c.temperature, c.condition, c.isDay)
     }
 
