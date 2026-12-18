@@ -124,7 +124,9 @@ public enum ActivityWindows {
             else if temp < 5 { penalize(10, "Chilly") }
             else if temp > 26 { penalize(10, "Warm") }
         case .patio:
-            if temp < 10 { penalize(40, "Too cool") }
+            if temp < 0 { penalize(65, "Freezing") }
+            else if temp < 5 { penalize(60, "Too cold") }
+            else if temp < 10 { penalize(40, "Too cool") }
             else if temp > 33 { penalize(40, "Too hot") }
             else if temp < 15 { penalize(15, "Cool") }
             else if temp > 28 { penalize(15, "Hot") }

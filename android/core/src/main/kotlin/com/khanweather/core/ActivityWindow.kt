@@ -99,7 +99,9 @@ object ActivityWindows {
                 else if (temp > 26.0) penalize(10, "Warm")
             }
             ActivityKind.patio -> {
-                if (temp < 10.0) penalize(40, "Too cool")
+                if (temp < 0.0) penalize(65, "Freezing")
+                else if (temp < 5.0) penalize(60, "Too cold")
+                else if (temp < 10.0) penalize(40, "Too cool")
                 else if (temp > 33.0) penalize(40, "Too hot")
                 else if (temp < 15.0) penalize(15, "Cool")
                 else if (temp > 28.0) penalize(15, "Hot")

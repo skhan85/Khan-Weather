@@ -909,6 +909,36 @@
       "score": 80,
       "rating": "great",
       "reason": "Chance of rain"
+    },
+    {
+      "kind": "patio",
+      "temperature": -2,
+      "windGusts": 10,
+      "pop": 0,
+      "condition": "clear",
+      "score": 35,
+      "rating": "poor",
+      "reason": "Freezing"
+    },
+    {
+      "kind": "patio",
+      "temperature": 3,
+      "windGusts": 10,
+      "pop": 0,
+      "condition": "clear",
+      "score": 40,
+      "rating": "poor",
+      "reason": "Too cold"
+    },
+    {
+      "kind": "patio",
+      "temperature": 8,
+      "windGusts": 10,
+      "pop": 0,
+      "condition": "clear",
+      "score": 60,
+      "rating": "fair",
+      "reason": "Too cool"
     }
   ],
   "forecastAttribution": [
