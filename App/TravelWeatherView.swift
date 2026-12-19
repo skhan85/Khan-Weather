@@ -206,6 +206,7 @@ struct TravelWeatherView: View {
                             }
                         }
                 }
+                .tint(.blue)
             }
         }
         .sheet(isPresented: $showingDepartPicker) {
@@ -217,6 +218,7 @@ struct TravelWeatherView: View {
                     Task { await loadRoute() }
                 }
             )
+            .tint(.blue)
         }
         .sheet(item: $pickingFor) { endpoint in
             TravelPlacePickerSheet(
@@ -1325,6 +1327,7 @@ private struct TravelPlacePickerSheet: View {
                         onSelect(nil)
                     } label: {
                         Label("Current Location", systemImage: "location.fill")
+                            .foregroundStyle(.primary)
                     }
                 }
                 if !results.isEmpty {
@@ -1334,7 +1337,7 @@ private struct TravelPlacePickerSheet: View {
                                 onSelect(p)
                             } label: {
                                 VStack(alignment: .leading) {
-                                    Text(p.name)
+                                    Text(p.name).foregroundStyle(.primary)
                                     if let d = p.detail {
                                         Text(d).font(.caption).foregroundStyle(.secondary)
                                     }
@@ -1350,7 +1353,7 @@ private struct TravelPlacePickerSheet: View {
                                 onSelect(p)
                             } label: {
                                 VStack(alignment: .leading) {
-                                    Text(p.name)
+                                    Text(p.name).foregroundStyle(.primary)
                                     if let d = p.detail {
                                         Text(d).font(.caption).foregroundStyle(.secondary)
                                     }
@@ -1388,5 +1391,6 @@ private struct TravelPlacePickerSheet: View {
                 }
             }
         }
+        .tint(.blue)
     }
 }
