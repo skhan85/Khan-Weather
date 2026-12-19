@@ -644,7 +644,7 @@ struct TravelWeatherView: View {
             }
 
             if let provider = r.provider {
-                Text("Routing: \(provider) · Incidents: HERE · Towns: GeoNames")
+                Text("Routing: \(provider) · Incidents: \(r.incidents_source ?? "HERE") · Towns: GeoNames")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.65))
             }

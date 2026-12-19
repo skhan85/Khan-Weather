@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 data class TravelWeatherReport(
     val generated: Double? = null,
     val provider: String? = null,
+    val incidents_source: String? = null,
     val summary: Summary,
     val polyline: List<List<Double>> = emptyList(),
     val waypoints: List<Waypoint> = emptyList(),
