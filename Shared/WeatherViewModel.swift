@@ -323,9 +323,9 @@ final class WeatherViewModel: ObservableObject {
             do {
                 rawBase = try await fetchBase()
             } catch {
-                // Right after launch the network is often not quite up yet; one retry before
-                // leaving the old forecast on screen.
-                try await Task.sleep(nanoseconds: 2_000_000_000)
+                // Retrying HTTP 429 immediately only extends the stall; only retry transient errors.
+                if case OpenMeteoProvider.ForecastError.httpStatus(429) = error { throw error }
+                try await Task.sleep(nanoseconds: 800_000_000)
                 guard gen == generation else { blendTask?.cancel(); return }
                 rawBase = try await fetchBase()
             }
@@ -535,7 +535,7 @@ final class WeatherViewModel: ObservableObject {
 
     /// Fetches saved places in the background so the first switch to each one is instant.
     func prefetch(_ places: [SavedPlace]) async {
-        for place in places.prefix(3) {
+        for place in places.prefix(5) {
             if let snap = cache[place.id], Date().timeIntervalSince(snap.at) < cacheAge / 2 { continue }
             try? await Task.sleep(nanoseconds: 600_000_000)
             let target = place.coordinate
