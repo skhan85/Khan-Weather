@@ -64,7 +64,14 @@ public extension Forecast {
             // The current part counts from the hour we're in (shown as "now").
             let inPart = hours.filter { $0.time.addingTimeInterval(3600) > start && $0.time < end }
             guard !inPart.isEmpty else { continue }
-            out.append(Self.part(kind, start: start, hours: inPart))
+            var part = Self.part(kind, start: start, hours: inPart)
+            if n == 0,
+               current.condition.isPrecipitation || current.condition == .thunderstorm || current.condition == .thunderstormHail,
+               !part.condition.isPrecipitation && part.condition != .thunderstorm && part.condition != .thunderstormHail {
+                part.condition = current.condition
+                part.precipitationKind = current.condition.isRainLike ? .rain : .snow
+            }
+            out.append(part)
         }
         return out
     }
