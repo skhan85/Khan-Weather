@@ -51,7 +51,7 @@ fun TravelScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        LocationHelper.currentCoordinate(context)?.let { gpsLocation = it }
+        LocationHelper.current(context)?.let { gpsLocation = it }
     }
 
     val effectiveOrigin: Pair<String, Coordinate>? = remember(originPlace, gpsLocation, currentLocation, currentPlaceName) {
@@ -533,5 +533,5 @@ private fun formatWind(kmh: Double): String =
     else "${Math.round(kmh)} km/h"
 
 private fun formatDist(km: Double): String =
-    if (Prefs.units.distance == DistanceUnit.miles) "${Math.round(km * 0.621371)} mi"
+    if (Prefs.units.distance == DistanceUnit.mi) "${Math.round(km / 1.609344)} mi"
     else "${Math.round(km)} km"

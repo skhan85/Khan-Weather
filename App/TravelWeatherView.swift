@@ -450,8 +450,8 @@ struct TravelWeatherView: View {
     }
 
     private func distanceString(_ km: Double) -> String {
-        if distUnit == DistanceUnit.miles.rawValue {
-            return "\(Int((km * 0.621371).rounded())) mi"
+        if distUnit == DistanceUnit.mi.rawValue {
+            return "\(Int((km / 1.609344).rounded())) mi"
         }
         return "\(Int(km.rounded())) km"
     }
