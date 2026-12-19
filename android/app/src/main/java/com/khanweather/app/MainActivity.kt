@@ -49,6 +49,7 @@ sealed class Screen {
     data object Sources : Screen()
     data object Settings : Screen()
     data object Places : Screen()
+    data object Travel : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -221,7 +222,44 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                             back()
                             reload()
                         }
+                        Screen.Travel -> TravelScreen(
+                            currentLocation = Prefs.lastLocation ?: (if (selectedId == null) forecast?.location else null),
+                            currentPlaceName = if (selectedId == null) model.placeName else "Current Location",
+                        )
                     }
+                }
+            }
+            if (screen is Screen.Main || screen is Screen.Travel) {
+                NavigationBar(
+                    containerColor = Color.Black.copy(alpha = 0.28f),
+                    contentColor = Color.White,
+                ) {
+                    NavigationBarItem(
+                        selected = screen is Screen.Main,
+                        onClick = { stack = listOf(Screen.Main) },
+                        icon = { Icon(Icons.Filled.WbSunny, "Weather") },
+                        label = { Text("Weather") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color.White,
+                            selectedTextColor = Color.White,
+                            unselectedIconColor = White82,
+                            unselectedTextColor = White82,
+                            indicatorColor = Color.White.copy(alpha = 0.18f),
+                        ),
+                    )
+                    NavigationBarItem(
+                        selected = screen is Screen.Travel,
+                        onClick = { stack = listOf(Screen.Travel) },
+                        icon = { Icon(Icons.Filled.DirectionsCar, "Travel") },
+                        label = { Text("Travel") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color.White,
+                            selectedTextColor = Color.White,
+                            unselectedIconColor = White82,
+                            unselectedTextColor = White82,
+                            indicatorColor = Color.White.copy(alpha = 0.18f),
+                        ),
+                    )
                 }
             }
         }
@@ -249,6 +287,7 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
         Screen.Sources -> "Sources"
         Screen.Settings -> "Settings"
         Screen.Places -> "Places"
+        Screen.Travel -> "Travel Weather"
         Screen.Main -> null
     }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -261,6 +300,12 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
             IconButton(onClick = onPlaces) {
                 Icon(if (isSavedPlace) Icons.Filled.PinDrop else Icons.Filled.MyLocation, "Places", tint = Color.White)
             }
+        } else if (screen == Screen.Travel) {
+            Spacer(Modifier.width(48.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text("Travel Weather", style = style(17.sp, FontWeight.SemiBold), maxLines = 1)
+            }
+            Spacer(Modifier.width(48.dp))
         } else {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
             Text(title ?: "", style = style(17.sp, FontWeight.SemiBold), maxLines = 1, modifier = Modifier.weight(1f))

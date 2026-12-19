@@ -885,4 +885,33 @@ object WeatherLoader {
             }.getOrNull()
         }
     }
+
+    suspend fun fetchTravel(
+        originLat: Double,
+        originLon: Double,
+        destLat: Double,
+        destLon: Double,
+        departEpoch: Double? = null,
+        compare: Boolean = true,
+    ): TravelWeatherReport? = deadline(15.0) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val base = String.format(
+                    Locale.US,
+                    "https://weather-relay.khanofmilton.ca/v1/travel?o_lat=%.5f&o_lon=%.5f&d_lat=%.5f&d_lon=%.5f&compare=%d",
+                    originLat, originLon, destLat, destLon, if (compare) 1 else 0,
+                )
+                val u = if (departEpoch != null) "$base&depart=${departEpoch.toLong()}" else base
+                val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 15000
+                }
+                try {
+                    if (conn.responseCode != 200) return@runCatching null
+                    relayJson.decodeFromString(TravelWeatherReport.serializer(), conn.inputStream.bufferedReader().readText())
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+    }
 }

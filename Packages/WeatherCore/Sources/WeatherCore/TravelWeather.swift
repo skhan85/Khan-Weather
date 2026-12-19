@@ -1,0 +1,152 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct TravelWeatherReport: Codable, Equatable, Sendable {
+    public struct Summary: Codable, Equatable, Sendable {
+        public let distance_km: Double
+        public let duration_s: Int
+        public let static_duration_s: Int
+        public let traffic_delay_s: Int
+        public let worst_hazard_level: String
+        public let headline: String
+        public let incident_count: Int
+    }
+
+    public struct WaypointWeather: Codable, Equatable, Sendable {
+        public let time_epoch: Double?
+        public let temperature_c: Double?
+        public let feels_like_c: Double?
+        public let precip_mm: Double?
+        public let precip_prob: Double?
+        public let snow_cm: Double?
+        public let weather_code: Int?
+        public let wind_kmh: Double?
+        public let wind_gusts_kmh: Double?
+        public let visibility_m: Double?
+    }
+
+    public struct StationObs: Codable, Equatable, Sendable {
+        public let source: String
+        public let station: String
+        public let temperature_c: Double
+        public let wind_kmh: Double?
+    }
+
+    public struct WeatherAlert: Codable, Equatable, Sendable, Identifiable {
+        public let event: String
+        public let severity: String
+        public let headline: String
+        public let area: String
+        public var id: String { "\(event)-\(headline)" }
+    }
+
+    public struct Waypoint: Codable, Equatable, Sendable, Identifiable {
+        public let index: Int
+        public let name: String
+        public let lat: Double
+        public let lon: Double
+        public let distance_km: Double
+        public let eta_epoch: Double
+        public let weather: WaypointWeather?
+        public let station_obs: StationObs?
+        public let hazard_level: String
+        public let hazard_tags: [String]
+        public var id: Int { index }
+    }
+
+    public struct Incident: Codable, Equatable, Sendable, Identifiable {
+        public let type: String
+        public let criticality: String
+        public let road_closed: Bool
+        public let description: String
+        public let lat: Double
+        public let lon: Double
+        public var id: String { "\(type)-\(lat)-\(lon)-\(description)" }
+    }
+
+    public struct DepartOption: Codable, Equatable, Sendable, Identifiable {
+        public let offset_hours: Int
+        public let depart_epoch: Double
+        public let duration_s: Int
+        public let hazard_level: String
+        public let hazard_tags: [String]
+        public var id: Int { offset_hours }
+    }
+
+    public let generated: Double?
+    public let provider: String?
+    public let summary: Summary
+    public let polyline: [[Double]]
+    public let waypoints: [Waypoint]
+    public let incidents: [Incident]
+    public let weather_alerts: [WeatherAlert]?
+    public let depart_options: [DepartOption]
+}
+
+public enum TravelFormatting {
+    public static func durationText(_ seconds: Int) -> String {
+        let mins = max(1, (seconds + 30) / 60)
+        let h = mins / 60
+        let m = mins % 60
+        if h == 0 { return "\(m)m" }
+        if m == 0 { return "\(h)h" }
+        return "\(h)h \(m)m"
+    }
+
+    public static func delayText(_ seconds: Int) -> String? {
+        let mins = seconds / 60
+        guard mins >= 2 else { return nil }
+        return "+\(mins)m traffic"
+    }
+
+    public static func hazardRank(_ level: String) -> Int {
+        switch level.lowercased() {
+        case "severe": return 3
+        case "moderate": return 2
+        case "caution": return 1
+        default: return 0
+        }
+    }
+}
+
+public struct TravelWeatherClient: Sendable {
+    public static let defaultURL = "https://weather-relay.khanofmilton.ca/v1/travel"
+    private let baseURL: String
+    private let session: URLSession
+
+    public init(baseURL: String = defaultURL, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.session = session
+    }
+
+    public func fetch(
+        originLat: Double,
+        originLon: Double,
+        destLat: Double,
+        destLon: Double,
+        departEpoch: Double? = nil,
+        compare: Bool = true
+    ) async throws -> TravelWeatherReport {
+        var comps = URLComponents(string: baseURL)!
+        var items = [
+            URLQueryItem(name: "o_lat", value: String(format: "%.5f", originLat)),
+            URLQueryItem(name: "o_lon", value: String(format: "%.5f", originLon)),
+            URLQueryItem(name: "d_lat", value: String(format: "%.5f", destLat)),
+            URLQueryItem(name: "d_lon", value: String(format: "%.5f", destLon)),
+            URLQueryItem(name: "compare", value: compare ? "1" : "0"),
+        ]
+        if let departEpoch {
+            items.append(URLQueryItem(name: "depart", value: String(Int(departEpoch.rounded()))))
+        }
+        comps.queryItems = items
+        var req = URLRequest(url: comps.url!)
+        req.timeoutInterval = 15
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(TravelWeatherReport.self, from: data)
+    }
+}

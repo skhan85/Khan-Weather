@@ -25,7 +25,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        NavigationStack {
+        TabView {
+            NavigationStack {
             Group {
                 switch model.state {
                 case .loading:
@@ -121,6 +122,21 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { !unitsChosen }, set: { if !$0 { unitsChosen = true } })) {
                 UnitsWelcomeView()
             }
+            }
+            .tabItem {
+                Label("Weather", systemImage: "sun.max.fill")
+            }
+
+            NavigationStack {
+                TravelWeatherView(
+                    currentLocation: deviceCoord,
+                    currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
+                    places: places
+                )
+            }
+            .tabItem {
+                Label("Travel", systemImage: "car.fill")
+            }
         }
         .tint(.white)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
@@ -133,6 +149,14 @@ struct ContentView: View {
             // Coming back within two minutes doesn't refetch (Open-Meteo answers HTTP 429 when hit too often).
             if phase == .active, Date().timeIntervalSince(lastReload) > 120 { Task { await reload() } }
         }
+    }
+
+    private var deviceCoord: Coordinate? {
+        if let a = UserDefaults.standard.array(forKey: LocationManager.lastFixKey) as? [Double], a.count == 2 {
+            return Coordinate(latitude: a[0], longitude: a[1])
+        }
+        if places.selected == nil, case .loaded(let f) = model.state { return f.location }
+        return nil
     }
 
     /// The sky to draw: the current conditions once loaded, a soft day sky before that.
@@ -1027,7 +1051,8 @@ struct AlertsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        TabView {
+            NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(alerts) { AlertBanner(alert: $0, timeZone: timeZone, expanded: true) }
@@ -1296,7 +1321,8 @@ struct ReportSheet: View {
     private let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
-        NavigationStack {
+        TabView {
+            NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Tap what you see. The Now card uses it for the next 45 minutes, and family nearby see it too.")

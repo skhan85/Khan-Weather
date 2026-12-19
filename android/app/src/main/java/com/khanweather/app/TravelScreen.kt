@@ -1,0 +1,537 @@
+package com.khanweather.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.khanweather.core.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.*
+
+@Composable
+fun TravelScreen(
+    currentLocation: Coordinate?,
+    currentPlaceName: String?,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var gpsLocation by remember { mutableStateOf(Prefs.lastLocation ?: currentLocation) }
+    var originPlace by remember { mutableStateOf<SavedPlace?>(null) }
+    var destPlace by remember { mutableStateOf<SavedPlace?>(null) }
+    var pickingFor by remember { mutableStateOf<String?>(null) } // "origin" | "dest"
+    var selectedOffsetHours by remember { mutableIntStateOf(0) }
+    var report by remember { mutableStateOf<TravelWeatherReport?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        LocationHelper.currentCoordinate(context)?.let { gpsLocation = it }
+    }
+
+    val effectiveOrigin: Pair<String, Coordinate>? = remember(originPlace, gpsLocation, currentLocation, currentPlaceName) {
+        when {
+            originPlace != null -> originPlace!!.name to originPlace!!.coordinate
+            gpsLocation != null -> (currentPlaceName ?: "Current Location") to gpsLocation!!
+            currentLocation != null -> (currentPlaceName ?: "Current Location") to currentLocation
+            else -> null
+        }
+    }
+
+    fun loadRoute() {
+        val o = effectiveOrigin ?: return
+        val d = destPlace ?: return
+        scope.launch {
+            loading = true
+            errorMessage = null
+            val departEpoch = if (selectedOffsetHours > 0) {
+                System.currentTimeMillis() / 1000.0 + selectedOffsetHours * 3600.0
+            } else null
+            val res = WeatherLoader.fetchTravel(
+                originLat = o.second.latitude,
+                originLon = o.second.longitude,
+                destLat = d.coordinate.latitude,
+                destLon = d.coordinate.longitude,
+                departEpoch = departEpoch,
+                compare = true,
+            )
+            loading = false
+            if (res == null) {
+                errorMessage = "Could not fetch route weather. Check your connection or relay."
+            } else {
+                report = res
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable { pickingFor = "origin" }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF4CAF50)))
+                                Text(
+                                    effectiveOrigin?.first ?: "Select origin",
+                                    style = style(14.sp, color = if (effectiveOrigin == null) White82 else Color.White),
+                                    maxLines = 1,
+                                )
+                            }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable { pickingFor = "dest" }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.LocationOn, null, tint = Color(0xFFEF5350), modifier = Modifier.size(14.dp))
+                                Text(
+                                    destPlace?.name ?: "Where are you driving?",
+                                    style = style(14.sp, color = if (destPlace == null) White82 else Color.White),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val prev = originPlace ?: effectiveOrigin?.let {
+                                    SavedPlace(name = it.first, detail = null, coordinate = it.second)
+                                }
+                                originPlace = destPlace
+                                destPlace = prev
+                                loadRoute()
+                            },
+                            enabled = destPlace != null,
+                            modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Icon(Icons.Filled.SwapVert, "Swap", tint = Color.White)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(0, 1, 2, 3).forEach { offset ->
+                            val active = selectedOffsetHours == offset
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) Color.White else Color.White.copy(alpha = 0.14f))
+                                    .clickable {
+                                        selectedOffsetHours = offset
+                                        loadRoute()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (offset == 0) "Leave Now" else "+${offset}h",
+                                    style = style(12.sp, FontWeight.SemiBold, if (active) Color.Black else Color.White),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (effectiveOrigin != null && destPlace != null) {
+                            IconButton(onClick = { loadRoute() }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (loading) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                    Text("Checking traffic & route weather…", style = style(14.sp, color = White82))
+                }
+            }
+        } else if (errorMessage != null) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(errorMessage!!, style = style(14.sp))
+                        OutlinedButton(onClick = { loadRoute() }) { Text("Try again", color = Color.White) }
+                    }
+                }
+            }
+        } else if (report != null) {
+            val r = report!!
+            val s = r.summary
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(TravelFormatting.durationText(s.duration_s), style = style(26.sp, FontWeight.Bold))
+                            TravelFormatting.delayText(s.traffic_delay_s)?.let { delay ->
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xFFFF9800))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(delay, style = style(11.sp, FontWeight.SemiBold, Color.Black))
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(formatDist(s.distance_km), style = style(14.sp, color = White82))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(s.worst_hazard_level)))
+                            Text(s.headline, style = style(14.sp, FontWeight.Medium))
+                        }
+                        r.provider?.let {
+                            Text("Routing: $it · Incidents: HERE · Towns: GeoNames", style = style(11.sp, color = White82))
+                        }
+                    }
+                }
+            }
+
+            if (r.depart_options.isNotEmpty()) {
+                item {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        r.depart_options.forEach { opt ->
+                            val selected = opt.offset_hours == selectedOffsetHours
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = if (selected) 0.25f else 0.12f))
+                                    .then(
+                                        if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                        else Modifier
+                                    )
+                                    .clickable {
+                                        selectedOffsetHours = opt.offset_hours
+                                        loadRoute()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(hazardColor(opt.hazard_level)))
+                                    Text(if (opt.offset_hours == 0) "Now" else "+${opt.offset_hours}h", style = style(12.sp, FontWeight.Bold))
+                                }
+                                Text(TravelFormatting.durationText(opt.duration_s), style = style(14.sp, FontWeight.SemiBold))
+                                Text(opt.hazard_tags.firstOrNull() ?: "Clear", style = style(11.sp, color = White82))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (r.polyline.size >= 2) {
+                item {
+                    RoutePolylineCard(r)
+                }
+            }
+
+            if (r.weather_alerts.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Weather Alerts (${r.weather_alerts.size})", style = style(14.sp, FontWeight.SemiBold, Color(0xFFEF5350)))
+                            r.weather_alerts.take(4).forEach { a ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(a.event, style = style(12.sp, FontWeight.SemiBold))
+                                    if (a.headline != a.event) {
+                                        Text(a.headline, style = style(11.sp, color = White82))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (r.incidents.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Traffic Incidents (${r.incidents.size})", style = style(14.sp, FontWeight.SemiBold, Color(0xFFFFB74D)))
+                            r.incidents.take(5).forEach { inc ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(inc.description, style = style(12.sp))
+                                    Text(
+                                        if (inc.road_closed) "Road closed" else inc.criticality.replaceFirstChar { it.uppercase() },
+                                        style = style(11.sp, color = White82),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Route Forecast", style = style(15.sp, FontWeight.SemiBold))
+                        r.waypoints.forEach { wp ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .padding(top = 5.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(hazardColor(wp.hazard_level)),
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(wp.name, style = style(14.sp, FontWeight.SemiBold))
+                                        Text(formatEta(wp.eta_epoch), style = style(12.sp, FontWeight.SemiBold, White82))
+                                    }
+                                    val details = buildList {
+                                        add(formatDist(wp.distance_km))
+                                        wp.weather?.temperature_c?.let { add(formatTemp(it)) }
+                                        wp.weather?.wind_gusts_kmh?.takeIf { it >= 25 }?.let { add("Gusts ${formatWind(it)}") }
+                                        wp.weather?.precip_mm?.takeIf { it >= 0.2 }?.let { add(String.format(Locale.US, "%.1f mm", it)) }
+                                    }.joinToString(" · ")
+                                    Text(details, style = style(12.sp, color = White82))
+                                    wp.station_obs?.let { obs ->
+                                        Text("Station ${obs.station}: ${formatTemp(obs.temperature_c)} (${obs.source})", style = style(11.sp, color = White82))
+                                    }
+                                    if (wp.hazard_tags.isNotEmpty()) {
+                                        Text(
+                                            wp.hazard_tags.joinToString(" · "),
+                                            style = style(11.sp, FontWeight.SemiBold, hazardColor(wp.hazard_level)),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, null, tint = White82, modifier = Modifier.size(40.dp))
+                    Text("Plan a drive", style = style(18.sp, FontWeight.Bold))
+                    Text(
+                        "Pick a destination to see live traffic, road incidents, and the weather at each town when you arrive.",
+                        style = style(13.sp, color = White82),
+                    )
+                }
+            }
+        }
+    }
+
+    if (pickingFor != null) {
+        TravelPlacePickerDialog(
+            title = if (pickingFor == "origin") "Choose Origin" else "Choose Destination",
+            allowCurrentLocation = pickingFor == "origin" && (gpsLocation ?: currentLocation) != null,
+            onDismiss = { pickingFor = null },
+            onSelect = { chosen ->
+                if (pickingFor == "origin") originPlace = chosen else destPlace = chosen
+                pickingFor = null
+                loadRoute()
+            },
+        )
+    }
+}
+
+@Composable
+private fun RoutePolylineCard(report: TravelWeatherReport) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Corridor Overview", style = style(12.sp, FontWeight.SemiBold, White82))
+            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+                val lats = report.polyline.mapNotNull { it.getOrNull(0) }
+                val lons = report.polyline.mapNotNull { it.getOrNull(1) }
+                if (lats.isEmpty() || lons.isEmpty()) return@Canvas
+                val minLat = lats.min(); val maxLat = lats.max()
+                val minLon = lons.min(); val maxLon = lons.max()
+                val spanLat = maxOf(0.01, maxLat - minLat)
+                val spanLon = maxOf(0.01, maxLon - minLon)
+                val pad = 16.dp.toPx()
+                val w = size.width - pad * 2
+                val h = size.height - pad * 2
+
+                fun mapPt(lat: Double, lon: Double): Offset {
+                    val x = pad + ((lon - minLon) / spanLon).toFloat() * w
+                    val y = pad + (1f - ((lat - minLat) / spanLat).toFloat()) * h
+                    return Offset(x, y)
+                }
+
+                val path = Path()
+                report.polyline.forEachIndexed { i, p ->
+                    if (p.size >= 2) {
+                        val pt = mapPt(p[0], p[1])
+                        if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = hazardColor(report.summary.worst_hazard_level),
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                report.waypoints.forEach { wp ->
+                    val pt = mapPt(wp.lat, wp.lon)
+                    drawCircle(Color.White, radius = 6.dp.toPx(), center = pt)
+                    drawCircle(hazardColor(wp.hazard_level), radius = 4.dp.toPx(), center = pt)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TravelPlacePickerDialog(
+    title: String,
+    allowCurrentLocation: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (SavedPlace?) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            results = emptyList()
+            return@LaunchedEffect
+        }
+        delay(350)
+        results = runCatching { PlaceSearch().search(q) }.getOrDefault(emptyList())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("City or town") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (allowCurrentLocation) {
+                    TextButton(onClick = { onSelect(null) }) {
+                        Text("Use Current Location")
+                    }
+                }
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    val itemsToShow = if (results.isNotEmpty()) results else Prefs.places
+                    items(itemsToShow) { p ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(p) }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            Text(p.name, fontWeight = FontWeight.Medium)
+                            p.detail?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+private fun hazardColor(level: String): Color = when (level.lowercase()) {
+    "severe" -> Color(0xFFEF5350)
+    "moderate" -> Color(0xFFFF9800)
+    "caution" -> Color(0xFFFFEB3B)
+    else -> Color(0xFF4CAF50)
+}
+
+private fun formatEta(epoch: Double): String {
+    val fmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+    return fmt.format(Date((epoch * 1000).toLong()))
+}
+
+private fun formatTemp(c: Double): String =
+    if (Prefs.units.temperature == TemperatureUnit.fahrenheit) "${Math.round(c * 9 / 5 + 32)}°F"
+    else "${Math.round(c)}°C"
+
+private fun formatWind(kmh: Double): String =
+    if (Prefs.units.wind == WindUnit.mph) "${Math.round(kmh * 0.621371)} mph"
+    else "${Math.round(kmh)} km/h"
+
+private fun formatDist(km: Double): String =
+    if (Prefs.units.distance == DistanceUnit.miles) "${Math.round(km * 0.621371)} mi"
+    else "${Math.round(km)} km"

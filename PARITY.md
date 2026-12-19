@@ -55,6 +55,7 @@ and its Kotlin twin `android/core`. Cases in `Packages/WeatherCore/parity-cases.
 | Best windows strip (Run/Bike, Walk, Patio) in Outdoor wellbeing + detail sheet | `App/TodayViews.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same scoring, windows, and detail breakdown from `ActivityWindows` |
 | "Why this forecast changed" attribution card on Model Comparison | `App/ModelComparisonView.swift` | `android/app/src/main/java/com/khanweather/app/ModelScreens.kt` | Same bullets from `ForecastAttribution` |
 | Quick compare (pinned saved place vs active location) | `App/ContentView.swift` | `android/app/src/main/java/com/khanweather/app/MainScreen.kt` | Same rules from `CommuteCompare` |
+| Travel Weather tab (route, traffic, incidents, ETA-shifted forecast) | `App/TravelWeatherView.swift` | `android/app/src/main/java/com/khanweather/app/TravelScreen.kt` | Dedicated `Travel` tab on both platforms backed by relay `/v1/travel` (Google Routes + HERE Routing/Incidents + GeoNames town index) |
 
 ## Only on one platform, on purpose
 
