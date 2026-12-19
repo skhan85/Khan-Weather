@@ -324,7 +324,7 @@ final class WeatherViewModel: ObservableObject {
                 rawBase = try await fetchBase()
             } catch {
                 // Retrying HTTP 429 immediately only extends the stall; only retry transient errors.
-                if case OpenMeteoProvider.ForecastError.httpStatus(429) = error { throw error }
+                if case ForecastError.httpStatus(429) = error { throw error }
                 try await Task.sleep(nanoseconds: 800_000_000)
                 guard gen == generation else { blendTask?.cancel(); return }
                 rawBase = try await fetchBase()
