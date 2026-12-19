@@ -300,7 +300,8 @@ public extension Forecast {
             if radar.isSnowing, !groundConfirmed, !snowReportedNearby {
                 let rh = current.humidity ?? 100
                 if (rh < 55 && radar.snowCmPerHour < 0.5)
-                    || (current.condition == .clear && rh < 75 && radar.snowCmPerHour < 0.3) {
+                    || (current.condition == .clear && rh < 75 && radar.snowCmPerHour < 0.3)
+                    || (radar.snowCmPerHour < RadarNow.flurriesRate && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare) {
                     return self
                 }
             }
