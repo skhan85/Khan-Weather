@@ -29,6 +29,7 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             weatherTab
+                .skyTabBar(sky.condition, isDay: sky.isDay)
                 .tabItem {
                     Label("Weather", systemImage: "sun.max.fill")
                 }
@@ -42,12 +43,13 @@ struct ContentView: View {
                     pendingRoute: $pendingTravelRoute
                 )
             }
+            .skyTabBar(.partlyCloudy, isDay: true)
             .tabItem {
                 Label("Travel", systemImage: "car.fill")
             }
             .tag(1)
         }
-        .tint(.blue)
+        .tint(.white)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
         .task { await reload() }
         .onChange(of: places.selectedID) { _, _ in

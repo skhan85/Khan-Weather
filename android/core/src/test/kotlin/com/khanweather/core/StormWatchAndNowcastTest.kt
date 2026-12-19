@@ -57,4 +57,17 @@ class StormWatchAndNowcastTest {
         assertTrue(msg.body.contains("gusts to"))
         assertTrue(msg.body.contains("freezing tonight"))
     }
+
+    @Test fun stationOnlyPrecipitationDoesNotFabricateStoppingTime() {
+        val slots = (0 until 8).map { PrecipitationSlot(now + it * 900.0, 0.0) }
+        val f = Forecast(
+            milton, "America/Toronto",
+            CurrentConditions(now, -3.0, -3.0, FeelsLikeKind.windChill, condition = WeatherCondition.snow, isDay = true),
+            emptyList(), emptyList(), "t", now, minutely = slots,
+        )
+        val n = f.nowcast(now + 13 * 60.0)
+        assertEquals(Nowcast(Nowcast.Kind.snow, Nowcast.Change.Now), n)
+        assertEquals("Snow now", n?.text)
+        assertNull(n?.minutesUntilChange)
+    }
 }

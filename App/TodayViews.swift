@@ -320,7 +320,7 @@ struct NextTwoHoursView: View {
         case .starting: return "Dry until about \(t)"
         case .stopping: return "\(nowcast.kind.noun) ends around \(t), then dry"
         case .heavier: return "Heavier rain from about \(t)"
-        case .continuing: return nil
+        case .continuing, .now: return nil
         }
     }
 

@@ -87,5 +87,16 @@ final class NowcastTests: XCTestCase {
         mixed.radar = RadarNow(rainMmPerHour: 1.2, snowCmPerHour: 0.8, time: start)
         let m = mixed.nowcast(at: start)
         XCTAssertEqual(m?.kind, .mixed)
+        XCTAssertEqual(m?.change, .now)
+    }
+
+    func testStationOnlyPrecipitationDoesNotFabricateStoppingTime() {
+        var f = forecast(Array(repeating: (0, 0), count: 8))
+        f.current.temperature = -3
+        f.current.condition = .snow
+        let n = f.nowcast(at: start.addingTimeInterval(13 * 60))
+        XCTAssertEqual(n, Nowcast(kind: .snow, change: .now))
+        XCTAssertEqual(n?.text, "Snow now")
+        XCTAssertNil(n?.minutesUntilChange)
     }
 }
