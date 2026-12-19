@@ -868,15 +868,7 @@ private fun TravelPlacePickerDialog(
                         Text("Use Current Location")
                     }
                 }
-                LaunchedEffect(pendingRoute) {
-        val pr = pendingRoute ?: return@LaunchedEffect
-        originPlace = SavedPlace(name = pr.originName, detail = null, coordinate = Coordinate(pr.originLat, pr.originLon))
-        destPlace = SavedPlace(name = pr.destName, detail = null, coordinate = Coordinate(pr.destLat, pr.destLon))
-        onConsumedPendingRoute()
-        loadRoute()
-    }
-
-    LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     val itemsToShow = if (results.isNotEmpty()) results else Prefs.places
                     items(itemsToShow) { p ->
                         Column(
