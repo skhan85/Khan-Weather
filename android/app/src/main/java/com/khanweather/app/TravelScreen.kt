@@ -545,7 +545,7 @@ fun TravelScreen(
                             Text(activeHeadline, style = style(14.sp, FontWeight.Medium))
                         }
                         r.provider?.let {
-                            Text("Routing: $it · Incidents: HERE · Towns: GeoNames", style = style(11.sp, color = White82))
+                            Text("Routing: $it · Incidents: ${r.incidents_source ?: "HERE"} · Towns: GeoNames", style = style(11.sp, color = White82))
                         }
                     }
                 }

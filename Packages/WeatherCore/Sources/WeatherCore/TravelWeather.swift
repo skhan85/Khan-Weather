@@ -92,6 +92,7 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
 
     public let generated: Double?
     public let provider: String?
+    public let incidents_source: String?
     public let summary: Summary
     public let polyline: [[Double]]
     public let waypoints: [Waypoint]
