@@ -15,12 +15,16 @@ struct TravelWeatherView: View {
     @State private var report: TravelWeatherReport?
     @State private var loading = false
     @State private var errorMessage: String?
+    @State private var mapPosition: MapCameraPosition = .automatic
+    @State private var mapColorByTraffic = false
+    @State private var savedRoutes: [SavedTravelRoute] = Self.loadRoutes()
 
     @AppStorage(UnitSettings.temperatureKey) private var tempUnit = TemperatureUnit.celsius.rawValue
     @AppStorage(UnitSettings.windKey) private var windUnit = WindUnit.kmh.rawValue
     @AppStorage(UnitSettings.distanceKey) private var distUnit = DistanceUnit.km.rawValue
 
     private let client = TravelWeatherClient()
+    private static let savedRoutesKey = "savedTravelRoutesV1"
 
     enum RouteEndpoint: String, Identifiable {
         case origin, destination
@@ -40,6 +44,10 @@ struct TravelWeatherView: View {
         ScrollView {
             VStack(spacing: 14) {
                 routePickerCard
+
+                if !savedRoutes.isEmpty {
+                    savedRoutesStrip
+                }
 
                 if loading {
                     ProgressView("Checking traffic & route weather…")
@@ -112,34 +120,38 @@ struct TravelWeatherView: View {
             HStack(spacing: 10) {
                 VStack(spacing: 8) {
                     Button { pickingFor = .origin } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             Image(systemName: "circle.fill")
-                                .font(.caption2)
+                                .font(.system(size: 8))
                                 .foregroundStyle(.green)
                             Text(effectiveOrigin?.name ?? "Select origin")
+                                .font(.subheadline)
                                 .foregroundStyle(effectiveOrigin == nil ? .white.opacity(0.6) : .white)
                                 .lineLimit(1)
                             Spacer()
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.vertical, 10)
+                        .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
                     }
+                    .buttonStyle(.plain)
 
                     Button { pickingFor = .destination } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             Image(systemName: "mappin.circle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.red)
                             Text(destPlace?.name ?? "Where are you driving?")
+                                .font(.subheadline)
                                 .foregroundStyle(destPlace == nil ? .white.opacity(0.6) : .white)
                                 .lineLimit(1)
                             Spacer()
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.vertical, 10)
+                        .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
                     }
+                    .buttonStyle(.plain)
                 }
 
                 Button {
@@ -156,6 +168,7 @@ struct TravelWeatherView: View {
                         .frame(width: 36, height: 36)
                         .background(.white.opacity(0.14), in: Circle())
                 }
+                .buttonStyle(.plain)
                 .disabled(destPlace == nil)
             }
 
@@ -168,13 +181,16 @@ struct TravelWeatherView: View {
                     } label: {
                         Text(offset == 0 ? "Leave Now" : "+\(offset)h")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(active ? .black : .white)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 7)
                             .background(active ? Color.white : .white.opacity(0.14), in: Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if effectiveOrigin != nil && destPlace != nil {
                     Button {
                         Task { await loadRoute() }
@@ -182,16 +198,71 @@ struct TravelWeatherView: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(.white.opacity(0.14), in: Circle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private var savedRoutesStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(savedRoutes) { route in
+                    Button {
+                        originPlace = SavedPlace(
+                            name: route.originName,
+                            detail: nil,
+                            coordinate: Coordinate(latitude: route.originLat, longitude: route.originLon)
+                        )
+                        destPlace = SavedPlace(
+                            name: route.destName,
+                            detail: nil,
+                            coordinate: Coordinate(latitude: route.destLat, longitude: route.destLon)
+                        )
+                        Task { await loadRoute() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: route.pinned ? "star.fill" : "clock")
+                                .font(.caption2)
+                                .foregroundStyle(route.pinned ? .yellow : .white.opacity(0.7))
+                            Text("\(route.originName) → \(route.destName)")
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.22), in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.15), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            togglePin(route.id)
+                        } label: {
+                            Label(route.pinned ? "Unpin" : "Pin Route", systemImage: route.pinned ? "star.slash" : "star")
+                        }
+                        Button(role: .destructive) {
+                            removeRoute(route.id)
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func summaryCard(_ r: TravelWeatherReport) -> some View {
         let s = r.summary
+        let currentRouteId = activeRouteId()
+        let isPinned = currentRouteId.flatMap { id in savedRoutes.first(where: { $0.id == id })?.pinned } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(TravelFormatting.durationText(s.duration_s))
@@ -208,7 +279,16 @@ struct TravelWeatherView: View {
                 Spacer()
                 Text(distanceString(s.distance_km))
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.82))
+                if let id = currentRouteId {
+                    Button {
+                        togglePin(id)
+                    } label: {
+                        Image(systemName: isPinned ? "star.fill" : "star")
+                            .foregroundStyle(isPinned ? .yellow : .white.opacity(0.75))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             HStack(spacing: 8) {
@@ -227,7 +307,8 @@ struct TravelWeatherView: View {
             }
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private func departOptionsStrip(_ options: [TravelWeatherReport.DepartOption]) -> some View {
@@ -246,25 +327,30 @@ struct TravelWeatherView: View {
                                     .frame(width: 8, height: 8)
                                 Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
                                     .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             Text(TravelFormatting.durationText(opt.duration_s))
                                 .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
                             Text(opt.hazard_tags.first ?? "Clear")
                                 .font(.caption2)
+                                .lineLimit(1)
                                 .opacity(0.8)
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                         .background(
-                            isSelected ? .white.opacity(0.26) : .white.opacity(0.12),
+                            Color.black.opacity(isSelected ? 0.36 : 0.22),
                             in: RoundedRectangle(cornerRadius: 12)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(isSelected ? .white.opacity(0.7) : .clear, lineWidth: 1)
+                                .stroke(isSelected ? .white.opacity(0.75) : .white.opacity(0.14), lineWidth: 1)
                         )
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -275,18 +361,43 @@ struct TravelWeatherView: View {
             guard pair.count >= 2 else { return nil }
             return CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1])
         }
-        return Map {
-            if coords.count >= 2 {
-                MapPolyline(coordinates: coords)
-                    .stroke(hazardColor(r.summary.worst_hazard_level), lineWidth: 5)
+        let lineColor: Color = mapColorByTraffic
+            ? (r.summary.traffic_delay_s >= 600 ? .red : (r.summary.traffic_delay_s >= 180 ? .orange : .green))
+            : hazardColor(r.summary.worst_hazard_level)
+
+        return ZStack(alignment: .topTrailing) {
+            Map(position: $mapPosition) {
+                if coords.count >= 2 {
+                    MapPolyline(coordinates: coords)
+                        .stroke(lineColor, lineWidth: 5)
+                }
+                ForEach(r.waypoints) { wp in
+                    Marker(wp.name, coordinate: CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lon))
+                        .tint(hazardColor(wp.hazard_level))
+                }
+                if mapColorByTraffic {
+                    ForEach(r.incidents.prefix(6)) { inc in
+                        Marker(inc.type, systemImage: "exclamationmark.triangle.fill", coordinate: CLLocationCoordinate2D(latitude: inc.lat, longitude: inc.lon))
+                            .tint(inc.road_closed ? .red : .orange)
+                    }
+                }
             }
-            ForEach(r.waypoints) { wp in
-                Marker(wp.name, coordinate: CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lon))
-                    .tint(hazardColor(wp.hazard_level))
+            .frame(height: 230)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+
+            Button {
+                mapColorByTraffic.toggle()
+            } label: {
+                Text(mapColorByTraffic ? "Traffic" : "Weather")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.65), in: Capsule())
             }
+            .buttonStyle(.plain)
+            .padding(10)
         }
-        .frame(height: 220)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private func weatherAlertsCard(_ alerts: [TravelWeatherReport.WeatherAlert]) -> some View {
@@ -309,7 +420,8 @@ struct TravelWeatherView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private func incidentsCard(_ incidents: [TravelWeatherReport.Incident]) -> some View {
@@ -336,7 +448,8 @@ struct TravelWeatherView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private func waypointsCard(_ waypoints: [TravelWeatherReport.Waypoint]) -> some View {
@@ -401,7 +514,8 @@ struct TravelWeatherView: View {
             }
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private func loadRoute() async {
@@ -413,7 +527,7 @@ struct TravelWeatherView: View {
             ? Date().timeIntervalSince1970 + Double(selectedOffsetHours * 3600)
             : nil
         do {
-            report = try await client.fetch(
+            let loaded = try await client.fetch(
                 originLat: o.coord.latitude,
                 originLon: o.coord.longitude,
                 destLat: d.coordinate.latitude,
@@ -421,8 +535,86 @@ struct TravelWeatherView: View {
                 departEpoch: departEpoch,
                 compare: true
             )
+            report = loaded
+            fitMapToRoute(loaded.polyline)
+            rememberRoute(originName: o.name, originCoord: o.coord, destName: d.name, destCoord: d.coordinate)
         } catch {
             errorMessage = "Could not fetch route weather. Check your connection or relay."
+        }
+    }
+
+    private func fitMapToRoute(_ polyline: [[Double]]) {
+        let coords = polyline.compactMap { p -> CLLocationCoordinate2D? in
+            guard p.count >= 2 else { return nil }
+            return CLLocationCoordinate2D(latitude: p[0], longitude: p[1])
+        }
+        guard !coords.isEmpty else { return }
+        let lats = coords.map(\.latitude)
+        let lons = coords.map(\.longitude)
+        let minLat = lats.min()!, maxLat = lats.max()!
+        let minLon = lons.min()!, maxLon = lons.max()!
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
+        let span = MKCoordinateSpan(
+            latitudeDelta: max(0.04, (maxLat - minLat) * 1.4),
+            longitudeDelta: max(0.04, (maxLon - minLon) * 1.4)
+        )
+        mapPosition = .region(MKCoordinateRegion(center: center, span: span))
+    }
+
+    private func activeRouteId() -> String? {
+        guard let o = effectiveOrigin, let d = destPlace else { return nil }
+        return SavedTravelRoute(
+            originName: o.name, originLat: o.coord.latitude, originLon: o.coord.longitude,
+            destName: d.name, destLat: d.coordinate.latitude, destLon: d.coordinate.longitude
+        ).id
+    }
+
+    private func rememberRoute(originName: String, originCoord: Coordinate, destName: String, destCoord: Coordinate) {
+        let existingPin = savedRoutes.first(where: {
+            $0.id == SavedTravelRoute(
+                originName: originName, originLat: originCoord.latitude, originLon: originCoord.longitude,
+                destName: destName, destLat: destCoord.latitude, destLon: destCoord.longitude
+            ).id
+        })?.pinned ?? false
+        let entry = SavedTravelRoute(
+            originName: originName, originLat: originCoord.latitude, originLon: originCoord.longitude,
+            destName: destName, destLat: destCoord.latitude, destLon: destCoord.longitude,
+            pinned: existingPin
+        )
+        var next = savedRoutes.filter { $0.id != entry.id }
+        next.insert(entry, at: 0)
+        next.sort { $0.pinned && !$1.pinned }
+        if next.count > 6 { next = Array(next.prefix(6)) }
+        savedRoutes = next
+        Self.saveRoutes(next)
+    }
+
+    private func togglePin(_ id: String) {
+        var next = savedRoutes.map { r -> SavedTravelRoute in
+            guard r.id == id else { return r }
+            var copy = r
+            copy.pinned.toggle()
+            return copy
+        }
+        next.sort { $0.pinned && !$1.pinned }
+        savedRoutes = next
+        Self.saveRoutes(next)
+    }
+
+    private func removeRoute(_ id: String) {
+        savedRoutes.removeAll { $0.id == id }
+        Self.saveRoutes(savedRoutes)
+    }
+
+    private static func loadRoutes() -> [SavedTravelRoute] {
+        guard let data = UserDefaults.standard.data(forKey: savedRoutesKey),
+              let decoded = try? JSONDecoder().decode([SavedTravelRoute].self, from: data) else { return [] }
+        return decoded
+    }
+
+    private static func saveRoutes(_ routes: [SavedTravelRoute]) {
+        if let data = try? JSONEncoder().encode(routes) {
+            UserDefaults.standard.set(data, forKey: savedRoutesKey)
         }
     }
 

@@ -115,3 +115,20 @@ object TravelFormatting {
         else -> 0
     }
 }
+
+@Serializable
+data class SavedTravelRoute(
+    val id: String,
+    val originName: String,
+    val originLat: Double,
+    val originLon: Double,
+    val destName: String,
+    val destLat: Double,
+    val destLon: Double,
+    val pinned: Boolean = false,
+) {
+    companion object {
+        fun makeId(oLat: Double, oLon: Double, dLat: Double, dLon: Double): String =
+            String.format(java.util.Locale.US, "%.3f,%.3f->%.3f,%.3f", oLat, oLon, dLat, dLon)
+    }
+}

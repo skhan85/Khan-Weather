@@ -85,6 +85,36 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
     public let depart_options: [DepartOption]
 }
 
+public struct SavedTravelRoute: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let originName: String
+    public let originLat: Double
+    public let originLon: Double
+    public let destName: String
+    public let destLat: Double
+    public let destLon: Double
+    public var pinned: Bool
+
+    public init(
+        originName: String,
+        originLat: Double,
+        originLon: Double,
+        destName: String,
+        destLat: Double,
+        destLon: Double,
+        pinned: Bool = false
+    ) {
+        self.id = String(format: "%.3f,%.3f->%.3f,%.3f", originLat, originLon, destLat, destLon)
+        self.originName = originName
+        self.originLat = originLat
+        self.originLon = originLon
+        self.destName = destName
+        self.destLat = destLat
+        self.destLon = destLon
+        self.pinned = pinned
+    }
+}
+
 public enum TravelFormatting {
     public static func durationText(_ seconds: Int) -> String {
         let mins = max(1, (seconds + 30) / 60)

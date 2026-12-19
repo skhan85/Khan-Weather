@@ -31,8 +31,22 @@ import androidx.compose.ui.unit.sp
 import com.khanweather.core.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.*
+
+private const val SAVED_ROUTES_KEY = "savedTravelRoutesV1"
+private val routeJson = Json { ignoreUnknownKeys = true }
+
+private fun loadSavedRoutes(): List<SavedTravelRoute> {
+    val raw = Prefs.prefs.getString(SAVED_ROUTES_KEY, null) ?: return emptyList()
+    return runCatching { routeJson.decodeFromString<List<SavedTravelRoute>>(raw) }.getOrDefault(emptyList())
+}
+
+private fun persistSavedRoutes(routes: List<SavedTravelRoute>) {
+    Prefs.prefs.edit().putString(SAVED_ROUTES_KEY, routeJson.encodeToString(routes)).apply()
+}
 
 @Composable
 fun TravelScreen(
@@ -49,6 +63,8 @@ fun TravelScreen(
     var report by remember { mutableStateOf<TravelWeatherReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var mapColorByTraffic by remember { mutableStateOf(false) }
+    var savedRoutes by remember { mutableStateOf(loadSavedRoutes()) }
 
     LaunchedEffect(Unit) {
         LocationHelper.current(context)?.let { gpsLocation = it }
@@ -85,6 +101,23 @@ fun TravelScreen(
                 errorMessage = "Could not fetch route weather. Check your connection or relay."
             } else {
                 report = res
+                val id = SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude)
+                val wasPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
+                val entry = SavedTravelRoute(
+                    id = id,
+                    originName = o.first,
+                    originLat = o.second.latitude,
+                    originLon = o.second.longitude,
+                    destName = d.name,
+                    destLat = d.coordinate.latitude,
+                    destLon = d.coordinate.longitude,
+                    pinned = wasPinned,
+                )
+                val next = (listOf(entry) + savedRoutes.filter { it.id != id })
+                    .sortedByDescending { it.pinned }
+                    .take(6)
+                savedRoutes = next
+                persistSavedRoutes(next)
             }
         }
     }
@@ -184,6 +217,40 @@ fun TravelScreen(
             }
         }
 
+        if (savedRoutes.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    savedRoutes.forEach { rt ->
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.24f))
+                                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(999.dp))
+                                .clickable {
+                                    originPlace = SavedPlace(rt.originName, null, Coordinate(rt.originLat, rt.originLon))
+                                    destPlace = SavedPlace(rt.destName, null, Coordinate(rt.destLat, rt.destLon))
+                                    loadRoute()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                if (rt.pinned) Icons.Filled.Star else Icons.Filled.History,
+                                null,
+                                tint = if (rt.pinned) Color(0xFFFFD54F) else White82,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text("${rt.originName} → ${rt.destName}", style = style(12.sp), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         if (loading) {
             item {
                 Column(
@@ -230,6 +297,28 @@ fun TravelScreen(
                             }
                             Spacer(Modifier.weight(1f))
                             Text(formatDist(s.distance_km), style = style(14.sp, color = White82))
+                            val activeId = effectiveOrigin?.let { o ->
+                                destPlace?.let { d -> SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude) }
+                            }
+                            if (activeId != null) {
+                                val pinned = savedRoutes.firstOrNull { it.id == activeId }?.pinned == true
+                                IconButton(
+                                    onClick = {
+                                        val next = savedRoutes.map { if (it.id == activeId) it.copy(pinned = !it.pinned) else it }
+                                            .sortedByDescending { it.pinned }
+                                        savedRoutes = next
+                                        persistSavedRoutes(next)
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        if (pinned) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                        "Pin route",
+                                        tint = if (pinned) Color(0xFFFFD54F) else White82,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(s.worst_hazard_level)))
@@ -279,7 +368,7 @@ fun TravelScreen(
 
             if (r.polyline.size >= 2) {
                 item {
-                    RoutePolylineCard(r)
+                    RoutePolylineCard(r, mapColorByTraffic) { mapColorByTraffic = !mapColorByTraffic }
                 }
             }
 
@@ -406,13 +495,37 @@ fun TravelScreen(
 }
 
 @Composable
-private fun RoutePolylineCard(report: TravelWeatherReport) {
+private fun RoutePolylineCard(
+    report: TravelWeatherReport,
+    colorByTraffic: Boolean,
+    onToggleMode: () -> Unit,
+) {
+    val lineColor = if (colorByTraffic) {
+        when {
+            report.summary.traffic_delay_s >= 600 -> Color(0xFFEF5350)
+            report.summary.traffic_delay_s >= 180 -> Color(0xFFFF9800)
+            else -> Color(0xFF4CAF50)
+        }
+    } else {
+        hazardColor(report.summary.worst_hazard_level)
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.25f)),
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Corridor Overview", style = style(12.sp, FontWeight.SemiBold, White82))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Corridor Overview", style = style(12.sp, FontWeight.SemiBold, White82))
+                Text(
+                    if (colorByTraffic) "Traffic" else "Weather",
+                    style = style(11.sp, FontWeight.SemiBold),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .clickable { onToggleMode() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
             Canvas(Modifier.fillMaxWidth().height(150.dp)) {
                 val lats = report.polyline.mapNotNull { it.getOrNull(0) }
                 val lons = report.polyline.mapNotNull { it.getOrNull(1) }
@@ -440,13 +553,19 @@ private fun RoutePolylineCard(report: TravelWeatherReport) {
                 }
                 drawPath(
                     path = path,
-                    color = hazardColor(report.summary.worst_hazard_level),
+                    color = lineColor,
                     style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
                 report.waypoints.forEach { wp ->
                     val pt = mapPt(wp.lat, wp.lon)
                     drawCircle(Color.White, radius = 6.dp.toPx(), center = pt)
                     drawCircle(hazardColor(wp.hazard_level), radius = 4.dp.toPx(), center = pt)
+                }
+                if (colorByTraffic) {
+                    report.incidents.take(6).forEach { inc ->
+                        val pt = mapPt(inc.lat, inc.lon)
+                        drawCircle(if (inc.road_closed) Color(0xFFEF5350) else Color(0xFFFF9800), radius = 4.dp.toPx(), center = pt)
+                    }
                 }
             }
         }
