@@ -6,6 +6,8 @@ struct ContentView: View {
     @StateObject private var places = SavedPlacesStore()
     @State private var showingPlaces = false
     @State private var showingSettings = false
+    @State private var selectedTab = 0
+    @State private var pendingTravelRoute: SavedTravelRoute?
     @State private var lastReload: Date = .distantPast
     // Watched so the forecast redraws when units change in Settings.
     @AppStorage(UnitSettings.temperatureKey) private var temperatureUnit = TemperatureUnit.celsius.rawValue
@@ -25,7 +27,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack {
             Group {
                 switch model.state {
@@ -44,29 +46,58 @@ struct ContentView: View {
                             .buttonStyle(.bordered)
                     }
                 case .loaded(let forecast):
-                    ForecastList(forecast: forecast,
-                                 alerts: model.alerts,
-                                 airQuality: model.airQuality,
-                                 normals: model.normals,
-                                 placeName: model.placeName,
-                                 isSavedPlace: places.selected != nil,
-                                 attribution: model.provider.attribution,
-                                 usingFallbackLocation: model.usingFallbackLocation,
-                                 isRefreshing: model.isRefreshing,
-                                 ownReport: places.selected == nil ? model.activeOwnReport : nil,
-                                 // Reports are for where you're standing, so only on Current location.
-                                 onReport: places.selected == nil && !model.usingFallbackLocation
-                                     ? { model.report($0) } : nil,
-                                 onUndoReport: { model.undoReport() },
-                                 compareSummary: places.pinnedCompare.flatMap { p in
-                                     model.cachedForecast(for: p).map {
-                                         CommuteCompare.summarize(primaryName: model.placeName ?? "Here", primary: forecast, compareName: p.name, compare: $0)
-                                     }
-                                 })
-                        .id([temperatureUnit, windUnit, precipitationUnit, pressureUnit, distanceUnit, clock,
-                             mainTemperature, String(hourlyCount)].joined(separator: "-"))
-                        .refreshable { await reload() }
-                        .transition(.opacity)
+                    VStack(spacing: 0) {
+                        if let pinned = firstPinnedTravelRoute {
+                            Button {
+                                pendingTravelRoute = pinned
+                                selectedTab = 1
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "car.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.yellow)
+                                    Text("Pinned trip: \(pinned.originName) → \(pinned.destName)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white.opacity(0.75))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14), lineWidth: 1))
+                                .padding(.horizontal, 16)
+                                .padding(.top, 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForecastList(forecast: forecast,
+                                     alerts: model.alerts,
+                                     airQuality: model.airQuality,
+                                     normals: model.normals,
+                                     placeName: model.placeName,
+                                     isSavedPlace: places.selected != nil,
+                                     attribution: model.provider.attribution,
+                                     usingFallbackLocation: model.usingFallbackLocation,
+                                     isRefreshing: model.isRefreshing,
+                                     ownReport: places.selected == nil ? model.activeOwnReport : nil,
+                                     // Reports are for where you're standing, so only on Current location.
+                                     onReport: places.selected == nil && !model.usingFallbackLocation
+                                         ? { model.report($0) } : nil,
+                                     onUndoReport: { model.undoReport() },
+                                     compareSummary: places.pinnedCompare.flatMap { p in
+                                         model.cachedForecast(for: p).map {
+                                             CommuteCompare.summarize(primaryName: model.placeName ?? "Here", primary: forecast, compareName: p.name, compare: $0)
+                                         }
+                                     })
+                            .id([temperatureUnit, windUnit, precipitationUnit, pressureUnit, distanceUnit, clock,
+                                 mainTemperature, String(hourlyCount)].joined(separator: "-"))
+                            .refreshable { await reload() }
+                            .transition(.opacity)
+                    }
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: stateKey)
@@ -126,17 +157,20 @@ struct ContentView: View {
             .tabItem {
                 Label("Weather", systemImage: "sun.max.fill")
             }
+            .tag(0)
 
             NavigationStack {
                 TravelWeatherView(
                     currentLocation: deviceCoord,
                     currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
-                    places: places
+                    places: places,
+                    pendingRoute: $pendingTravelRoute
                 )
             }
             .tabItem {
                 Label("Travel", systemImage: "car.fill")
             }
+            .tag(1)
         }
         .tint(.white)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
@@ -149,6 +183,12 @@ struct ContentView: View {
             // Coming back within two minutes doesn't refetch (Open-Meteo answers HTTP 429 when hit too often).
             if phase == .active, Date().timeIntervalSince(lastReload) > 120 { Task { await reload() } }
         }
+    }
+
+    private var firstPinnedTravelRoute: SavedTravelRoute? {
+        guard let data = UserDefaults.standard.data(forKey: TravelWeatherView.savedRoutesKey),
+              let routes = try? JSONDecoder().decode([SavedTravelRoute].self, from: data) else { return nil }
+        return routes.first(where: \.pinned)
     }
 
     private var deviceCoord: Coordinate? {

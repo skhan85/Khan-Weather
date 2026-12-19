@@ -48,7 +48,7 @@ import java.util.*
 private const val SAVED_ROUTES_KEY = "savedTravelRoutesV1"
 private val routeJson = Json { ignoreUnknownKeys = true }
 
-private fun loadSavedRoutes(): List<SavedTravelRoute> {
+internal fun loadSavedRoutes(): List<SavedTravelRoute> {
     val raw = Prefs.prefs.getString(SAVED_ROUTES_KEY, null) ?: return emptyList()
     return runCatching { routeJson.decodeFromString<List<SavedTravelRoute>>(raw) }.getOrDefault(emptyList())
 }
@@ -61,13 +61,16 @@ private fun persistSavedRoutes(routes: List<SavedTravelRoute>) {
 fun TravelScreen(
     currentLocation: Coordinate?,
     currentPlaceName: String?,
+    pendingRoute: SavedTravelRoute? = null,
+    onConsumedPendingRoute: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var gpsLocation by remember { mutableStateOf(Prefs.lastLocation ?: currentLocation) }
     var originPlace by remember { mutableStateOf<SavedPlace?>(null) }
+    var viaPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var destPlace by remember { mutableStateOf<SavedPlace?>(null) }
-    var pickingFor by remember { mutableStateOf<String?>(null) } // "origin" | "dest"
+    var pickingFor by remember { mutableStateOf<String?>(null) } // "origin" | "via" | "dest"
     var selectedOffsetHours by remember { mutableIntStateOf(0) }
     var customDepartEpoch by remember { mutableStateOf<Double?>(null) }
     var showingDepartPicker by remember { mutableStateOf(false) }
@@ -76,6 +79,7 @@ fun TravelScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var mapColorByTraffic by remember { mutableStateOf(false) }
     var followLive by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
     var savedRoutes by remember { mutableStateOf(loadSavedRoutes()) }
 
     @SuppressLint("MissingPermission")
@@ -124,6 +128,8 @@ fun TravelScreen(
                 originLon = o.second.longitude,
                 destLat = d.coordinate.latitude,
                 destLon = d.coordinate.longitude,
+                viaLat = viaPlace?.coordinate?.latitude,
+                viaLon = viaPlace?.coordinate?.longitude,
                 departEpoch = departEpoch,
                 compare = true,
             )
@@ -132,6 +138,7 @@ fun TravelScreen(
                 errorMessage = "Could not fetch route weather. Check your connection or relay."
             } else {
                 report = res
+                scrubFraction = 0f
                 val id = SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude)
                 val wasPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
                 val entry = SavedTravelRoute(
@@ -151,6 +158,14 @@ fun TravelScreen(
                 persistSavedRoutes(next)
             }
         }
+    }
+
+    LaunchedEffect(pendingRoute) {
+        val pr = pendingRoute ?: return@LaunchedEffect
+        originPlace = SavedPlace(name = pr.originName, detail = null, coordinate = Coordinate(pr.originLat, pr.originLon))
+        destPlace = SavedPlace(name = pr.destName, detail = null, coordinate = Coordinate(pr.destLat, pr.destLon))
+        onConsumedPendingRoute()
+        loadRoute()
     }
 
     LazyColumn(
@@ -182,6 +197,30 @@ fun TravelScreen(
                                     style = style(14.sp, color = if (effectiveOrigin == null) White82 else Color.White),
                                     maxLines = 1,
                                 )
+                            }
+                            viaPlace?.let { v ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { pickingFor = "via" }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFFD54F)))
+                                    Text("Via: ${v.name}", style = style(14.sp), maxLines = 1, modifier = Modifier.weight(1f))
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        "Remove stop",
+                                        tint = White82,
+                                        modifier = Modifier.size(16.dp).clickable {
+                                            viaPlace = null
+                                            loadRoute()
+                                        },
+                                    )
+                                }
                             }
                             Row(
                                 Modifier
@@ -253,6 +292,17 @@ fun TravelScreen(
                                 customDepartEpoch?.let { formatDepartShort(it) } ?: "Pick Time",
                                 style = style(12.sp, FontWeight.SemiBold, if (customDepartEpoch != null) Color.Black else Color.White),
                             )
+                        }
+                        if (viaPlace == null) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable { pickingFor = "via" }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                            ) {
+                                Text("+ Stop", style = style(12.sp, FontWeight.SemiBold))
+                            }
                         }
                         if (effectiveOrigin != null && destPlace != null) {
                             IconButton(onClick = { loadRoute() }, modifier = Modifier.size(32.dp)) {
@@ -464,9 +514,33 @@ fun TravelScreen(
                         colorByTraffic = mapColorByTraffic,
                         followLive = followLive,
                         liveLocation = gpsLocation,
+                        scrubFraction = scrubFraction,
                         onToggleFollow = { followLive = !followLive },
                         onToggleMode = { mapColorByTraffic = !mapColorByTraffic },
                     )
+                }
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            val distKm = r.summary.distance_km * scrubFraction
+                            val startEpoch = r.waypoints.firstOrNull()?.eta_epoch ?: (System.currentTimeMillis() / 1000.0)
+                            val eta = startEpoch + r.summary.duration_s * scrubFraction
+                            val wp = r.waypoints.minByOrNull { kotlin.math.abs(it.distance_km - distKm) }
+                            val tempStr = wp?.weather?.temperature_c?.let { " · ${formatTemp(it)}" } ?: ""
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Preview Drive", style = style(12.sp, FontWeight.SemiBold, White82))
+                                Text("${wp?.name ?: "En route"} · ${formatEta(eta)}$tempStr", style = style(12.sp, FontWeight.SemiBold))
+                            }
+                            Slider(
+                                value = scrubFraction,
+                                onValueChange = { scrubFraction = it },
+                                valueRange = 0f..1f,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -592,11 +666,19 @@ fun TravelScreen(
 
     if (pickingFor != null) {
         TravelPlacePickerDialog(
-            title = if (pickingFor == "origin") "Choose Origin" else "Choose Destination",
+            title = when (pickingFor) {
+                "origin" -> "Choose Origin"
+                "via" -> "Choose Stopover"
+                else -> "Choose Destination"
+            },
             allowCurrentLocation = pickingFor == "origin" && (gpsLocation ?: currentLocation) != null,
             onDismiss = { pickingFor = null },
             onSelect = { chosen ->
-                if (pickingFor == "origin") originPlace = chosen else destPlace = chosen
+                when (pickingFor) {
+                    "origin" -> originPlace = chosen
+                    "via" -> viaPlace = chosen
+                    else -> destPlace = chosen
+                }
                 pickingFor = null
                 loadRoute()
             },
@@ -610,6 +692,7 @@ private fun RoutePolylineCard(
     colorByTraffic: Boolean,
     followLive: Boolean,
     liveLocation: Coordinate?,
+    scrubFraction: Float,
     onToggleFollow: () -> Unit,
     onToggleMode: () -> Unit,
 ) {
@@ -709,6 +792,15 @@ private fun RoutePolylineCard(
                     drawCircle(Color.White, radius = 7.dp.toPx(), center = pt)
                     drawCircle(Color(0xFF2196F3), radius = 5.dp.toPx(), center = pt)
                 }
+                if (scrubFraction > 0f && report.polyline.size >= 2) {
+                    val idx = (scrubFraction * (report.polyline.size - 1)).toInt().coerceIn(0, report.polyline.size - 1)
+                    val p = report.polyline[idx]
+                    if (p.size >= 2) {
+                        val pt = mapPt(p[0], p[1])
+                        drawCircle(Color.White, radius = 8.dp.toPx(), center = pt)
+                        drawCircle(Color(0xFF1E88E5), radius = 6.dp.toPx(), center = pt)
+                    }
+                }
             }
             if (followLive && liveLocation != null && report.polyline.size >= 2) {
                 var bestIdx = 0
@@ -776,7 +868,15 @@ private fun TravelPlacePickerDialog(
                         Text("Use Current Location")
                     }
                 }
-                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                LaunchedEffect(pendingRoute) {
+        val pr = pendingRoute ?: return@LaunchedEffect
+        originPlace = SavedPlace(name = pr.originName, detail = null, coordinate = Coordinate(pr.originLat, pr.originLon))
+        destPlace = SavedPlace(name = pr.destName, detail = null, coordinate = Coordinate(pr.destLat, pr.destLon))
+        onConsumedPendingRoute()
+        loadRoute()
+    }
+
+    LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     val itemsToShow = if (results.isNotEmpty()) results else Prefs.places
                     items(itemsToShow) { p ->
                         Column(

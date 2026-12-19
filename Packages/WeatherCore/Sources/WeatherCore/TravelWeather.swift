@@ -156,6 +156,8 @@ public struct TravelWeatherClient: Sendable {
         originLon: Double,
         destLat: Double,
         destLon: Double,
+        viaLat: Double? = nil,
+        viaLon: Double? = nil,
         departEpoch: Double? = nil,
         compare: Bool = true
     ) async throws -> TravelWeatherReport {
@@ -167,6 +169,10 @@ public struct TravelWeatherClient: Sendable {
             URLQueryItem(name: "d_lon", value: String(format: "%.5f", destLon)),
             URLQueryItem(name: "compare", value: compare ? "1" : "0"),
         ]
+        if let viaLat, let viaLon {
+            items.append(URLQueryItem(name: "v_lat", value: String(format: "%.5f", viaLat)))
+            items.append(URLQueryItem(name: "v_lon", value: String(format: "%.5f", viaLon)))
+        }
         if let departEpoch {
             items.append(URLQueryItem(name: "depart", value: String(Int(departEpoch.rounded()))))
         }

@@ -49,9 +49,11 @@ struct TravelWeatherView: View {
     let currentLocation: Coordinate?
     let currentPlaceName: String?
     @ObservedObject var places: SavedPlacesStore
+    @Binding var pendingRoute: SavedTravelRoute?
 
     @State private var gpsLocation: Coordinate?
     @State private var originPlace: SavedPlace?
+    @State private var viaPlace: SavedPlace?
     @State private var destPlace: SavedPlace?
     @State private var pickingFor: RouteEndpoint?
     @State private var selectedOffsetHours: Int = 0
@@ -63,6 +65,7 @@ struct TravelWeatherView: View {
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var mapColorByTraffic = false
     @State private var followLive = false
+    @State private var scrubFraction: Double = 0
     @StateObject private var liveTracker = TravelLiveTracker()
     @State private var savedRoutes: [SavedTravelRoute] = Self.loadRoutes()
 
@@ -72,12 +75,18 @@ struct TravelWeatherView: View {
     @AppStorage(UnitSettings.distanceKey) private var distUnit = DistanceUnit.km.rawValue
 
     private let client = TravelWeatherClient()
-    private static let savedRoutesKey = "savedTravelRoutesV1"
+    static let savedRoutesKey = "savedTravelRoutesV1"
 
     enum RouteEndpoint: String, Identifiable {
-        case origin, destination
+        case origin, via, destination
         var id: String { rawValue }
-        var title: String { self == .origin ? "Choose Origin" : "Choose Destination" }
+        var title: String {
+            switch self {
+            case .origin: return "Choose Origin"
+            case .via: return "Choose Stopover"
+            case .destination: return "Choose Destination"
+            }
+        }
     }
 
     private var effectiveOrigin: (name: String, coord: Coordinate)? {
@@ -118,6 +127,7 @@ struct TravelWeatherView: View {
                         departOptionsStrip(report.depart_options)
                     }
                     routeMapCard(report)
+                    previewScrubberCard(report)
                     if let alerts = report.weather_alerts, !alerts.isEmpty {
                         weatherAlertsCard(alerts)
                     }
@@ -144,6 +154,16 @@ struct TravelWeatherView: View {
         .task {
             if let fresh = await LocationManager().currentCoordinate() {
                 gpsLocation = fresh
+            }
+            if let pending = pendingRoute {
+                applySavedRoute(pending)
+                pendingRoute = nil
+            }
+        }
+        .onChange(of: pendingRoute) { _, newRoute in
+            if let r = newRoute {
+                applySavedRoute(r)
+                pendingRoute = nil
             }
         }
         .onDisappear {
@@ -179,10 +199,10 @@ struct TravelWeatherView: View {
                 allowCurrentLocation: endpoint == .origin && (gpsLocation ?? currentLocation) != nil,
                 savedPlaces: places.places
             ) { chosen in
-                if endpoint == .origin {
-                    originPlace = chosen
-                } else {
-                    destPlace = chosen
+                switch endpoint {
+                case .origin: originPlace = chosen
+                case .via: viaPlace = chosen
+                case .destination: destPlace = chosen
                 }
                 pickingFor = nil
                 Task { await loadRoute() }
@@ -210,6 +230,37 @@ struct TravelWeatherView: View {
                         .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
+
+                    if let v = viaPlace {
+                        HStack(spacing: 8) {
+                            Button { pickingFor = .via } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "pause.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.yellow)
+                                    Text("Via: \(v.name)")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                viaPlace = nil
+                                Task { await loadRoute() }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                    }
 
                     Button { pickingFor = .destination } label: {
                         HStack(spacing: 8) {
@@ -285,6 +336,26 @@ struct TravelWeatherView: View {
                         .background(customDepartDate != nil ? Color.white : .white.opacity(0.14), in: Capsule())
                     }
                     .buttonStyle(.plain)
+
+                    if viaPlace == nil {
+                        Button {
+                            pickingFor = .via
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.caption2)
+                                Text("Stop")
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     if effectiveOrigin != nil && destPlace != nil {
                         Button {
@@ -506,6 +577,20 @@ struct TravelWeatherView: View {
                     Marker(wp.name, coordinate: CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lon))
                         .tint(hazardColor(wp.hazard_level))
                 }
+                if let v = viaPlace {
+                    Marker("Stop: \(v.name)", systemImage: "pause.circle.fill", coordinate: CLLocationCoordinate2D(latitude: v.coordinate.latitude, longitude: v.coordinate.longitude))
+                        .tint(.yellow)
+                }
+                if scrubFraction > 0, let pt = scrubPoint(r) {
+                    Annotation("Preview", coordinate: pt.coord) {
+                        Image(systemName: "car.fill")
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(Color.blue, in: Circle())
+                            .overlay(Circle().stroke(.white, lineWidth: 2))
+                    }
+                }
                 if mapColorByTraffic {
                     ForEach(r.incidents.prefix(6)) { inc in
                         Marker(inc.type, systemImage: "exclamationmark.triangle.fill", coordinate: CLLocationCoordinate2D(latitude: inc.lat, longitude: inc.lon))
@@ -591,6 +676,58 @@ struct TravelWeatherView: View {
             }
             .padding(10)
         }
+    }
+
+    private func previewScrubberCard(_ r: TravelWeatherReport) -> some View {
+        let pt = scrubPoint(r)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Preview Drive", systemImage: "car.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                if let pt {
+                    let etaText = Date(timeIntervalSince1970: pt.etaEpoch).formatted(date: .omitted, time: .shortened)
+                    let tempText = pt.waypoint?.weather?.temperature_c.map { " · \(tempString($0))" } ?? ""
+                    Text("\(pt.waypoint?.name ?? "En route") · \(etaText)\(tempText)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+            }
+            Slider(value: $scrubFraction, in: 0...1)
+                .tint(.white)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func scrubPoint(_ r: TravelWeatherReport) -> (coord: CLLocationCoordinate2D, etaEpoch: Double, waypoint: TravelWeatherReport.Waypoint?)? {
+        guard r.polyline.count >= 2 else { return nil }
+        let idx = min(r.polyline.count - 1, max(0, Int((scrubFraction * Double(r.polyline.count - 1)).rounded())))
+        let p = r.polyline[idx]
+        guard p.count >= 2 else { return nil }
+        let distKm = r.summary.distance_km * scrubFraction
+        let startEpoch = r.waypoints.first?.eta_epoch ?? Date().timeIntervalSince1970
+        let eta = startEpoch + Double(r.summary.duration_s) * scrubFraction
+        let nearestWp = r.waypoints.min(by: { abs($0.distance_km - distKm) < abs($1.distance_km - distKm) })
+        return (CLLocationCoordinate2D(latitude: p[0], longitude: p[1]), eta, nearestWp)
+    }
+
+    private func applySavedRoute(_ route: SavedTravelRoute) {
+        originPlace = SavedPlace(
+            name: route.originName,
+            detail: nil,
+            coordinate: Coordinate(latitude: route.originLat, longitude: route.originLon)
+        )
+        destPlace = SavedPlace(
+            name: route.destName,
+            detail: nil,
+            coordinate: Coordinate(latitude: route.destLat, longitude: route.destLon)
+        )
+        Task { await loadRoute() }
     }
 
     private func weatherAlertsCard(_ alerts: [TravelWeatherReport.WeatherAlert]) -> some View {
@@ -729,10 +866,13 @@ struct TravelWeatherView: View {
                 originLon: o.coord.longitude,
                 destLat: d.coordinate.latitude,
                 destLon: d.coordinate.longitude,
+                viaLat: viaPlace?.coordinate.latitude,
+                viaLon: viaPlace?.coordinate.longitude,
                 departEpoch: departEpoch,
                 compare: true
             )
             report = loaded
+            scrubFraction = 0
             fitMapToRoute(loaded.polyline)
             rememberRoute(originName: o.name, originCoord: o.coord, destName: d.name, destCoord: d.coordinate)
         } catch {

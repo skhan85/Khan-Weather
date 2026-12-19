@@ -13,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,6 +93,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
     var selectedId by remember { mutableStateOf(Prefs.selectedPlaceId?.takeIf { id -> Prefs.places.any { it.id == id } }) }
     var settingsVersion by remember { mutableIntStateOf(0) }
     var radarRefreshKey by remember { mutableIntStateOf(0) }
+    var pendingTravelRoute by remember { mutableStateOf<SavedTravelRoute?>(null) }
     var unitsChosen by remember { mutableStateOf(Prefs.unitsChosen) }
     val screen = stack.last()
     fun nav(s: Screen) { stack = stack + s }
@@ -182,14 +184,43 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                                     )
                                                 }
                                             }
-                                        ForecastList(state.forecast, model.alerts, model.airQuality, model.normals,
-                                            model.placeName, selectedId != null, model.usingFallbackLocation, ::nav,
-                                            ownReport = if (here) model.activeOwnReport else null,
-                                            // Reports are for where you're standing, so only on Current location.
-                                            onReport = if (here) { k -> model.report(k) } else null,
-                                            onUndoReport = { model.undoReport() },
-                                            refreshing = model.refreshing,
-                                            compareSummary = compareSummary)
+                                        Column(Modifier.fillMaxSize()) {
+                                            val pinnedRoute = remember(screen) { loadSavedRoutes().firstOrNull { it.pinned } }
+                                            if (pinnedRoute != null) {
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.Black.copy(alpha = 0.24f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            pendingTravelRoute = pinnedRoute
+                                                            stack = listOf(Screen.Travel)
+                                                        }
+                                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
+                                                    Text(
+                                                        "Pinned trip: ${pinnedRoute.originName} → ${pinnedRoute.destName}",
+                                                        style = style(12.sp, FontWeight.SemiBold),
+                                                        maxLines = 1,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Icon(Icons.Filled.ChevronRight, null, tint = White82, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            ForecastList(state.forecast, model.alerts, model.airQuality, model.normals,
+                                                model.placeName, selectedId != null, model.usingFallbackLocation, ::nav,
+                                                ownReport = if (here) model.activeOwnReport else null,
+                                                // Reports are for where you're standing, so only on Current location.
+                                                onReport = if (here) { k -> model.report(k) } else null,
+                                                onUndoReport = { model.undoReport() },
+                                                refreshing = model.refreshing,
+                                                compareSummary = compareSummary)
+                                        }
                                     }
                                 }
                             }
@@ -225,6 +256,8 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                         Screen.Travel -> TravelScreen(
                             currentLocation = Prefs.lastLocation ?: (if (selectedId == null) forecast?.location else null),
                             currentPlaceName = if (selectedId == null) model.placeName else "Current Location",
+                            pendingRoute = pendingTravelRoute,
+                            onConsumedPendingRoute = { pendingTravelRoute = null },
                         )
                     }
                 }
