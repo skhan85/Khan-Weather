@@ -122,6 +122,7 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { !unitsChosen }, set: { if !$0 { unitsChosen = true } })) {
                 UnitsWelcomeView()
             }
+            }
             .tabItem {
                 Label("Weather", systemImage: "sun.max.fill")
             }
@@ -1050,8 +1051,7 @@ struct AlertsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        TabView {
-            NavigationStack {
+        NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(alerts) { AlertBanner(alert: $0, timeZone: timeZone, expanded: true) }
@@ -1320,8 +1320,7 @@ struct ReportSheet: View {
     private let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
-        TabView {
-            NavigationStack {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Tap what you see. The Now card uses it for the next 45 minutes, and family nearby see it too.")
