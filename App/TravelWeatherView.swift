@@ -65,6 +65,7 @@ struct TravelWeatherView: View {
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var mapColorByTraffic = false
     @State private var followLive = false
+    @State private var showingRadar = false
     @State private var scrubFraction: Double = 0
     @StateObject private var liveTracker = TravelLiveTracker()
     @State private var savedRoutes: [SavedTravelRoute] = Self.loadRoutes()
@@ -76,6 +77,7 @@ struct TravelWeatherView: View {
 
     private let client = TravelWeatherClient()
     static let savedRoutesKey = "savedTravelRoutesV1"
+    static let reportCacheKey = "travelReportCacheV1"
 
     enum RouteEndpoint: String, Identifiable {
         case origin, via, destination
@@ -181,6 +183,18 @@ struct TravelWeatherView: View {
                         pitch: 45
                     )
                 )
+            }
+        }
+        .sheet(isPresented: $showingRadar) {
+            if let r = report, let mid = routeMidpoint(r) {
+                NavigationStack {
+                    RadarMapView(center: mid)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { showingRadar = false }
+                            }
+                        }
+                }
             }
         }
         .sheet(isPresented: $showingDepartPicker) {
@@ -514,22 +528,42 @@ struct TravelWeatherView: View {
     }
 
     private func departOptionsStrip(_ options: [TravelWeatherReport.DepartOption]) -> some View {
-        HStack(spacing: 8) {
+        let nowOpt = options.first(where: { $0.offset_hours == 0 })
+        let bestOpt = options.min(by: {
+            let r0 = TravelFormatting.hazardRank($0.hazard_level)
+            let r1 = TravelFormatting.hazardRank($1.hazard_level)
+            if r0 != r1 { return r0 < r1 }
+            if $0.duration_s != $1.duration_s { return $0.duration_s < $1.duration_s }
+            return $0.offset_hours < $1.offset_hours
+        })
+        let showBest = bestOpt != nil && nowOpt != nil && bestOpt!.offset_hours > 0 &&
+            TravelFormatting.hazardRank(bestOpt!.hazard_level) < TravelFormatting.hazardRank(nowOpt!.hazard_level)
+
+        return HStack(spacing: 8) {
             ForEach(options) { opt in
                 let isSelected = customDepartDate == nil && opt.offset_hours == selectedOffsetHours
+                let isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
                 Button {
                     customDepartDate = nil
                     selectedOffsetHours = opt.offset_hours
                     Task { await loadRoute() }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Circle()
                                 .fill(hazardColor(opt.hazard_level))
                                 .frame(width: 8, height: 8)
                             Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
                                 .font(.caption.weight(.bold))
                                 .lineLimit(1)
+                            if isBest {
+                                Text("Best")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.green, in: Capsule())
+                            }
                         }
                         Text(TravelFormatting.durationText(opt.duration_s))
                             .font(.subheadline.weight(.semibold))
@@ -659,6 +693,18 @@ struct TravelWeatherView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(followLive ? Color.white : .black.opacity(0.65), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showingRadar = true
+                } label: {
+                    Label("Radar", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.65), in: Capsule())
                 }
                 .buttonStyle(.plain)
 
@@ -850,7 +896,13 @@ struct TravelWeatherView: View {
 
     private func loadRoute() async {
         guard let o = effectiveOrigin, let d = destPlace else { return }
-        loading = true
+        if viaPlace == nil, selectedOffsetHours == 0, customDepartDate == nil,
+           let id = activeRouteId(), let cached = Self.loadCachedReport(id: id) {
+            report = cached
+            fitMapToRoute(cached.polyline)
+        } else {
+            loading = true
+        }
         errorMessage = nil
         defer { loading = false }
         let departEpoch: Double? = if let custom = customDepartDate {
@@ -875,8 +927,41 @@ struct TravelWeatherView: View {
             scrubFraction = 0
             fitMapToRoute(loaded.polyline)
             rememberRoute(originName: o.name, originCoord: o.coord, destName: d.name, destCoord: d.coordinate)
+            if viaPlace == nil, selectedOffsetHours == 0, customDepartDate == nil, let id = activeRouteId() {
+                Self.saveCachedReport(loaded, id: id)
+            }
         } catch {
-            errorMessage = "Could not fetch route weather. Check your connection or relay."
+            if report == nil {
+                errorMessage = "Could not fetch route weather. Check your connection or relay."
+            }
+        }
+    }
+
+    private func routeMidpoint(_ r: TravelWeatherReport) -> Coordinate? {
+        guard !r.polyline.isEmpty else { return nil }
+        let p = r.polyline[r.polyline.count / 2]
+        guard p.count >= 2 else { return nil }
+        return Coordinate(latitude: p[0], longitude: p[1])
+    }
+
+    static func loadCachedReport(id: String) -> TravelWeatherReport? {
+        guard let data = UserDefaults.standard.data(forKey: reportCacheKey),
+              let dict = try? JSONDecoder().decode([String: TravelWeatherReport].self, from: data) else { return nil }
+        return dict[id]
+    }
+
+    static func saveCachedReport(_ report: TravelWeatherReport, id: String) {
+        var dict: [String: TravelWeatherReport] = [:]
+        if let data = UserDefaults.standard.data(forKey: reportCacheKey),
+           let existing = try? JSONDecoder().decode([String: TravelWeatherReport].self, from: data) {
+            dict = existing
+        }
+        dict[id] = report
+        if dict.count > 6, let oldestKey = dict.keys.first(where: { $0 != id }) {
+            dict.removeValue(forKey: oldestKey)
+        }
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: reportCacheKey)
         }
     }
 

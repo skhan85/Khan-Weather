@@ -48,6 +48,7 @@ struct ContentView: View {
                 case .loaded(let forecast):
                     VStack(spacing: 0) {
                         if let pinned = firstPinnedTravelRoute {
+                            let cached = TravelWeatherView.loadCachedReport(id: pinned.id)
                             Button {
                                 pendingTravelRoute = pinned
                                 selectedTab = 1
@@ -56,11 +57,19 @@ struct ContentView: View {
                                     Image(systemName: "car.fill")
                                         .font(.caption)
                                         .foregroundStyle(.yellow)
-                                    Text("Pinned trip: \(pinned.originName) → \(pinned.destName)")
+                                    Text("\(pinned.originName) → \(pinned.destName)")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                     Spacer()
+                                    if let s = cached?.summary {
+                                        Text(TravelFormatting.durationText(s.duration_s))
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white)
+                                        Circle()
+                                            .fill(s.worst_hazard_level == "severe" ? Color.red : (s.worst_hazard_level == "moderate" ? Color.orange : (s.worst_hazard_level == "caution" ? Color.yellow : Color.green)))
+                                            .frame(width: 7, height: 7)
+                                    }
                                     Image(systemName: "chevron.right")
                                         .font(.caption2.weight(.bold))
                                         .foregroundStyle(.white.opacity(0.75))

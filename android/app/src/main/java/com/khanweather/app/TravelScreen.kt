@@ -46,7 +46,26 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 private const val SAVED_ROUTES_KEY = "savedTravelRoutesV1"
+private const val REPORT_CACHE_KEY = "travelReportCacheV1"
 private val routeJson = Json { ignoreUnknownKeys = true }
+
+internal fun loadCachedTravelReport(id: String): TravelWeatherReport? {
+    val raw = Prefs.prefs.getString(REPORT_CACHE_KEY, null) ?: return null
+    val dict = runCatching { routeJson.decodeFromString<Map<String, TravelWeatherReport>>(raw) }.getOrNull() ?: return null
+    return dict[id]
+}
+
+internal fun saveCachedTravelReport(report: TravelWeatherReport, id: String) {
+    val existing = Prefs.prefs.getString(REPORT_CACHE_KEY, null)?.let { raw ->
+        runCatching { routeJson.decodeFromString<Map<String, TravelWeatherReport>>(raw) }.getOrNull()
+    } ?: emptyMap()
+    val mutable = existing.toMutableMap()
+    mutable[id] = report
+    if (mutable.size > 6) {
+        mutable.keys.firstOrNull { it != id }?.let { mutable.remove(it) }
+    }
+    Prefs.prefs.edit().putString(REPORT_CACHE_KEY, routeJson.encodeToString(mutable)).apply()
+}
 
 internal fun loadSavedRoutes(): List<SavedTravelRoute> {
     val raw = Prefs.prefs.getString(SAVED_ROUTES_KEY, null) ?: return emptyList()
@@ -115,8 +134,15 @@ fun TravelScreen(
     fun loadRoute() {
         val o = effectiveOrigin ?: return
         val d = destPlace ?: return
+        val id = SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude)
+        val cached = if (viaPlace == null && selectedOffsetHours == 0 && customDepartEpoch == null) {
+            loadCachedTravelReport(id)
+        } else null
+        if (cached != null) {
+            report = cached
+        }
         scope.launch {
-            loading = true
+            loading = cached == null
             errorMessage = null
             val departEpoch = when {
                 customDepartEpoch != null -> customDepartEpoch
@@ -135,10 +161,15 @@ fun TravelScreen(
             )
             loading = false
             if (res == null) {
-                errorMessage = "Could not fetch route weather. Check your connection or relay."
+                if (report == null) {
+                    errorMessage = "Could not fetch route weather. Check your connection or relay."
+                }
             } else {
                 report = res
                 scrubFraction = 0f
+                if (viaPlace == null && selectedOffsetHours == 0 && customDepartEpoch == null) {
+                    saveCachedTravelReport(res, id)
+                }
                 val id = SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude)
                 val wasPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
                 val entry = SavedTravelRoute(
@@ -474,12 +505,24 @@ fun TravelScreen(
 
             if (r.depart_options.isNotEmpty()) {
                 item {
+                    val nowOpt = r.depart_options.firstOrNull { it.offset_hours == 0 }
+                    val bestOpt = r.depart_options.minWithOrNull(
+                        compareBy<TravelWeatherReport.DepartOption>(
+                            { TravelFormatting.hazardRank(it.hazard_level) },
+                            { it.duration_s },
+                            { it.offset_hours },
+                        )
+                    )
+                    val showBest = bestOpt != null && nowOpt != null && bestOpt.offset_hours > 0 &&
+                        TravelFormatting.hazardRank(bestOpt.hazard_level) < TravelFormatting.hazardRank(nowOpt.hazard_level)
+
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         r.depart_options.forEach { opt ->
-                            val selected = opt.offset_hours == selectedOffsetHours
+                            val selected = customDepartEpoch == null && opt.offset_hours == selectedOffsetHours
+                            val isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
                             Column(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
@@ -489,15 +532,26 @@ fun TravelScreen(
                                         else Modifier
                                     )
                                     .clickable {
+                                        customDepartEpoch = null
                                         selectedOffsetHours = opt.offset_hours
                                         loadRoute()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(hazardColor(opt.hazard_level)))
                                     Text(if (opt.offset_hours == 0) "Now" else "+${opt.offset_hours}h", style = style(12.sp, FontWeight.Bold))
+                                    if (isBest) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFF4CAF50))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        ) {
+                                            Text("Best", style = style(9.sp, FontWeight.Bold, Color.Black))
+                                        }
+                                    }
                                 }
                                 Text(TravelFormatting.durationText(opt.duration_s), style = style(14.sp, FontWeight.SemiBold))
                                 Text(opt.hazard_tags.firstOrNull() ?: "Clear", style = style(11.sp, color = White82))

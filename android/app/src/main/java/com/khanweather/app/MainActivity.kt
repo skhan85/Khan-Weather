@@ -187,6 +187,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                         Column(Modifier.fillMaxSize()) {
                                             val pinnedRoute = remember(screen) { loadSavedRoutes().firstOrNull { it.pinned } }
                                             if (pinnedRoute != null) {
+                                                val cachedSummary = remember(pinnedRoute.id) { loadCachedTravelReport(pinnedRoute.id)?.summary }
                                                 Row(
                                                     Modifier
                                                         .fillMaxWidth()
@@ -204,11 +205,21 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                                 ) {
                                                     Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
                                                     Text(
-                                                        "Pinned trip: ${pinnedRoute.originName} → ${pinnedRoute.destName}",
+                                                        "${pinnedRoute.originName} → ${pinnedRoute.destName}",
                                                         style = style(12.sp, FontWeight.SemiBold),
                                                         maxLines = 1,
                                                         modifier = Modifier.weight(1f),
                                                     )
+                                                    cachedSummary?.let { s ->
+                                                        Text(TravelFormatting.durationText(s.duration_s), style = style(12.sp, FontWeight.Bold))
+                                                        val dotColor = when (s.worst_hazard_level.lowercase()) {
+                                                            "severe" -> Color(0xFFEF5350)
+                                                            "moderate" -> Color(0xFFFF9800)
+                                                            "caution" -> Color(0xFFFFEB3B)
+                                                            else -> Color(0xFF4CAF50)
+                                                        }
+                                                        Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor))
+                                                    }
                                                     Icon(Icons.Filled.ChevronRight, null, tint = White82, modifier = Modifier.size(16.dp))
                                                 }
                                             }
