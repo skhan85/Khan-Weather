@@ -213,9 +213,17 @@ public struct ECCCRadarProvider: Sendable {
         struct Properties: Decodable {
             let value: Double?
             let time: String?
+            let classification: String?
+            enum CodingKeys: String, CodingKey {
+                case value, time
+                case classification = "class"
+            }
         }
         guard let p = try JSONDecoder().decode(Collection.self, from: data).features.first?.properties,
               let time = p.time.flatMap(EnvironmentCanadaProvider.parseDate) else { return nil }
+        if p.classification?.caseInsensitiveCompare("Undetected") == .orderedSame {
+            return (0, time)
+        }
         return (p.value ?? 0, time)
     }
 }
@@ -310,7 +318,8 @@ public extension Forecast {
             let clearDistantRain = current.temperature > 1 && current.condition.isRainLike && notLocalSky && !drizzleRadarCantSee
             let isSnowCondition = current.condition.isPrecipitation && !current.condition.isRainLike
             let drySunnyAir = (current.humidity ?? 100) < 75 && modelPrecipitationKind(at: current.time) == nil
-            let clearDistantSnow = isSnowCondition && notLocalSky && (wetBulb >= 2.0 || drySunnyAir)
+            let minorityModelSnow = !snowReportedNearby && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare
+            let clearDistantSnow = isSnowCondition && notLocalSky && (wetBulb >= 2.0 || drySunnyAir || minorityModelSnow)
             guard clearDistantRain || clearDistantSnow else { return self }
             var copy = self
             // 27 Nov, 7:48 pm in Mississauga: Pearson (9 km) reported light rain, the air was at 92%,

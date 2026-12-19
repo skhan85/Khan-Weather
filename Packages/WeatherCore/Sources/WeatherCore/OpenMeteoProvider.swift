@@ -721,7 +721,11 @@ public extension Forecast {
                         h.ensembleWeight = ModelBlend.ensembleChanceWeight(leadHours: lead)
                     }
                 }
-                if let cc = t.cloudCover, h.condition.isDrySky {
+                let traceModelMinority = t.count >= 3 && t.wet * 2 < t.count
+                    && (t.precipitationMean ?? 0) < 0.1 && (h.precipitationProbability ?? 0) < 35
+                if let cc = t.cloudCover,
+                   h.condition.isDrySky || (traceModelMinority && h.condition.isPrecipitation
+                                            && h.condition != .freezingRain && h.condition != .freezingDrizzle) {
                     h.condition = ModelBlend.skyCondition(cloudCover: cc)
                 }
                 if let type = t.type { h.setPrecipitationType(type, snowShare: t.snowShare) }
