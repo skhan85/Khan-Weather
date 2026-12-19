@@ -318,6 +318,7 @@ struct SourcesView: View {
                 }
             }
         }
+        .tint(.blue)
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
     }
