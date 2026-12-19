@@ -167,6 +167,7 @@ struct ContentView: View {
                 Label("Weather", systemImage: "sun.max.fill")
             }
             .tag(0)
+            .tint(.white)
 
             NavigationStack {
                 TravelWeatherView(
@@ -181,7 +182,7 @@ struct ContentView: View {
             }
             .tag(1)
         }
-        .tint(.white)
+        .tint(.blue)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
         .task { await reload() }
         .onChange(of: places.selectedID) { _, _ in
