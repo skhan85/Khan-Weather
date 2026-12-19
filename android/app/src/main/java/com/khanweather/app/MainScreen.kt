@@ -726,7 +726,7 @@ fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: Str
                 is Nowcast.Change.Starting -> "Dry until about $t"
                 is Nowcast.Change.Stopping -> "${nowcast.kind.noun} ends around $t, then dry"
                 is Nowcast.Change.Heavier -> "Heavier rain from about $t"
-                Nowcast.Change.Continuing -> null
+                Nowcast.Change.Continuing, Nowcast.Change.Now -> null
             }
             if (line != null) Text(line, style = style(13.sp, color = White82), modifier = Modifier.padding(start = 26.dp))
         }

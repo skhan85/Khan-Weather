@@ -13,6 +13,8 @@ data class Nowcast(val kind: Kind, val change: Change) {
         data class Stopping(val minutes: Int) : Change()
         /** Wet now and for the whole window. */
         data object Continuing : Change()
+        /** Wet right now (from a nearby station or live radar pixel), with no end-time forecast. */
+        data object Now : Change()
         /** Drizzle now (the Now card says "Drizzle") with real rain arriving in [minutes] (6 Dec, Milton). */
         data class Heavier(val minutes: Int) : Change()
     }
@@ -23,7 +25,7 @@ data class Nowcast(val kind: Kind, val change: Change) {
             is Change.Starting -> c.minutes
             is Change.Stopping -> c.minutes
             is Change.Heavier -> c.minutes
-            Change.Continuing -> null
+            Change.Continuing, Change.Now -> null
         }
 
     val text: String
@@ -31,6 +33,7 @@ data class Nowcast(val kind: Kind, val change: Change) {
             is Change.Starting -> "${kind.noun} starting in about ${duration(c.minutes)}"
             is Change.Stopping -> "${kind.noun} stopping in about ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} for at least the next 2 hours"
+            Change.Now -> "${kind.noun} now"
             is Change.Heavier -> "Drizzle now, rain in about ${duration(c.minutes)}"
         }
 
@@ -40,6 +43,7 @@ data class Nowcast(val kind: Kind, val change: Change) {
             is Change.Starting -> "${kind.noun} in ${duration(c.minutes)}"
             is Change.Stopping -> "${kind.noun} ends in ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} next 2 hr"
+            Change.Now -> "${kind.noun} now"
             is Change.Heavier -> "Rain in ${duration(c.minutes)}"
         }
 
@@ -319,6 +323,15 @@ fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
         if (kind == Nowcast.Kind.rain && current.condition == WeatherCondition.drizzle && slots[0].hourlyRate < drizzleRate) {
             val heavier = run.drop(1).firstOrNull { it.hourlyRate >= drizzleRate }
             if (heavier != null) return Nowcast(kind, Nowcast.Change.Heavier(Nowcast.minutes(now, heavier.time)))
+        }
+        // When slots[0] was only filled from a live station/radar condition and neither models nor
+        // radar extrapolation have any precipitation after it, don't invent a stopping time at
+        // the end of the current 15-minute clock bucket.
+        val rawFirstWet = minutely
+            .filter { it.time + 900 > now && it.time < now + nowcastWindow }
+            .minByOrNull { it.time }?.isWet == true
+        if (!rawFirstWet && slots.drop(1).none { it.isWet }) {
+            return Nowcast(kind, Nowcast.Change.Now)
         }
         val dry = slots.firstOrNull { !it.isWet }
         return if (dry != null) Nowcast(kind, Nowcast.Change.Stopping(Nowcast.minutes(now, dry.time)))

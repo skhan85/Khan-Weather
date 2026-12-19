@@ -195,6 +195,15 @@ extension View {
             // Sky-tinted when scrolled, so content never runs under the toolbar icons.
             .toolbarBackground(sky.top.opacity(0.92), for: .navigationBar)
     }
+
+    /// Matches the bottom tab bar to the sky's top bar colour with light icons/labels.
+    func skyTabBar(_ condition: WeatherCondition, isDay: Bool) -> some View {
+        let sky = Sky(condition: condition, isDay: isDay)
+        return self
+            .toolbarColorScheme(.dark, for: .tabBar)
+            .toolbarBackground(sky.top.opacity(0.92), for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
+    }
 }
 
 extension View {

@@ -19,6 +19,9 @@ public struct Nowcast: Equatable, Sendable {
         case stopping(minutes: Int)
         /// Wet now and for the whole window.
         case continuing
+        /// Wet right now (e.g. from a nearby station or live radar pixel), with no model or
+        /// extrapolation forecast of when it will stop.
+        case now
         /// Drizzle now (the Now card says "Drizzle"), with real rain arriving in `minutes`.
         /// 6 Dec, 9:55 pm in Milton: the card said "Drizzle", Next 2 hours "Rain stopping in about
         /// 1 hr 5 min" and a notification "Rain starting in about 50 min" for the same rain.
@@ -38,6 +41,7 @@ public struct Nowcast: Equatable, Sendable {
         case .starting(let m): return "\(kind.noun) starting in about \(Self.duration(m))"
         case .stopping(let m): return "\(kind.noun) stopping in about \(Self.duration(m))"
         case .continuing: return "\(kind.noun) for at least the next 2 hours"
+        case .now: return "\(kind.noun) now"
         case .heavier(let m): return "Drizzle now, rain in about \(Self.duration(m))"
         }
     }
@@ -48,6 +52,7 @@ public struct Nowcast: Equatable, Sendable {
         case .starting(let m): return "\(kind.noun) in \(Self.duration(m))"
         case .stopping(let m): return "\(kind.noun) ends in \(Self.duration(m))"
         case .continuing: return "\(kind.noun) next 2 hr"
+        case .now: return "\(kind.noun) now"
         case .heavier(let m): return "Rain in \(Self.duration(m))"
         }
     }
@@ -76,7 +81,7 @@ public struct Nowcast: Equatable, Sendable {
     public var minutesUntilChange: Int? {
         switch change {
         case .starting(let m), .stopping(let m), .heavier(let m): return m
-        case .continuing: return nil
+        case .continuing, .now: return nil
         }
     }
 
@@ -371,6 +376,16 @@ public extension Forecast {
             if kind == .rain, current.condition == .drizzle, first.hourlyRate < Self.drizzleRate,
                let heavier = run.dropFirst().first(where: { $0.hourlyRate >= Self.drizzleRate }) {
                 return Nowcast(kind: .rain, change: .heavier(minutes: Nowcast.minutes(from: now, to: heavier.time)))
+            }
+            // When `slots[0]` was only filled from a live station/radar condition and neither the
+            // models nor radar extrapolation have any precipitation after it, don't invent a
+            // stopping time at the end of the current 15-minute clock bucket.
+            let rawFirstWet = minutely
+                .filter { $0.time.addingTimeInterval(900) > now && $0.time < now.addingTimeInterval(Self.nowcastWindow) }
+                .sorted { $0.time < $1.time }
+                .first?.isWet ?? false
+            if !rawFirstWet, slots.dropFirst().allSatisfy({ !$0.isWet }) {
+                return Nowcast(kind: kind, change: .now)
             }
             if let dry = slots.first(where: { !$0.isWet }) {
                 return Nowcast(kind: kind, change: .stopping(minutes: Nowcast.minutes(from: now, to: dry.time)))
