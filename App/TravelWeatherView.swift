@@ -299,7 +299,10 @@ struct TravelWeatherView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
             }
+            .padding(.horizontal, -4)
         }
         .padding(12)
         .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
@@ -381,11 +384,21 @@ struct TravelWeatherView: View {
                         togglePin(id)
                     } label: {
                         Image(systemName: isPinned ? "star.fill" : "star")
-                            .foregroundStyle(isPinned ? .yellow : .white.opacity(0.75))
+                            .font(.subheadline)
+                            .foregroundStyle(isPinned ? .yellow : .white.opacity(0.8))
+                            .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
                 }
                 if let o = effectiveOrigin, let d = destPlace {
+                    ShareLink(item: shareSummaryText(origin: o.name, dest: d.name, report: r)) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+
                     Menu {
                         Button {
                             let u = "https://maps.apple.com/?saddr=\(o.coord.latitude),\(o.coord.longitude)&daddr=\(d.coordinate.latitude),\(d.coordinate.longitude)&dirflg=d"
@@ -401,8 +414,11 @@ struct TravelWeatherView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                            .font(.subheadline)
                             .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -427,46 +443,45 @@ struct TravelWeatherView: View {
     }
 
     private func departOptionsStrip(_ options: [TravelWeatherReport.DepartOption]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(options) { opt in
-                    let isSelected = opt.offset_hours == selectedOffsetHours
-                    Button {
-                        selectedOffsetHours = opt.offset_hours
-                        Task { await loadRoute() }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(hazardColor(opt.hazard_level))
-                                    .frame(width: 8, height: 8)
-                                Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
-                                    .font(.caption.weight(.bold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            Text(TravelFormatting.durationText(opt.duration_s))
-                                .font(.subheadline.weight(.semibold))
+        HStack(spacing: 8) {
+            ForEach(options) { opt in
+                let isSelected = customDepartDate == nil && opt.offset_hours == selectedOffsetHours
+                Button {
+                    customDepartDate = nil
+                    selectedOffsetHours = opt.offset_hours
+                    Task { await loadRoute() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(hazardColor(opt.hazard_level))
+                                .frame(width: 8, height: 8)
+                            Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
+                                .font(.caption.weight(.bold))
                                 .lineLimit(1)
-                            Text(opt.hazard_tags.first ?? "Clear")
-                                .font(.caption2)
-                                .lineLimit(1)
-                                .opacity(0.8)
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(
-                            Color.black.opacity(isSelected ? 0.36 : 0.22),
-                            in: RoundedRectangle(cornerRadius: 12)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(isSelected ? .white.opacity(0.75) : .white.opacity(0.14), lineWidth: 1)
-                        )
+                        Text(TravelFormatting.durationText(opt.duration_s))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(opt.hazard_tags.first ?? "Clear")
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .opacity(0.8)
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(
+                        Color.black.opacity(isSelected ? 0.36 : 0.22),
+                        in: RoundedRectangle(cornerRadius: 12)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(isSelected ? .white.opacity(0.75) : .white.opacity(0.14), lineWidth: 1)
+                    )
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -501,6 +516,31 @@ struct TravelWeatherView: View {
             .frame(height: followLive ? 320 : 230)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .animation(.easeInOut(duration: 0.25), value: followLive)
+
+            if followLive, let progress = liveProgress(r) {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Image(systemName: "car.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                        Text("\(distanceString(progress.remainingKm)) left · \(TravelFormatting.durationText(progress.remainingSeconds))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        if let nextName = progress.nextWaypoint {
+                            Text("→ \(nextName)")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.72), in: Capsule())
+                    .padding(10)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             HStack(spacing: 6) {
                 Button {
@@ -773,6 +813,35 @@ struct TravelWeatherView: View {
         if let data = try? JSONEncoder().encode(routes) {
             UserDefaults.standard.set(data, forKey: savedRoutesKey)
         }
+    }
+
+    private func shareSummaryText(origin: String, dest: String, report: TravelWeatherReport) -> String {
+        let dur = TravelFormatting.durationText(report.summary.duration_s)
+        let dist = distanceString(report.summary.distance_km)
+        let delay = TravelFormatting.delayText(report.summary.traffic_delay_s).map { " (\($0))" } ?? ""
+        return "\(origin) → \(dest): \(dur)\(delay), \(dist) — \(report.summary.headline)"
+    }
+
+    private func liveProgress(_ r: TravelWeatherReport) -> (remainingKm: Double, remainingSeconds: Int, nextWaypoint: String?)? {
+        guard let cur = liveTracker.location ?? (gpsLocation.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }),
+              r.polyline.count >= 2 else { return nil }
+        let curLoc = CLLocation(latitude: cur.latitude, longitude: cur.longitude)
+        var bestIdx = 0
+        var bestDist = Double.greatestFiniteMagnitude
+        for (i, p) in r.polyline.enumerated() where p.count >= 2 {
+            let d = curLoc.distance(from: CLLocation(latitude: p[0], longitude: p[1]))
+            if d < bestDist {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        let fracDone = Double(bestIdx) / Double(max(1, r.polyline.count - 1))
+        let remFrac = max(0, 1 - fracDone)
+        let remKm = r.summary.distance_km * remFrac
+        let remSec = Int((Double(r.summary.duration_s) * remFrac).rounded())
+        let doneKm = r.summary.distance_km * fracDone
+        let nextWp = r.waypoints.first(where: { $0.distance_km > doneKm + 1.0 })?.name
+        return (remKm, remSec, nextWp)
     }
 
     private func hazardColor(_ level: String) -> Color {

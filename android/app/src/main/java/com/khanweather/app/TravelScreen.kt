@@ -370,6 +370,25 @@ fun TravelScreen(
                                 destPlace?.let { d ->
                                     IconButton(
                                         onClick = {
+                                            val delayStr = TravelFormatting.delayText(s.traffic_delay_s)?.let { " ($it)" } ?: ""
+                                            val txt = "${o.first} → ${d.name}: ${TravelFormatting.durationText(s.duration_s)}$delayStr, ${formatDist(s.distance_km)} — ${s.headline}"
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                putExtra(Intent.EXTRA_TEXT, txt)
+                                                type = "text/plain"
+                                            }
+                                            runCatching { context.startActivity(Intent.createChooser(sendIntent, "Share Trip Weather")) }
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Share,
+                                            "Share",
+                                            tint = White82,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
                                             val uri = Uri.parse(
                                                 String.format(
                                                     Locale.US,
@@ -690,6 +709,31 @@ private fun RoutePolylineCard(
                     drawCircle(Color.White, radius = 7.dp.toPx(), center = pt)
                     drawCircle(Color(0xFF2196F3), radius = 5.dp.toPx(), center = pt)
                 }
+            }
+            if (followLive && liveLocation != null && report.polyline.size >= 2) {
+                var bestIdx = 0
+                var bestD2 = Double.MAX_VALUE
+                report.polyline.forEachIndexed { idx, p ->
+                    if (p.size >= 2) {
+                        val dLat = p[0] - liveLocation.latitude
+                        val dLon = p[1] - liveLocation.longitude
+                        val d2 = dLat * dLat + dLon * dLon
+                        if (d2 < bestD2) {
+                            bestD2 = d2
+                            bestIdx = idx
+                        }
+                    }
+                }
+                val fracDone = bestIdx.toDouble() / maxOf(1, report.polyline.size - 1)
+                val remFrac = maxOf(0.0, 1.0 - fracDone)
+                val remKm = report.summary.distance_km * remFrac
+                val remSec = (report.summary.duration_s * remFrac).toInt()
+                val doneKm = report.summary.distance_km * fracDone
+                val nextWp = report.waypoints.firstOrNull { it.distance_km > doneKm + 1.0 }?.name
+                Text(
+                    "${formatDist(remKm)} left · ${TravelFormatting.durationText(remSec)}" + (nextWp?.let { " → $it" } ?: ""),
+                    style = style(11.sp, FontWeight.SemiBold),
+                )
             }
         }
     }
