@@ -66,6 +66,7 @@ struct TravelWeatherView: View {
     @StateObject private var liveTracker = TravelLiveTracker()
     @State private var savedRoutes: [SavedTravelRoute] = Self.loadRoutes()
 
+    @Environment(\.openURL) private var openURL
     @AppStorage(UnitSettings.temperatureKey) private var tempUnit = TemperatureUnit.celsius.rawValue
     @AppStorage(UnitSettings.windKey) private var windUnit = WindUnit.kmh.rawValue
     @AppStorage(UnitSettings.distanceKey) private var distUnit = DistanceUnit.km.rawValue
@@ -383,6 +384,25 @@ struct TravelWeatherView: View {
                             .foregroundStyle(isPinned ? .yellow : .white.opacity(0.75))
                     }
                     .buttonStyle(.plain)
+                }
+                if let o = effectiveOrigin, let d = destPlace {
+                    Menu {
+                        Button {
+                            let u = "https://maps.apple.com/?saddr=\(o.coord.latitude),\(o.coord.longitude)&daddr=\(d.coordinate.latitude),\(d.coordinate.longitude)&dirflg=d"
+                            if let url = URL(string: u) { openURL(url) }
+                        } label: {
+                            Label("Open in Apple Maps", systemImage: "map.fill")
+                        }
+                        Button {
+                            let u = "https://www.google.com/maps/dir/?api=1&origin=\(o.coord.latitude),\(o.coord.longitude)&destination=\(d.coordinate.latitude),\(d.coordinate.longitude)&travelmode=driving"
+                            if let url = URL(string: u) { openURL(url) }
+                        } label: {
+                            Label("Open in Google Maps", systemImage: "location.north.line.fill")
+                        }
+                    } label: {
+                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                            .foregroundStyle(.white)
+                    }
                 }
             }
 

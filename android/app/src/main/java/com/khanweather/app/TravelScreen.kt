@@ -1,6 +1,8 @@
 package com.khanweather.app
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -362,6 +364,31 @@ fun TravelScreen(
                                         tint = if (pinned) Color(0xFFFFD54F) else White82,
                                         modifier = Modifier.size(18.dp),
                                     )
+                                }
+                            }
+                            effectiveOrigin?.let { o ->
+                                destPlace?.let { d ->
+                                    IconButton(
+                                        onClick = {
+                                            val uri = Uri.parse(
+                                                String.format(
+                                                    Locale.US,
+                                                    "https://www.google.com/maps/dir/?api=1&origin=%.5f,%.5f&destination=%.5f,%.5f&travelmode=driving",
+                                                    o.second.latitude, o.second.longitude,
+                                                    d.coordinate.latitude, d.coordinate.longitude,
+                                                )
+                                            )
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Navigation,
+                                            "Navigate",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
