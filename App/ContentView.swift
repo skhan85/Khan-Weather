@@ -28,7 +28,40 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
+            weatherTab
+                .tabItem {
+                    Label("Weather", systemImage: "sun.max.fill")
+                }
+                .tag(0)
+
             NavigationStack {
+                TravelWeatherView(
+                    currentLocation: deviceCoord,
+                    currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
+                    places: places,
+                    pendingRoute: $pendingTravelRoute
+                )
+            }
+            .tabItem {
+                Label("Travel", systemImage: "car.fill")
+            }
+            .tag(1)
+        }
+        .tint(.blue)
+        .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
+        .task { await reload() }
+        .onChange(of: places.selectedID) { _, _ in
+            Task { await reload() }
+        }
+        .onChange(of: useHyperlocalPWS) { _, _ in Task { await reload() } }
+        .onChange(of: scenePhase) { _, phase in
+            // Coming back within two minutes doesn't refetch (Open-Meteo answers HTTP 429 when hit too often).
+            if phase == .active, Date().timeIntervalSince(lastReload) > 120 { Task { await reload() } }
+        }
+    }
+
+    private var weatherTab: some View {
+        NavigationStack {
             Group {
                 switch model.state {
                 case .loading:
@@ -162,37 +195,8 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { !unitsChosen }, set: { if !$0 { unitsChosen = true } })) {
                 UnitsWelcomeView()
             }
-            }
-            .tabItem {
-                Label("Weather", systemImage: "sun.max.fill")
-            }
-            .tag(0)
-            .tint(.white)
-
-            NavigationStack {
-                TravelWeatherView(
-                    currentLocation: deviceCoord,
-                    currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
-                    places: places,
-                    pendingRoute: $pendingTravelRoute
-                )
-            }
-            .tabItem {
-                Label("Travel", systemImage: "car.fill")
-            }
-            .tag(1)
         }
-        .tint(.blue)
-        .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
-        .task { await reload() }
-        .onChange(of: places.selectedID) { _, _ in
-            Task { await reload() }
-        }
-        .onChange(of: useHyperlocalPWS) { _, _ in Task { await reload() } }
-        .onChange(of: scenePhase) { _, phase in
-            // Coming back within two minutes doesn't refetch (Open-Meteo answers HTTP 429 when hit too often).
-            if phase == .active, Date().timeIntervalSince(lastReload) > 120 { Task { await reload() } }
-        }
+        .tint(.white)
     }
 
     private var firstPinnedTravelRoute: SavedTravelRoute? {
