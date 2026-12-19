@@ -230,8 +230,8 @@ fun TravelScreen(
                                 .background(Color.Black.copy(alpha = 0.24f))
                                 .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(999.dp))
                                 .clickable {
-                                    originPlace = SavedPlace(rt.originName, null, Coordinate(rt.originLat, rt.originLon))
-                                    destPlace = SavedPlace(rt.destName, null, Coordinate(rt.destLat, rt.destLon))
+                                    originPlace = SavedPlace(name = rt.originName, detail = null, coordinate = Coordinate(rt.originLat, rt.originLon))
+                                    destPlace = SavedPlace(name = rt.destName, detail = null, coordinate = Coordinate(rt.destLat, rt.destLon))
                                     loadRoute()
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
