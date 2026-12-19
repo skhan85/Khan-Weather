@@ -365,6 +365,10 @@ public struct Forecast: Equatable, Codable, Sendable {
         hours[0].windSpeed = c.windSpeed ?? hours[0].windSpeed
         hours[0].windDirection = c.windDirection ?? hours[0].windDirection
         hours[0].windGusts = c.windGusts ?? hours[0].windGusts
+        if let r = radar, r.isPrecipitating {
+            if r.isSnowing { hours[0].snowfall = max(hours[0].snowfall ?? 0, r.snowCmPerHour) }
+            if r.isRaining { hours[0].rain = max(hours[0].rain ?? 0, r.rainMmPerHour) }
+        }
         hours = alignDisplayedExtremes(hours, at: date, skipFirst: true)
         return Array(Self.withoutRoundingBlips(hours, keep: dayExtremeTimes(at: date)).prefix(count))
     }
