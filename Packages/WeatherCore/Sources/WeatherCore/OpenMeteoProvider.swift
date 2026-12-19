@@ -51,7 +51,7 @@ public struct OpenMeteoProvider: ForecastProvider {
     /// Fetches only Open-Meteo's primary `best_match` forecast so the UI can show it immediately
     /// while `blendOverlay` downloads and scores the multi-model ensemble in parallel.
     public func baseForecast(for coordinate: Coordinate) async throws -> Forecast {
-        let request = URLRequest(url: url(for: coordinate), timeoutInterval: 20)
+        let request = URLRequest(url: url(for: coordinate), timeoutInterval: 10)
         let (data, response) = try await loader(request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw ForecastError.httpStatus(http.statusCode)
