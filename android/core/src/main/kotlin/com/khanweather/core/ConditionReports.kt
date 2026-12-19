@@ -12,7 +12,7 @@ import java.util.UUID
 enum class ReportKind {
     clear, partlyCloudy, cloudy, fog,
     drizzle, rain, heavyRain, thunderstorm,
-    snow, rainAndSnow, freezingRain;
+    flurries, snow, rainAndSnow, freezingRain;
 
     fun label(isDay: Boolean = true): String = when (this) {
         clear -> if (isDay) "Sunny" else "Clear"
@@ -23,6 +23,7 @@ enum class ReportKind {
         rain -> "Raining"
         heavyRain -> "Pouring"
         thunderstorm -> "Thunder"
+        flurries -> "Flurries"
         snow -> "Snowing"
         rainAndSnow -> "Rain and snow"
         freezingRain -> "Freezing rain"
@@ -36,7 +37,7 @@ enum class ReportKind {
         drizzle -> WeatherCondition.drizzle
         rain, heavyRain, rainAndSnow -> WeatherCondition.rain
         thunderstorm -> WeatherCondition.thunderstorm
-        snow -> WeatherCondition.snow
+        flurries, snow -> WeatherCondition.snow
         freezingRain -> WeatherCondition.freezingRain
     }
 
@@ -49,6 +50,7 @@ enum class ReportKind {
         rain -> "Rain"
         heavyRain -> "Heavy rain"
         thunderstorm -> "Thunderstorm"
+        flurries -> "Flurries"
         snow -> "Snow"
         rainAndSnow -> "Rain and snow"
         freezingRain -> "Freezing rain"
@@ -63,6 +65,7 @@ enum class ReportKind {
         rain -> 0.4 to 0.0
         heavyRain -> 2.5 to 0.0
         thunderstorm -> 1.5 to 0.0
+        flurries -> 0.0 to 0.1
         snow -> 0.0 to 0.12
         rainAndSnow -> 0.15 to 0.15
         freezingRain -> 0.3 to 0.0

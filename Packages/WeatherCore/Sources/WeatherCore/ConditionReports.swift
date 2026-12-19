@@ -9,7 +9,7 @@ import FoundationNetworking
 public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case clear, partlyCloudy, cloudy, fog
     case drizzle, rain, heavyRain, thunderstorm
-    case snow, rainAndSnow, freezingRain
+    case flurries, snow, rainAndSnow, freezingRain
 
     public var id: String { rawValue }
 
@@ -24,6 +24,7 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .rain: return "Raining"
         case .heavyRain: return "Pouring"
         case .thunderstorm: return "Thunder"
+        case .flurries: return "Flurries"
         case .snow: return "Snowing"
         case .rainAndSnow: return "Rain and snow"
         case .freezingRain: return "Freezing rain"
@@ -39,7 +40,7 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .drizzle: return .drizzle
         case .rain, .heavyRain: return .rain
         case .thunderstorm: return .thunderstorm
-        case .snow: return .snow
+        case .flurries, .snow: return .snow
         case .rainAndSnow: return .rain
         case .freezingRain: return .freezingRain
         }
@@ -56,6 +57,7 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .rain: return "Rain"
         case .heavyRain: return "Heavy rain"
         case .thunderstorm: return "Thunderstorm"
+        case .flurries: return "Flurries"
         case .snow: return "Snow"
         case .rainAndSnow: return "Rain and snow"
         case .freezingRain: return "Freezing rain"
@@ -80,6 +82,7 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
         case .rain: return (0.4, 0)
         case .heavyRain: return (2.5, 0)
         case .thunderstorm: return (1.5, 0)
+        case .flurries: return (0, 0.1)
         case .snow: return (0, 0.12)
         case .rainAndSnow: return (0.15, 0.15)
         case .freezingRain: return (0.3, 0)
@@ -106,7 +109,7 @@ public enum ReportKind: String, Codable, CaseIterable, Sendable, Identifiable {
     /// The order the buttons appear in: dry first, then rain, then winter.
     public static let shown: [ReportKind] = [.clear, .partlyCloudy, .cloudy, .fog,
                                               .drizzle, .rain, .heavyRain, .thunderstorm,
-                                              .snow, .rainAndSnow, .freezingRain]
+                                              .flurries, .snow, .rainAndSnow, .freezingRain]
 }
 
 /// What the relay found when it looked again at a report that disagreed with the Now card

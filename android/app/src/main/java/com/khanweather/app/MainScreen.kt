@@ -527,7 +527,7 @@ fun ReportPicker(isDay: Boolean, current: ReportKind?, onDismiss: () -> Unit, on
                 style = style(13.sp, color = Color.White.copy(alpha = 0.8f)))
             val kinds = listOf(ReportKind.clear, ReportKind.partlyCloudy, ReportKind.cloudy, ReportKind.fog,
                 ReportKind.drizzle, ReportKind.rain, ReportKind.heavyRain, ReportKind.thunderstorm,
-                ReportKind.snow, ReportKind.rainAndSnow, ReportKind.freezingRain)
+                ReportKind.flurries, ReportKind.snow, ReportKind.rainAndSnow, ReportKind.freezingRain)
             for (row in kinds.chunked(3)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (k in row) {
