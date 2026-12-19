@@ -62,6 +62,7 @@ data class RainCountdown(
                     if (c.minutes <= startWithin) RainCountdown(Nowcast.Kind.rain, Phase.starting, now + c.minutes * 60.0, now, drizzleNow = true) else null
                 is Nowcast.Change.Stopping -> RainCountdown(nowcast.kind, Phase.ending, now + c.minutes * 60.0, now)
                 Nowcast.Change.Continuing -> RainCountdown(nowcast.kind, Phase.ongoing, null, now)
+                Nowcast.Change.Now -> null
             }
         }
     }
