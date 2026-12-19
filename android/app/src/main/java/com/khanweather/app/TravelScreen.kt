@@ -60,6 +60,8 @@ fun TravelScreen(
     var destPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var pickingFor by remember { mutableStateOf<String?>(null) } // "origin" | "dest"
     var selectedOffsetHours by remember { mutableIntStateOf(0) }
+    var customDepartEpoch by remember { mutableStateOf<Double?>(null) }
+    var showingDepartPicker by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<TravelWeatherReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -85,9 +87,11 @@ fun TravelScreen(
         scope.launch {
             loading = true
             errorMessage = null
-            val departEpoch = if (selectedOffsetHours > 0) {
-                System.currentTimeMillis() / 1000.0 + selectedOffsetHours * 3600.0
-            } else null
+            val departEpoch = when {
+                customDepartEpoch != null -> customDepartEpoch
+                selectedOffsetHours > 0 -> System.currentTimeMillis() / 1000.0 + selectedOffsetHours * 3600.0
+                else -> null
+            }
             val res = WeatherLoader.fetchTravel(
                 originLat = o.second.latitude,
                 originLon = o.second.longitude,
@@ -187,14 +191,19 @@ fun TravelScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         listOf(0, 1, 2, 3).forEach { offset ->
-                            val active = selectedOffsetHours == offset
+                            val active = customDepartEpoch == null && selectedOffsetHours == offset
                             Box(
                                 Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (active) Color.White else Color.White.copy(alpha = 0.14f))
                                     .clickable {
+                                        customDepartEpoch = null
                                         selectedOffsetHours = offset
                                         loadRoute()
                                     }
@@ -206,7 +215,18 @@ fun TravelScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (customDepartEpoch != null) Color.White else Color.White.copy(alpha = 0.14f))
+                                .clickable { showingDepartPicker = true }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                customDepartEpoch?.let { formatDepartShort(it) } ?: "Pick Time",
+                                style = style(12.sp, FontWeight.SemiBold, if (customDepartEpoch != null) Color.Black else Color.White),
+                            )
+                        }
                         if (effectiveOrigin != null && destPlace != null) {
                             IconButton(onClick = { loadRoute() }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Filled.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -480,6 +500,18 @@ fun TravelScreen(
         }
     }
 
+    if (showingDepartPicker) {
+        DepartTimePickerDialog(
+            initialEpoch = customDepartEpoch ?: (System.currentTimeMillis() / 1000.0 + 3600.0),
+            onDismiss = { showingDepartPicker = false },
+            onApply = { picked ->
+                customDepartEpoch = picked
+                showingDepartPicker = false
+                loadRoute()
+            },
+        )
+    }
+
     if (pickingFor != null) {
         TravelPlacePickerDialog(
             title = if (pickingFor == "origin") "Choose Origin" else "Choose Destination",
@@ -629,6 +661,53 @@ private fun TravelPlacePickerDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun DepartTimePickerDialog(
+    initialEpoch: Double,
+    onDismiss: () -> Unit,
+    onApply: (Double) -> Unit,
+) {
+    val now = remember { System.currentTimeMillis() / 1000.0 }
+    val maxEpoch = now + 7 * 86400.0
+    var chosen by remember { mutableDoubleStateOf(initialEpoch.coerceIn(now, maxEpoch)) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Departure Time") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(formatDepartFull(chosen), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { chosen = (chosen - 3600).coerceIn(now, maxEpoch) }) { Text("-1h") }
+                    OutlinedButton(onClick = { chosen = (chosen + 3600).coerceIn(now, maxEpoch) }) { Text("+1h") }
+                    OutlinedButton(onClick = { chosen = (chosen + 86400).coerceIn(now, maxEpoch) }) { Text("+1d") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { chosen = (now + 6 * 3600).coerceIn(now, maxEpoch) }) { Text("+6h") }
+                    TextButton(onClick = { chosen = (now + 12 * 3600).coerceIn(now, maxEpoch) }) { Text("+12h") }
+                    TextButton(onClick = { chosen = (now + 24 * 3600).coerceIn(now, maxEpoch) }) { Text("+24h") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(chosen) }) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+private fun formatDepartShort(epoch: Double): String {
+    val fmt = SimpleDateFormat("EEE h:mm a", Locale.getDefault())
+    return fmt.format(Date((epoch * 1000).toLong()))
+}
+
+private fun formatDepartFull(epoch: Double): String {
+    val fmt = SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault())
+    return fmt.format(Date((epoch * 1000).toLong()))
 }
 
 private fun hazardColor(level: String): Color = when (level.lowercase()) {

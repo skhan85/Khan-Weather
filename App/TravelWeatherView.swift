@@ -12,6 +12,8 @@ struct TravelWeatherView: View {
     @State private var destPlace: SavedPlace?
     @State private var pickingFor: RouteEndpoint?
     @State private var selectedOffsetHours: Int = 0
+    @State private var customDepartDate: Date?
+    @State private var showingDepartPicker = false
     @State private var report: TravelWeatherReport?
     @State private var loading = false
     @State private var errorMessage: String?
@@ -98,6 +100,16 @@ struct TravelWeatherView: View {
                 gpsLocation = fresh
             }
         }
+        .sheet(isPresented: $showingDepartPicker) {
+            DepartTimePickerSheet(
+                initialDate: customDepartDate ?? Date().addingTimeInterval(3600),
+                onApply: { picked in
+                    customDepartDate = picked
+                    showingDepartPicker = false
+                    Task { await loadRoute() }
+                }
+            )
+        }
         .sheet(item: $pickingFor) { endpoint in
             TravelPlacePickerSheet(
                 title: endpoint.title,
@@ -172,36 +184,57 @@ struct TravelWeatherView: View {
                 .disabled(destPlace == nil)
             }
 
-            HStack(spacing: 8) {
-                ForEach([0, 1, 2, 3], id: \.self) { offset in
-                    let active = selectedOffsetHours == offset
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([0, 1, 2, 3], id: \.self) { offset in
+                        let active = customDepartDate == nil && selectedOffsetHours == offset
+                        Button {
+                            customDepartDate = nil
+                            selectedOffsetHours = offset
+                            Task { await loadRoute() }
+                        } label: {
+                            Text(offset == 0 ? "Leave Now" : "+\(offset)h")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(active ? .black : .white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(active ? Color.white : .white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     Button {
-                        selectedOffsetHours = offset
-                        Task { await loadRoute() }
+                        showingDepartPicker = true
                     } label: {
-                        Text(offset == 0 ? "Leave Now" : "+\(offset)h")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(active ? .black : .white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(active ? Color.white : .white.opacity(0.14), in: Capsule())
+                        HStack(spacing: 5) {
+                            Image(systemName: "calendar.badge.clock")
+                                .font(.caption2)
+                            Text(customDepartDate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Pick Time")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(customDepartDate != nil ? .black : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(customDepartDate != nil ? Color.white : .white.opacity(0.14), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                }
-                Spacer(minLength: 4)
-                if effectiveOrigin != nil && destPlace != nil {
-                    Button {
-                        Task { await loadRoute() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(.white.opacity(0.14), in: Circle())
+
+                    if effectiveOrigin != nil && destPlace != nil {
+                        Button {
+                            Task { await loadRoute() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -523,9 +556,13 @@ struct TravelWeatherView: View {
         loading = true
         errorMessage = nil
         defer { loading = false }
-        let departEpoch = selectedOffsetHours > 0
-            ? Date().timeIntervalSince1970 + Double(selectedOffsetHours * 3600)
-            : nil
+        let departEpoch: Double? = if let custom = customDepartDate {
+            custom.timeIntervalSince1970
+        } else if selectedOffsetHours > 0 {
+            Date().timeIntervalSince1970 + Double(selectedOffsetHours * 3600)
+        } else {
+            nil
+        }
         do {
             let loaded = try await client.fetch(
                 originLat: o.coord.latitude,
@@ -646,6 +683,47 @@ struct TravelWeatherView: View {
             return "\(Int((km / 1.609344).rounded())) mi"
         }
         return "\(Int(km.rounded())) km"
+    }
+}
+
+private struct DepartTimePickerSheet: View {
+    let initialDate: Date
+    let onApply: (Date) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+
+    init(initialDate: Date, onApply: @escaping (Date) -> Void) {
+        self.initialDate = initialDate
+        self.onApply = onApply
+        self._date = State(initialValue: initialDate)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                DatePicker(
+                    "Departure",
+                    selection: $date,
+                    in: Date()...Date().addingTimeInterval(7 * 86400),
+                    displayedComponents: [.date, .hourAndMinute]
+                )
+                .datePickerStyle(.graphical)
+                .padding(.horizontal)
+                Spacer()
+            }
+            .navigationTitle("Departure Time")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") { onApply(date) }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
     }
 }
 
