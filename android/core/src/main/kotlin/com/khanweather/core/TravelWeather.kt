@@ -12,6 +12,7 @@ data class TravelWeatherReport(
     val summary: Summary,
     val polyline: List<List<Double>> = emptyList(),
     val waypoints: List<Waypoint> = emptyList(),
+    val alternatives: List<AlternativeRoute> = emptyList(),
     val incidents: List<Incident> = emptyList(),
     val weather_alerts: List<WeatherAlert> = emptyList(),
     val depart_options: List<DepartOption> = emptyList(),
@@ -32,6 +33,7 @@ data class TravelWeatherReport(
         val time_epoch: Double? = null,
         val temperature_c: Double? = null,
         val feels_like_c: Double? = null,
+        val dew_point_c: Double? = null,
         val precip_mm: Double? = null,
         val precip_prob: Double? = null,
         val snow_cm: Double? = null,
@@ -65,6 +67,7 @@ data class TravelWeatherReport(
         val lon: Double,
         val distance_km: Double,
         val eta_epoch: Double,
+        val elevation_m: Int? = null,
         val weather: WaypointWeather? = null,
         val station_obs: StationObs? = null,
         val hazard_level: String = "clear",
@@ -88,6 +91,19 @@ data class TravelWeatherReport(
         val duration_s: Int,
         val hazard_level: String,
         val hazard_tags: List<String> = emptyList(),
+    )
+
+    @Serializable
+    data class AlternativeRoute(
+        val index: Int,
+        val label: String,
+        val distance_km: Double,
+        val duration_s: Int,
+        val traffic_delay_s: Int,
+        val worst_hazard_level: String,
+        val headline: String,
+        val polyline: List<List<Double>> = emptyList(),
+        val waypoints: List<Waypoint> = emptyList(),
     )
 }
 

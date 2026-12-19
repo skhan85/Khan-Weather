@@ -1,9 +1,14 @@
 package com.khanweather.app
 
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
+import androidx.core.app.NotificationCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,6 +99,10 @@ fun TravelScreen(
     var customDepartEpoch by remember { mutableStateOf<Double?>(null) }
     var showingDepartPicker by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<TravelWeatherReport?>(null) }
+    var returnReport by remember { mutableStateOf<TravelWeatherReport?>(null) }
+    var selectedAltIndex by remember { mutableIntStateOf(0) }
+    var roundTrip by remember { mutableStateOf(false) }
+    var returnDelayHours by remember { mutableIntStateOf(4) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var mapColorByTraffic by remember { mutableStateOf(false) }
@@ -166,10 +175,26 @@ fun TravelScreen(
                 }
             } else {
                 report = res
+                selectedAltIndex = 0
                 scrubFraction = 0f
                 if (viaPlace == null && selectedOffsetHours == 0 && customDepartEpoch == null) {
                     saveCachedTravelReport(res, id)
                 }
+                val isPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
+                if (isPinned && (TravelFormatting.hazardRank(res.summary.worst_hazard_level) >= 2 || res.summary.traffic_delay_s >= 600)) {
+                    maybeNotifyCommute(context, o.first, d.name, res)
+                }
+                returnReport = if (roundTrip) {
+                    val retDepart = (departEpoch ?: (System.currentTimeMillis() / 1000.0)) + returnDelayHours * 3600.0
+                    WeatherLoader.fetchTravel(
+                        originLat = d.coordinate.latitude,
+                        originLon = d.coordinate.longitude,
+                        destLat = o.second.latitude,
+                        destLon = o.second.longitude,
+                        departEpoch = retDepart,
+                        compare = false,
+                    )
+                } else null
                 val id = SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude)
                 val wasPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
                 val entry = SavedTravelRoute(
@@ -335,6 +360,21 @@ fun TravelScreen(
                                 Text("+ Stop", style = style(12.sp, FontWeight.SemiBold))
                             }
                         }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (roundTrip) Color.White else Color.White.copy(alpha = 0.14f))
+                                .clickable {
+                                    roundTrip = !roundTrip
+                                    loadRoute()
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                "Round Trip",
+                                style = style(12.sp, FontWeight.SemiBold, if (roundTrip) Color.Black else Color.White),
+                            )
+                        }
                         if (effectiveOrigin != null && destPlace != null) {
                             IconButton(onClick = { loadRoute() }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Filled.Refresh, "Refresh", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -405,6 +445,14 @@ fun TravelScreen(
         } else if (report != null) {
             val r = report!!
             val s = r.summary
+            val activeAlt = r.alternatives.getOrNull(selectedAltIndex)
+            val activeDur = activeAlt?.duration_s ?: s.duration_s
+            val activeDelay = activeAlt?.traffic_delay_s ?: s.traffic_delay_s
+            val activeDist = activeAlt?.distance_km ?: s.distance_km
+            val activeHazard = activeAlt?.worst_hazard_level ?: s.worst_hazard_level
+            val activeHeadline = activeAlt?.headline ?: s.headline
+            val activePoly = activeAlt?.polyline?.takeIf { it.size >= 2 } ?: r.polyline
+            val activeWps = activeAlt?.waypoints?.takeIf { it.isNotEmpty() } ?: r.waypoints
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
@@ -412,8 +460,8 @@ fun TravelScreen(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(TravelFormatting.durationText(s.duration_s), style = style(26.sp, FontWeight.Bold))
-                            TravelFormatting.delayText(s.traffic_delay_s)?.let { delay ->
+                            Text(TravelFormatting.durationText(activeDur), style = style(26.sp, FontWeight.Bold))
+                            TravelFormatting.delayText(activeDelay)?.let { delay ->
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(999.dp))
@@ -424,7 +472,7 @@ fun TravelScreen(
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            Text(formatDist(s.distance_km), style = style(14.sp, color = White82))
+                            Text(formatDist(activeDist), style = style(14.sp, color = White82))
                             val activeId = effectiveOrigin?.let { o ->
                                 destPlace?.let { d -> SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude) }
                             }
@@ -493,11 +541,42 @@ fun TravelScreen(
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(s.worst_hazard_level)))
-                            Text(s.headline, style = style(14.sp, FontWeight.Medium))
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(activeHazard)))
+                            Text(activeHeadline, style = style(14.sp, FontWeight.Medium))
                         }
                         r.provider?.let {
                             Text("Routing: $it · Incidents: HERE · Towns: GeoNames", style = style(11.sp, color = White82))
+                        }
+                    }
+                }
+            }
+
+            if (r.alternatives.size > 1) {
+                item {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        r.alternatives.forEach { alt ->
+                            val sel = alt.index == selectedAltIndex
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = if (sel) 0.36f else 0.22f))
+                                    .border(1.dp, Color.White.copy(alpha = if (sel) 0.75f else 0.14f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedAltIndex = alt.index
+                                        scrubFraction = 0f
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(hazardColor(alt.worst_hazard_level)))
+                                    Text(alt.label, style = style(12.sp, FontWeight.Bold), maxLines = 1)
+                                }
+                                Text("${TravelFormatting.durationText(alt.duration_s)} · ${formatDist(alt.distance_km)}", style = style(11.sp, color = White82))
+                            }
                         }
                     }
                 }
@@ -561,10 +640,10 @@ fun TravelScreen(
                 }
             }
 
-            if (r.polyline.size >= 2) {
+            if (activePoly.size >= 2) {
                 item {
                     RoutePolylineCard(
-                        report = r,
+                        report = r.copy(polyline = activePoly, waypoints = activeWps),
                         colorByTraffic = mapColorByTraffic,
                         followLive = followLive,
                         liveLocation = gpsLocation,
@@ -579,10 +658,10 @@ fun TravelScreen(
                         shape = RoundedCornerShape(16.dp),
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            val distKm = r.summary.distance_km * scrubFraction
-                            val startEpoch = r.waypoints.firstOrNull()?.eta_epoch ?: (System.currentTimeMillis() / 1000.0)
-                            val eta = startEpoch + r.summary.duration_s * scrubFraction
-                            val wp = r.waypoints.minByOrNull { kotlin.math.abs(it.distance_km - distKm) }
+                            val distKm = activeDist * scrubFraction
+                            val startEpoch = activeWps.firstOrNull()?.eta_epoch ?: (System.currentTimeMillis() / 1000.0)
+                            val eta = startEpoch + activeDur * scrubFraction
+                            val wp = activeWps.minByOrNull { kotlin.math.abs(it.distance_km - distKm) }
                             val tempStr = wp?.weather?.temperature_c?.let { " · ${formatTemp(it)}" } ?: ""
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Preview Drive", style = style(12.sp, FontWeight.SemiBold, White82))
@@ -593,6 +672,43 @@ fun TravelScreen(
                                 onValueChange = { scrubFraction = it },
                                 valueRange = 0f..1f,
                             )
+                        }
+                    }
+                }
+            }
+
+            if (roundTrip && returnReport != null) {
+                val ret = returnReport!!
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Return Drive (+${returnDelayHours}h)", style = style(14.sp, FontWeight.SemiBold))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(2, 4, 6, 8).forEach { h ->
+                                        val act = returnDelayHours == h
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (act) Color.White else Color.White.copy(alpha = 0.14f))
+                                                .clickable {
+                                                    returnDelayHours = h
+                                                    loadRoute()
+                                                }
+                                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                        ) {
+                                            Text("+${h}h", style = style(11.sp, FontWeight.SemiBold, if (act) Color.Black else Color.White))
+                                        }
+                                    }
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(9.dp).clip(CircleShape).background(hazardColor(ret.summary.worst_hazard_level)))
+                                Text("${TravelFormatting.durationText(ret.summary.duration_s)} · ${ret.summary.headline}", style = style(12.sp))
+                            }
                         }
                     }
                 }
@@ -648,7 +764,7 @@ fun TravelScreen(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Route Forecast", style = style(15.sp, FontWeight.SemiBold))
-                        r.waypoints.forEach { wp ->
+                        activeWps.forEach { wp ->
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Top,
@@ -671,6 +787,7 @@ fun TravelScreen(
                                         wp.weather?.temperature_c?.let { add(formatTemp(it)) }
                                         wp.weather?.wind_gusts_kmh?.takeIf { it >= 25 }?.let { add("Gusts ${formatWind(it)}") }
                                         wp.weather?.precip_mm?.takeIf { it >= 0.2 }?.let { add(String.format(Locale.US, "%.1f mm", it)) }
+                                        wp.elevation_m?.takeIf { it >= 500 }?.let { add("$it m") }
                                     }.joinToString(" · ")
                                     Text(details, style = style(12.sp, color = White82))
                                     wp.station_obs?.let { obs ->
@@ -989,6 +1106,27 @@ private fun formatDepartShort(epoch: Double): String {
 private fun formatDepartFull(epoch: Double): String {
     val fmt = SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault())
     return fmt.format(Date((epoch * 1000).toLong()))
+}
+
+private fun maybeNotifyCommute(context: Context, origin: String, dest: String, report: TravelWeatherReport) {
+    val now = System.currentTimeMillis() / 1000.0
+    val last = Prefs.prefs.getLong("lastCommuteAlertEpoch", 0L).toDouble()
+    if (now - last < 3 * 3600) return
+    Prefs.prefs.edit().putLong("lastCommuteAlertEpoch", now.toLong()).apply()
+    runCatching {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val chId = "travel_commute_alerts"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(chId) == null) {
+            nm.createNotificationChannel(NotificationChannel(chId, "Travel Alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val notif = NotificationCompat.Builder(context, chId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Travel Alert: $origin → $dest")
+            .setContentText("${TravelFormatting.durationText(report.summary.duration_s)} · ${report.summary.headline}")
+            .setAutoCancel(true)
+            .build()
+        nm.notify(9401, notif)
+    }
 }
 
 private fun hazardColor(level: String): Color = when (level.lowercase()) {

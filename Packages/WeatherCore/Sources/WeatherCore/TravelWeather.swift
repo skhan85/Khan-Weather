@@ -18,6 +18,7 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
         public let time_epoch: Double?
         public let temperature_c: Double?
         public let feels_like_c: Double?
+        public let dew_point_c: Double?
         public let precip_mm: Double?
         public let precip_prob: Double?
         public let snow_cm: Double?
@@ -49,6 +50,7 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
         public let lon: Double
         public let distance_km: Double
         public let eta_epoch: Double
+        public let elevation_m: Int?
         public let weather: WaypointWeather?
         public let station_obs: StationObs?
         public let hazard_level: String
@@ -75,11 +77,25 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
         public var id: Int { offset_hours }
     }
 
+    public struct AlternativeRoute: Codable, Equatable, Sendable, Identifiable {
+        public let index: Int
+        public let label: String
+        public let distance_km: Double
+        public let duration_s: Int
+        public let traffic_delay_s: Int
+        public let worst_hazard_level: String
+        public let headline: String
+        public let polyline: [[Double]]
+        public let waypoints: [Waypoint]
+        public var id: Int { index }
+    }
+
     public let generated: Double?
     public let provider: String?
     public let summary: Summary
     public let polyline: [[Double]]
     public let waypoints: [Waypoint]
+    public let alternatives: [AlternativeRoute]?
     public let incidents: [Incident]
     public let weather_alerts: [WeatherAlert]?
     public let depart_options: [DepartOption]

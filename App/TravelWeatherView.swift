@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import SwiftUI
+import UserNotifications
 import WeatherCore
 
 @MainActor
@@ -60,6 +61,10 @@ struct TravelWeatherView: View {
     @State private var customDepartDate: Date?
     @State private var showingDepartPicker = false
     @State private var report: TravelWeatherReport?
+    @State private var returnReport: TravelWeatherReport?
+    @State private var selectedAltIndex: Int = 0
+    @State private var roundTrip = false
+    @State private var returnDelayHours: Int = 4
     @State private var loading = false
     @State private var errorMessage: String?
     @State private var mapPosition: MapCameraPosition = .automatic
@@ -125,18 +130,24 @@ struct TravelWeatherView: View {
                     .foregroundStyle(.white)
                 } else if let report {
                     summaryCard(report)
+                    if let alts = report.alternatives, alts.count > 1 {
+                        alternativesStrip(alts)
+                    }
                     if !report.depart_options.isEmpty {
                         departOptionsStrip(report.depart_options)
                     }
                     routeMapCard(report)
                     previewScrubberCard(report)
+                    if roundTrip, let ret = returnReport {
+                        returnTripCard(ret)
+                    }
                     if let alerts = report.weather_alerts, !alerts.isEmpty {
                         weatherAlertsCard(alerts)
                     }
                     if !report.incidents.isEmpty {
                         incidentsCard(report.incidents)
                     }
-                    waypointsCard(report.waypoints)
+                    waypointsCard(activeWaypoints(report))
                 } else {
                     ContentUnavailableView {
                         Label("Plan a drive", systemImage: "car.fill")
@@ -371,6 +382,25 @@ struct TravelWeatherView: View {
                         .buttonStyle(.plain)
                     }
 
+                    Button {
+                        roundTrip.toggle()
+                        Task { await loadRoute() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.caption2)
+                            Text("Round Trip")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(roundTrip ? .black : .white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(roundTrip ? Color.white : .white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
                     if effectiveOrigin != nil && destPlace != nil {
                         Button {
                             Task { await loadRoute() }
@@ -443,16 +473,111 @@ struct TravelWeatherView: View {
         }
     }
 
+    private func activeAlt(_ r: TravelWeatherReport) -> TravelWeatherReport.AlternativeRoute? {
+        guard let alts = r.alternatives, selectedAltIndex < alts.count else { return nil }
+        return alts[selectedAltIndex]
+    }
+
+    private func activePolyline(_ r: TravelWeatherReport) -> [[Double]] {
+        activeAlt(r)?.polyline ?? r.polyline
+    }
+
+    private func activeWaypoints(_ r: TravelWeatherReport) -> [TravelWeatherReport.Waypoint] {
+        activeAlt(r)?.waypoints ?? r.waypoints
+    }
+
+    private func alternativesStrip(_ alts: [TravelWeatherReport.AlternativeRoute]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(alts) { alt in
+                    let isSel = alt.index == selectedAltIndex
+                    Button {
+                        selectedAltIndex = alt.index
+                        scrubFraction = 0
+                        fitMapToRoute(alt.polyline)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(hazardColor(alt.worst_hazard_level))
+                                    .frame(width: 8, height: 8)
+                                Text(alt.label)
+                                    .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                            }
+                            Text("\(TravelFormatting.durationText(alt.duration_s)) · \(distanceString(alt.distance_km))")
+                                .font(.caption2.weight(.semibold))
+                                .opacity(0.9)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            Color.black.opacity(isSel ? 0.36 : 0.22),
+                            in: RoundedRectangle(cornerRadius: 12)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(isSel ? .white.opacity(0.75) : .white.opacity(0.14), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func returnTripCard(_ ret: TravelWeatherReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Return Drive (+\(returnDelayHours)h)", systemImage: "arrow.uturn.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                ForEach([2, 4, 6, 8], id: \.self) { h in
+                    Button {
+                        returnDelayHours = h
+                        Task { await loadRoute() }
+                    } label: {
+                        Text("+\(h)h")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(returnDelayHours == h ? .black : .white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(returnDelayHours == h ? Color.white : .white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(hazardColor(ret.summary.worst_hazard_level))
+                    .frame(width: 9, height: 9)
+                Text("\(TravelFormatting.durationText(ret.summary.duration_s)) · \(ret.summary.headline)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+        .padding(14)
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
     private func summaryCard(_ r: TravelWeatherReport) -> some View {
-        let s = r.summary
+        let alt = activeAlt(r)
+        let durS = alt?.duration_s ?? r.summary.duration_s
+        let delayS = alt?.traffic_delay_s ?? r.summary.traffic_delay_s
+        let distKm = alt?.distance_km ?? r.summary.distance_km
+        let worstLvl = alt?.worst_hazard_level ?? r.summary.worst_hazard_level
+        let headline = alt?.headline ?? r.summary.headline
         let currentRouteId = activeRouteId()
         let isPinned = currentRouteId.flatMap { id in savedRoutes.first(where: { $0.id == id })?.pinned } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(TravelFormatting.durationText(s.duration_s))
+                Text(TravelFormatting.durationText(durS))
                     .font(.title.bold())
                     .foregroundStyle(.white)
-                if let delay = TravelFormatting.delayText(s.traffic_delay_s) {
+                if let delay = TravelFormatting.delayText(delayS) {
                     Text(delay)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.black)
@@ -461,7 +586,7 @@ struct TravelWeatherView: View {
                         .background(Color.orange, in: Capsule())
                 }
                 Spacer()
-                Text(distanceString(s.distance_km))
+                Text(distanceString(distKm))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white.opacity(0.82))
                 if let id = currentRouteId {
@@ -509,9 +634,9 @@ struct TravelWeatherView: View {
 
             HStack(spacing: 8) {
                 Circle()
-                    .fill(hazardColor(s.worst_hazard_level))
+                    .fill(hazardColor(worstLvl))
                     .frame(width: 10, height: 10)
-                Text(s.headline)
+                Text(headline)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
             }
@@ -592,13 +717,17 @@ struct TravelWeatherView: View {
     }
 
     private func routeMapCard(_ r: TravelWeatherReport) -> some View {
-        let coords = r.polyline.compactMap { pair -> CLLocationCoordinate2D? in
+        let poly = activePolyline(r)
+        let wps = activeWaypoints(r)
+        let coords = poly.compactMap { pair -> CLLocationCoordinate2D? in
             guard pair.count >= 2 else { return nil }
             return CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1])
         }
+        let worstLvl = activeAlt(r)?.worst_hazard_level ?? r.summary.worst_hazard_level
+        let delayS = activeAlt(r)?.traffic_delay_s ?? r.summary.traffic_delay_s
         let lineColor: Color = mapColorByTraffic
-            ? (r.summary.traffic_delay_s >= 600 ? .red : (r.summary.traffic_delay_s >= 180 ? .orange : .green))
-            : hazardColor(r.summary.worst_hazard_level)
+            ? (delayS >= 600 ? .red : (delayS >= 180 ? .orange : .green))
+            : hazardColor(worstLvl)
 
         return ZStack(alignment: .topTrailing) {
             Map(position: $mapPosition) {
@@ -607,7 +736,7 @@ struct TravelWeatherView: View {
                     MapPolyline(coordinates: coords)
                         .stroke(lineColor, lineWidth: 5)
                 }
-                ForEach(r.waypoints) { wp in
+                ForEach(wps) { wp in
                     Marker(wp.name, coordinate: CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lon))
                         .tint(hazardColor(wp.hazard_level))
                 }
@@ -870,6 +999,9 @@ struct TravelWeatherView: View {
                             if let p = wp.weather?.precip_mm, p >= 0.2 {
                                 Text(String(format: "%.1f mm", p))
                             }
+                            if let elev = wp.elevation_m, elev >= 500 {
+                                Text("\(elev) m")
+                            }
                         }
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.75))
@@ -924,11 +1056,26 @@ struct TravelWeatherView: View {
                 compare: true
             )
             report = loaded
+            selectedAltIndex = 0
             scrubFraction = 0
             fitMapToRoute(loaded.polyline)
             rememberRoute(originName: o.name, originCoord: o.coord, destName: d.name, destCoord: d.coordinate)
             if viaPlace == nil, selectedOffsetHours == 0, customDepartDate == nil, let id = activeRouteId() {
                 Self.saveCachedReport(loaded, id: id)
+            }
+            Self.notifyIfCommuteHazard(origin: o.name, dest: d.name, report: loaded, isPinned: savedRoutes.first(where: { $0.id == activeRouteId() })?.pinned == true)
+            if roundTrip {
+                let retDepart = (departEpoch ?? Date().timeIntervalSince1970) + Double(returnDelayHours * 3600)
+                returnReport = try? await client.fetch(
+                    originLat: d.coordinate.latitude,
+                    originLon: d.coordinate.longitude,
+                    destLat: o.coord.latitude,
+                    destLon: o.coord.longitude,
+                    departEpoch: retDepart,
+                    compare: false
+                )
+            } else {
+                returnReport = nil
             }
         } catch {
             if report == nil {
@@ -1026,6 +1173,23 @@ struct TravelWeatherView: View {
     private func removeRoute(_ id: String) {
         savedRoutes.removeAll { $0.id == id }
         Self.saveRoutes(savedRoutes)
+    }
+
+    private static func notifyIfCommuteHazard(origin: String, dest: String, report: TravelWeatherReport, isPinned: Bool) {
+        guard isPinned else { return }
+        let hazard = TravelFormatting.hazardRank(report.summary.worst_hazard_level) >= 2
+        let delay = report.summary.traffic_delay_s >= 600
+        guard hazard || delay else { return }
+        let key = "lastCommuteAlertEpoch"
+        let now = Date().timeIntervalSince1970
+        if now - UserDefaults.standard.double(forKey: key) < 3 * 3600 { return }
+        UserDefaults.standard.set(now, forKey: key)
+        let content = UNMutableNotificationContent()
+        content.title = "Travel Alert: \(origin) → \(dest)"
+        content.body = "\(TravelFormatting.durationText(report.summary.duration_s)) · \(report.summary.headline)"
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "commute-alert-\(Int(now))", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
     }
 
     private static func loadRoutes() -> [SavedTravelRoute] {
