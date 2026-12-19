@@ -1,6 +1,49 @@
+import CoreLocation
 import MapKit
 import SwiftUI
 import WeatherCore
+
+@MainActor
+private final class TravelLiveTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published var location: CLLocationCoordinate2D?
+    @Published var heading: Double = 0
+    @Published var isTracking = false
+
+    private let manager = CLLocationManager()
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.distanceFilter = 20
+    }
+
+    func start() {
+        let status = manager.authorizationStatus
+        if status == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+        }
+        isTracking = true
+        manager.startUpdatingLocation()
+        if let loc = manager.location {
+            location = loc.coordinate
+            if loc.course >= 0 { heading = loc.course }
+        }
+    }
+
+    func stop() {
+        isTracking = false
+        manager.stopUpdatingLocation()
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let loc = locations.last else { return }
+        Task { @MainActor in
+            self.location = loc.coordinate
+            if loc.course >= 0 { self.heading = loc.course }
+        }
+    }
+}
 
 struct TravelWeatherView: View {
     let currentLocation: Coordinate?
@@ -19,6 +62,8 @@ struct TravelWeatherView: View {
     @State private var errorMessage: String?
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var mapColorByTraffic = false
+    @State private var followLive = false
+    @StateObject private var liveTracker = TravelLiveTracker()
     @State private var savedRoutes: [SavedTravelRoute] = Self.loadRoutes()
 
     @AppStorage(UnitSettings.temperatureKey) private var tempUnit = TemperatureUnit.celsius.rawValue
@@ -98,6 +143,23 @@ struct TravelWeatherView: View {
         .task {
             if let fresh = await LocationManager().currentCoordinate() {
                 gpsLocation = fresh
+            }
+        }
+        .onDisappear {
+            liveTracker.stop()
+            followLive = false
+        }
+        .onChange(of: liveTracker.location?.latitude) { _, _ in
+            guard followLive, let loc = liveTracker.location else { return }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                mapPosition = .camera(
+                    MapCamera(
+                        centerCoordinate: loc,
+                        distance: 3500,
+                        heading: liveTracker.heading,
+                        pitch: 45
+                    )
+                )
             }
         }
         .sheet(isPresented: $showingDepartPicker) {
@@ -400,6 +462,7 @@ struct TravelWeatherView: View {
 
         return ZStack(alignment: .topTrailing) {
             Map(position: $mapPosition) {
+                UserAnnotation()
                 if coords.count >= 2 {
                     MapPolyline(coordinates: coords)
                         .stroke(lineColor, lineWidth: 5)
@@ -415,20 +478,57 @@ struct TravelWeatherView: View {
                     }
                 }
             }
-            .frame(height: 230)
+            .frame(height: followLive ? 320 : 230)
             .clipShape(RoundedRectangle(cornerRadius: 16))
+            .animation(.easeInOut(duration: 0.25), value: followLive)
 
-            Button {
-                mapColorByTraffic.toggle()
-            } label: {
-                Text(mapColorByTraffic ? "Traffic" : "Weather")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
+            HStack(spacing: 6) {
+                Button {
+                    followLive.toggle()
+                    if followLive {
+                        liveTracker.start()
+                        if let loc = liveTracker.location ?? (gpsLocation.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }) {
+                            withAnimation(.easeInOut(duration: 0.5)) {
+                                mapPosition = .camera(
+                                    MapCamera(
+                                        centerCoordinate: loc,
+                                        distance: 3500,
+                                        heading: liveTracker.heading,
+                                        pitch: 45
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        liveTracker.stop()
+                        fitMapToRoute(r.polyline)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: followLive ? "location.fill" : "location")
+                            .font(.caption2)
+                        Text(followLive ? "Following" : "Follow")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(followLive ? .black : .white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(.black.opacity(0.65), in: Capsule())
+                    .background(followLive ? Color.white : .black.opacity(0.65), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    mapColorByTraffic.toggle()
+                } label: {
+                    Text(mapColorByTraffic ? "Traffic" : "Weather")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.65), in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             .padding(10)
         }
     }

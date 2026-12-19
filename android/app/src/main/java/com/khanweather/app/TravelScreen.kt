@@ -1,5 +1,7 @@
 package com.khanweather.app
 
+import android.annotation.SuppressLint
+import android.os.Looper
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +30,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.khanweather.core.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,7 +73,25 @@ fun TravelScreen(
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var mapColorByTraffic by remember { mutableStateOf(false) }
+    var followLive by remember { mutableStateOf(false) }
     var savedRoutes by remember { mutableStateOf(loadSavedRoutes()) }
+
+    @SuppressLint("MissingPermission")
+    DisposableEffect(followLive) {
+        if (!followLive) return@DisposableEffect onDispose {}
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 4000L)
+            .setMinUpdateDistanceMeters(20f)
+            .build()
+        val cb = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                gpsLocation = Coordinate(loc.latitude, loc.longitude)
+            }
+        }
+        runCatching { client.requestLocationUpdates(req, cb, Looper.getMainLooper()) }
+        onDispose { runCatching { client.removeLocationUpdates(cb) } }
+    }
 
     LaunchedEffect(Unit) {
         LocationHelper.current(context)?.let { gpsLocation = it }
@@ -388,7 +413,14 @@ fun TravelScreen(
 
             if (r.polyline.size >= 2) {
                 item {
-                    RoutePolylineCard(r, mapColorByTraffic) { mapColorByTraffic = !mapColorByTraffic }
+                    RoutePolylineCard(
+                        report = r,
+                        colorByTraffic = mapColorByTraffic,
+                        followLive = followLive,
+                        liveLocation = gpsLocation,
+                        onToggleFollow = { followLive = !followLive },
+                        onToggleMode = { mapColorByTraffic = !mapColorByTraffic },
+                    )
                 }
             }
 
@@ -530,6 +562,9 @@ fun TravelScreen(
 private fun RoutePolylineCard(
     report: TravelWeatherReport,
     colorByTraffic: Boolean,
+    followLive: Boolean,
+    liveLocation: Coordinate?,
+    onToggleFollow: () -> Unit,
     onToggleMode: () -> Unit,
 ) {
     val lineColor = if (colorByTraffic) {
@@ -548,22 +583,45 @@ private fun RoutePolylineCard(
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Corridor Overview", style = style(12.sp, FontWeight.SemiBold, White82))
-                Text(
-                    if (colorByTraffic) "Traffic" else "Weather",
-                    style = style(11.sp, FontWeight.SemiBold),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clickable { onToggleMode() }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (followLive) "Following" else "Follow",
+                        style = style(11.sp, FontWeight.SemiBold, if (followLive) Color.Black else Color.White),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (followLive) Color.White else Color.White.copy(alpha = 0.16f))
+                            .clickable { onToggleFollow() }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        if (colorByTraffic) "Traffic" else "Weather",
+                        style = style(11.sp, FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable { onToggleMode() }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
-            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(if (followLive) 210.dp else 150.dp)) {
                 val lats = report.polyline.mapNotNull { it.getOrNull(0) }
                 val lons = report.polyline.mapNotNull { it.getOrNull(1) }
                 if (lats.isEmpty() || lons.isEmpty()) return@Canvas
-                val minLat = lats.min(); val maxLat = lats.max()
-                val minLon = lons.min(); val maxLon = lons.max()
+                val minLat: Double
+                val maxLat: Double
+                val minLon: Double
+                val maxLon: Double
+                if (followLive && liveLocation != null) {
+                    val delta = 0.045
+                    minLat = liveLocation.latitude - delta
+                    maxLat = liveLocation.latitude + delta
+                    minLon = liveLocation.longitude - delta * 1.3
+                    maxLon = liveLocation.longitude + delta * 1.3
+                } else {
+                    minLat = lats.min(); maxLat = lats.max()
+                    minLon = lons.min(); maxLon = lons.max()
+                }
                 val spanLat = maxOf(0.01, maxLat - minLat)
                 val spanLon = maxOf(0.01, maxLon - minLon)
                 val pad = 16.dp.toPx()
@@ -598,6 +656,12 @@ private fun RoutePolylineCard(
                         val pt = mapPt(inc.lat, inc.lon)
                         drawCircle(if (inc.road_closed) Color(0xFFEF5350) else Color(0xFFFF9800), radius = 4.dp.toPx(), center = pt)
                     }
+                }
+                liveLocation?.let { loc ->
+                    val pt = mapPt(loc.latitude, loc.longitude)
+                    drawCircle(Color(0xFF2196F3).copy(alpha = 0.28f), radius = 12.dp.toPx(), center = pt)
+                    drawCircle(Color.White, radius = 7.dp.toPx(), center = pt)
+                    drawCircle(Color(0xFF2196F3), radius = 5.dp.toPx(), center = pt)
                 }
             }
         }
