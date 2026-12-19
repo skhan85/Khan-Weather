@@ -122,7 +122,6 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { !unitsChosen }, set: { if !$0 { unitsChosen = true } })) {
                 UnitsWelcomeView()
             }
-            }
             .tabItem {
                 Label("Weather", systemImage: "sun.max.fill")
             }
