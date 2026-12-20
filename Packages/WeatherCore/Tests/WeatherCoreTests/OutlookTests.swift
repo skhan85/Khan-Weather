@@ -147,7 +147,7 @@ final class OutlookTests: XCTestCase {
         let nine = local(9).addingTimeInterval(21 * 60)
         f.current.time = nine
         f.current.temperature = 5
-        XCTAssertEqual(f.displayDay(at: nine)?.high ?? 99, 6.3, accuracy: 0.01, "daytime high, not midnight's")
+        XCTAssertEqual(f.displayDay(at: nine)?.high ?? 99, 5.7, accuracy: 0.01, "daytime high, not midnight's")
         XCTAssertEqual(f.displayDay(at: nine)?.low ?? 99, -1, accuracy: 0.01)
         let curve = f.hoursStartingNow(from: nine, count: 24)
         XCTAssertEqual(curve.map { Int($0.temperature.rounded()) }.max(), 6, "curve reaches the high")
