@@ -94,4 +94,30 @@ final class FlurriesTests: XCTestCase {
         f = f.applyingRadarNowcast(RelayNowcast(generated: nil, source: "ECCC Radar 1km", step_minutes: 6, slots: slots), now: now)
         XCTAssertTrue(f.minutely.contains { $0.isWet && $0.kind == .snow }, "\(f.minutely)")
     }
+
+    /// 19 Dec, 9:26 pm in Milton: -1° and 70% RH, models dry, 5 rain gauges dry, yet ECCC radar
+    /// showed 0.24 cm/h snow virga aloft while it wasn't snowing on the ground.
+    func testWeakSnowVirgaInDryAirIgnoredWhenModelsAndStationsDry() {
+        let now = Date()
+        let base = forecast(temperature: -1, humidity: 70, snowAt: nil, now: now)
+        let virga = RadarNow(rainMmPerHour: 0.22, snowCmPerHour: 0.24, time: now)
+        let afterRadar = base.applyingRadar(virga)
+        XCTAssertEqual(afterRadar.current.condition, .mostlyCloudy)
+        XCTAssertNil(afterRadar.radar)
+
+        let start = base.minutely[0].time
+        let slots = (0..<13).map { i in
+            RelayNowcast.Slot(time: "", epoch: start.timeIntervalSince1970 + Double(i) * 360,
+                              precip_mmh: 0.24, rain_mmh: 0.22, snow_cmh: 0.24)
+        }
+        let relay = RelayNowcast(generated: nil, source: "ECCC Radar 1km", step_minutes: 6, slots: slots)
+        let final = afterRadar.applyingRadarNowcast(relay, radarNow: virga, now: now)
+        XCTAssertNil(final.nowcast(at: now))
+        XCTAssertEqual(final.nowcastChips(at: now).first { $0.source == .radar }?.value, "Dry")
+
+        // Heavier echo (>= 0.5 cm/h) or damp air (>= 80% RH) still counts.
+        XCTAssertEqual(base.applyingRadar(RadarNow(rainMmPerHour: 0.6, snowCmPerHour: 0.6, time: now)).current.condition, .snow)
+        let damp = forecast(temperature: -1, humidity: 85, snowAt: nil, now: now)
+        XCTAssertEqual(damp.applyingRadar(virga).current.condition, .snow)
+    }
 }

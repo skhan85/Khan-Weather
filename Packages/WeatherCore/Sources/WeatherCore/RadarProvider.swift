@@ -298,10 +298,10 @@ public extension Forecast {
                 if radar.isPrecipitating { return self }
             }
             if radar.isSnowing, !groundConfirmed, !snowReportedNearby {
-                let rh = current.humidity ?? 100
-                if (rh < 55 && radar.snowCmPerHour < 0.5)
-                    || (current.condition == .clear && rh < 75 && radar.snowCmPerHour < 0.3)
-                    || (radar.snowCmPerHour < RadarNow.flurriesRate && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare) {
+                let modelsWet = (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare
+                let minRate = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
+                                                   snowNearby: false, modelsWet: modelsWet)
+                if radar.snowCmPerHour < minRate || (radar.snowCmPerHour < RadarNow.flurriesRate && !modelsWet) {
                     return self
                 }
             }

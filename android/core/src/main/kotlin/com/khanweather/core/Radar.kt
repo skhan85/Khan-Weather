@@ -210,6 +210,22 @@ const val dampEchoHumidity = 90.0
 /** The weakest extrapolated snow echo (cm/h) that counts as snow on its way. */
 const val snowEchoFloor = 0.2
 
+/** Minimum snow echo rate (cm/h) expected to reach the ground rather than sublimate as virga. */
+fun snowEchoMinRate(
+    humidity: Double?,
+    condition: WeatherCondition,
+    snowNearby: Boolean,
+    modelsWet: Boolean,
+    radarSnowingNow: Boolean = false
+): Double {
+    if (snowNearby) return snowEchoFloor
+    val rh = humidity ?: 100.0
+    if (rh < 55.0) return 0.50
+    if (condition == WeatherCondition.clear && rh < 75.0 && !radarSnowingNow) return 0.50
+    if (rh < 80.0 && !modelsWet) return 0.50
+    return snowEchoFloor
+}
+
 /** A station or airport within 40 km reported snow in the last 90 minutes. */
 val Forecast.snowReportedNearby: Boolean get() = !observation?.nearbySnowStations.isNullOrEmpty()
 
@@ -240,12 +256,13 @@ fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
     if (!(groundConfirmed && radar.rainMmPerHour >= 0.2)) {
         if (!radar.isSnowing && current.temperature >= 3.0 && !damp && radar.isPrecipitating &&
             (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this
-        // Flurries in sub-saturated air stay snow; only very dry air (< 55%) or weak clear-sky clutter
-        // drops them, and never when snow is reported nearby.
+        // Flurries in sub-saturated air stay snow only when nearby stations or models confirm them,
+        // or the echo is >= 0.5 cm/h; otherwise weak echoes (< 0.5 cm/h) below 80% RH are virga.
         if (radar.isSnowing && !groundConfirmed && !snowReportedNearby) {
-            val rh = current.humidity?.toDouble() ?: 100.0
-            if ((rh < 55 && radar.snowCmPerHour < 0.5) ||
-                (current.condition == WeatherCondition.clear && rh < 75 && radar.snowCmPerHour < 0.3)) return this
+            val modelsWet = (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare
+            val minRate = snowEchoMinRate(current.humidity?.toDouble(), current.condition,
+                snowNearby = false, modelsWet = modelsWet)
+            if (radar.snowCmPerHour < minRate || (radar.snowCmPerHour < RadarNow.flurriesRate && !modelsWet)) return this
         }
         val rh = current.humidity?.toDouble()
         if (rh != null && radar.isRaining && !radar.isSnowing && current.temperature > 1.0 &&

@@ -222,6 +222,10 @@ object WeatherLoader {
     fun Forecast.applyingRadarNowcast(nc: RelayNowcast?, radarNow: RadarNow? = null, now: Epoch = nowEpoch()): Forecast {
         // Note what the models and the radar each say before they're merged (chips under Next 2 hours).
         val snowAir = snowAirNow
+        var evidence = NowcastEvidence.models(minutely, now)
+        val snowConfirmed = snowReportedNearby || (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare || evidence.modelFirstWet != null
+        val snowFloor = snowEchoMinRate(current.humidity?.toDouble(), current.condition,
+            snowReportedNearby, snowConfirmed, radarNow?.isSnowing == true)
         fun firstEcho(nc: RelayNowcast, from: Epoch): Epoch? = nc.slots
             .filter { it.epoch >= from - 300 && it.epoch < now + nowcastWindow }
             .sortedBy { it.epoch }
@@ -229,10 +233,9 @@ object WeatherLoader {
                 // Same reach-the-ground rule as the merge below: dry air needs 1 mm/h of rain.
                 val rh = current.humidity ?: 100.0
                 val snow = snowAir && it.snow_cmh > 0
-                val floor = if (snow) snowEchoFloor else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) NowcastEvidence.echoFloor else 0.5
+                val floor = if (snow) snowFloor else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) NowcastEvidence.echoFloor else 0.5
                 maxOf(it.rain_mmh, it.snow_cmh, it.precip_mmh) >= floor
             }?.epoch
-        var evidence = NowcastEvidence.models(minutely, now)
         if (nc != null && nc.slots.isNotEmpty()) evidence = evidence.copy(radarSource = nc.source ?: "Radar", radarFirstEcho = firstEcho(nc, now))
         val noted = copy(nowcastEvidence = evidence)
         if (nc == null || nc.slots.isEmpty() || minutely.isEmpty()) return noted
@@ -270,8 +273,9 @@ object WeatherLoader {
             // Light echoes count in saturated air, where they're drizzle reaching the ground. Snow counts
             // from flurries up: it is snow because the air keeps it frozen.
             val minRate = if (snowRate > 0.0) {
-                val clearDry = current.condition == WeatherCondition.clear && rh < 75.0 && radarNow?.isSnowing != true
-                if ((rh < 55.0 || clearDry) && !snowReportedNearby) 0.50 else snowEchoFloor
+                val modelsWet = (modelWetShare(slot.time) ?: 0.0) >= modelsWetDrizzleShare || evidence.modelFirstWet != null
+                snowEchoMinRate(current.humidity?.toDouble(), current.condition,
+                    snowReportedNearby, modelsWet, radarNow?.isSnowing == true)
             } else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
             if (peakRate < minRate) return@map slot
             val rain = if (rainRate >= minRate) maxOf(slot.rain, maxOf(PrecipitationSlot.wetThreshold, rainRate / 4.0)) else slot.rain
