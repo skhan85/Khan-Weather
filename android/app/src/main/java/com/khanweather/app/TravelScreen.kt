@@ -104,6 +104,7 @@ fun TravelScreen(
     var roundTrip by remember { mutableStateOf(false) }
     var returnDelayHours by remember { mutableIntStateOf(4) }
     var loading by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var mapColorByTraffic by remember { mutableStateOf(false) }
     var followLive by remember { mutableStateOf(false) }
@@ -152,6 +153,7 @@ fun TravelScreen(
         }
         scope.launch {
             loading = cached == null
+            refreshing = cached != null
             errorMessage = null
             val departEpoch = when {
                 customDepartEpoch != null -> customDepartEpoch
@@ -169,6 +171,7 @@ fun TravelScreen(
                 compare = true,
             )
             loading = false
+            refreshing = false
             if (res == null) {
                 if (report == null) {
                     errorMessage = "Could not fetch route weather. Check your connection or relay."
@@ -542,7 +545,14 @@ fun TravelScreen(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(activeHazard)))
-                            Text(activeHeadline, style = style(14.sp, FontWeight.Medium))
+                            Text(activeHeadline, style = style(14.sp, FontWeight.Medium), modifier = Modifier.weight(1f))
+                            if (refreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = White82,
+                                )
+                            }
                         }
                         r.provider?.let {
                             Text("Routing: $it · Incidents: ${r.incidents_source ?: "HERE"} · Towns: GeoNames", style = style(11.sp, color = White82))

@@ -399,9 +399,15 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         return Triple(c.temperature, c.condition, c.isDay)
     }
 
-    /** Fetches saved places in the background so the first switch to each one is quick. */
+    /** Fetches saved places in the background (pinned Quick Compare place first) so switching is quick. */
     private suspend fun prefetch(places: List<SavedPlace>) {
-        for (place in places.take(3)) {
+        val pinnedId = Prefs.pinnedCompareId
+        val prioritized = if (pinnedId != null) {
+            places.sortedByDescending { it.id == pinnedId }
+        } else {
+            places
+        }
+        for (place in prioritized.take(5)) {
             val existing = cache[place.id]
             if (existing != null && nowEpoch() - existing.savedAt < cacheAge / 2) continue
             delay(600)

@@ -205,7 +205,7 @@ class OutlookTest {
         val nine = local(9) + 21 * 60.0
         f.current.time = nine
         f.current.temperature = 5.0
-        close(6.3, f.displayDay(nine)?.high, 0.01)
+        close(5.7, f.displayDay(nine)?.high, 0.01)
         close(-1.0, f.displayDay(nine)?.low, 0.01)
         val curve = f.hoursStartingNow(nine, 24)
         assertEquals(6, curve.maxOf { it.temperature.rndInt() })

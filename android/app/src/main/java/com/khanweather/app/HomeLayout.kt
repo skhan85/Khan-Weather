@@ -2,28 +2,34 @@ package com.khanweather.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 
 /**
  * The cards under the Now card, which each person can reorder or hide ("Customize weather
@@ -55,29 +61,83 @@ enum class HomeCard(val title: String, val icon: ImageVector) {
     }
 }
 
-/** "Customize weather screen": arrows to reorder, switches to hide. */
+/** "Customize weather screen": drag handle or arrows to reorder, switches to hide. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomizeHomeDialog(order: List<HomeCard>, isShown: (HomeCard) -> Boolean,
                         onOrder: (List<HomeCard>) -> Unit, onShown: (HomeCard, Boolean) -> Unit,
                         onReset: () -> Unit, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val rowHeightPx = with(LocalDensity.current) { 58.dp.toPx() }
+    var draggingCard by remember { mutableStateOf<HomeCard?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF1C2433),
+        contentColor = Color.White,
+    ) {
         Column(
-            Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF1C2433)).padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Customize weather screen", style = style(18.sp, FontWeight.Bold), modifier = Modifier.weight(1f))
                 Text("Done", style = style(16.sp, FontWeight.SemiBold, Gold), modifier = Modifier.clickable { onDismiss() }.padding(8.dp))
             }
-            Text("Move cards up or down, switch off to hide. The Now card stays on top. Saved on this phone only.",
+            Text("Drag or use arrows to reorder, switch off to hide. The Now card stays on top. Saved on this phone only.",
                 style = style(13.sp, color = White82))
             order.forEachIndexed { i, card ->
+                val isDragging = draggingCard == card
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f))
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    Modifier
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (isDragging) dragOffsetY else 0f }
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = if (isDragging) 0.18f else 0.08f))
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        Icons.Filled.DragHandle,
+                        "Drag to reorder ${card.title}",
+                        tint = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .size(24.dp)
+                            .padding(end = 6.dp)
+                            .pointerInput(card) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        draggingCard = card
+                                        dragOffsetY = 0f
+                                    },
+                                    onDragEnd = {
+                                        draggingCard = null
+                                        dragOffsetY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingCard = null
+                                        dragOffsetY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetY += dragAmount.y
+                                        val curIdx = order.indexOf(card)
+                                        if (curIdx >= 0) {
+                                            if (dragOffsetY > rowHeightPx * 0.6f && curIdx < order.lastIndex) {
+                                                onOrder(order.toMutableList().also { it.add(curIdx + 1, it.removeAt(curIdx)) })
+                                                dragOffsetY -= rowHeightPx
+                                            } else if (dragOffsetY < -rowHeightPx * 0.6f && curIdx > 0) {
+                                                onOrder(order.toMutableList().also { it.add(curIdx - 1, it.removeAt(curIdx)) })
+                                                dragOffsetY += rowHeightPx
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                    )
                     Icon(card.icon, null, tint = Gold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(card.title, style = style(15.sp, FontWeight.Medium), modifier = Modifier.weight(1f))

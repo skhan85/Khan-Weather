@@ -66,6 +66,7 @@ struct TravelWeatherView: View {
     @State private var roundTrip = false
     @State private var returnDelayHours: Int = 4
     @State private var loading = false
+    @State private var refreshing = false
     @State private var errorMessage: String?
     @State private var mapPosition: MapCameraPosition = .automatic
     @State private var mapColorByTraffic = false
@@ -588,6 +589,11 @@ struct TravelWeatherView: View {
                         .background(Color.orange, in: Capsule())
                 }
                 Spacer()
+                if refreshing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white.opacity(0.8))
+                }
                 Text(distanceString(distKm))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white.opacity(0.82))
@@ -1034,11 +1040,15 @@ struct TravelWeatherView: View {
            let id = activeRouteId(), let cached = Self.loadCachedReport(id: id) {
             report = cached
             fitMapToRoute(cached.polyline)
+            refreshing = true
         } else {
             loading = true
         }
         errorMessage = nil
-        defer { loading = false }
+        defer {
+            loading = false
+            refreshing = false
+        }
         let departEpoch: Double? = if let custom = customDepartDate {
             custom.timeIntervalSince1970
         } else if selectedOffsetHours > 0 {

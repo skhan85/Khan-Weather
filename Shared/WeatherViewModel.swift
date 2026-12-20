@@ -533,9 +533,13 @@ final class WeatherViewModel: ObservableObject {
         return (c.temperature, c.condition, c.isDay)
     }
 
-    /// Fetches saved places in the background so the first switch to each one is instant.
+    /// Fetches saved places in the background (pinned Quick Compare place first) so switching is instant.
     func prefetch(_ places: [SavedPlace]) async {
-        for place in places.prefix(5) {
+        let pinnedID = UserDefaults.standard.string(forKey: "pinnedComparePlaceID")
+        let prioritized = pinnedID.map { id in
+            places.sorted { ($0.id.uuidString == id ? 0 : 1) < ($1.id.uuidString == id ? 0 : 1) }
+        } ?? places
+        for place in prioritized.prefix(5) {
             if let snap = cache[place.id], Date().timeIntervalSince(snap.at) < cacheAge / 2 { continue }
             try? await Task.sleep(nanoseconds: 600_000_000)
             let target = place.coordinate
