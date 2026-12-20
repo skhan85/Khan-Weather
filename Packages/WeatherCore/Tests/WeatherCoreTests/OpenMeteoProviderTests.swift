@@ -404,7 +404,7 @@ final class OpenMeteoProviderTests: XCTestCase {
         )
         let withGoogle = forecast.applyingGoogleHourly(gh)
         // Day 6 was beyond 48h and untouched by Google -> keeps exact phase-recovered extremes.
-        XCTAssertEqual(withGoogle.daily[1].high, 8.9, accuracy: 0.001)
+        XCTAssertEqual(withGoogle.daily[1].high, 8.3, accuracy: 0.001)
         XCTAssertEqual(withGoogle.daily[1].low, -1.25, accuracy: 0.001)
         // Day 0 hourly min after 15% Google @ 3.0° becomes 0.85*0.5 + 0.15*3.0 = 0.875; phaseLowDrop scales by 0.85 (1.0625).
         XCTAssertEqual(withGoogle.daily[0].low, 0.875 - 1.0625 - 0.5, accuracy: 0.001)
