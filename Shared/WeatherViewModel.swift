@@ -537,7 +537,7 @@ final class WeatherViewModel: ObservableObject {
     func prefetch(_ places: [SavedPlace]) async {
         let pinnedID = UserDefaults.standard.string(forKey: "pinnedComparePlaceID")
         let prioritized = pinnedID.map { id in
-            places.sorted { ($0.id == id ? 0 : 1) < ($1.id == id ? 0 : 1) }
+            places.sorted { ($0.id.uuidString == id ? 0 : 1) < ($1.id.uuidString == id ? 0 : 1) }
         } ?? places
         for place in prioritized.prefix(5) {
             if let snap = cache[place.id], Date().timeIntervalSince(snap.at) < cacheAge / 2 { continue }
