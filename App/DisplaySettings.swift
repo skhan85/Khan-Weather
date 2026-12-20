@@ -66,13 +66,28 @@ enum TimeText {
         return f
     }
 
+    private static var is24HourSystem: Bool {
+        let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        return format.contains("H") || format.contains("k")
+    }
+
     /// "3 pm" or "15:00".
     static func hour(_ date: Date, _ timeZone: TimeZone) -> String {
         switch DisplaySettings.clock {
-        case .automatic: return date.formatted(Date.FormatStyle(timeZone: timeZone).hour())
+        case .automatic:
+            if is24HourSystem {
+                return formatter("HH:00", timeZone).string(from: date)
+            }
+            return date.formatted(Date.FormatStyle(timeZone: timeZone).hour())
         case .twelveHour: return formatter("h a", timeZone).string(from: date)
         case .twentyFourHour: return formatter("HH:00", timeZone).string(from: date)
         }
+    }
+
+    /// "Sunday 3 pm" or "Sunday 15:00".
+    static func weekdayAndHour(_ date: Date, _ timeZone: TimeZone) -> String {
+        let weekday = date.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.wide))
+        return "\(weekday) \(hour(date, timeZone))"
     }
 
     /// "3:42 pm" or "15:42".

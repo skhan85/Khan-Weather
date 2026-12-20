@@ -138,7 +138,7 @@ struct HourDetailView: View {
     var body: some View {
         List {
             Section {
-                DetailHero(tag: hour.time.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.wide).hour()),
+                DetailHero(tag: TimeText.weekdayAndHour(hour.time, timeZone),
                            condition: hour.condition, isDay: hour.isDay, mixed: hour.isMixedPrecipitation,
                            temperature: WeatherFormat.temperature(hour.temperature),
                            headline: hour.condition.description,
@@ -165,8 +165,8 @@ struct HourDetailView: View {
         }
         .fontDesign(.rounded)
         .skyBackground(hour.condition, isDay: hour.isDay)
-        .navigationTitle(hour.time.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.wide).hour()))
-        .skyTitle(hour.time.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.wide).hour()))
+        .navigationTitle(TimeText.weekdayAndHour(hour.time, timeZone))
+        .skyTitle(TimeText.weekdayAndHour(hour.time, timeZone))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
