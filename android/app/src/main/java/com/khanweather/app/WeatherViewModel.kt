@@ -176,6 +176,21 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 state = LoadState.Loading
                 placeName = place?.name; alerts = emptyList(); airQuality = null
             }
+        } else {
+            val current = (state as? LoadState.Loaded)?.forecast
+            if (current != null) {
+                val disk = SnapshotStore.load(context, key, maxAge = launchCacheAge)
+                if (disk != null && disk.forecast.fetchedAt > current.fetchedAt) {
+                    val f = if (nowEpoch() - disk.forecast.fetchedAt < cacheAge) disk.forecast else disk.forecast.rolledForward()
+                    state = LoadState.Loaded(f)
+                    showingStaleDiskCache = nowEpoch() - disk.forecast.fetchedAt >= cacheAge
+                    if (placeName == null) placeName = disk.placeName
+                    alerts = disk.alerts.filter { (it.expiresAt ?: Double.MAX_VALUE) > nowEpoch() }
+                    if (disk.airQuality != null) airQuality = disk.airQuality
+                } else if (nowEpoch() - current.fetchedAt >= cacheAge) {
+                    showingStaleDiskCache = true
+                }
+            }
         }
         val target: Coordinate
         val freshCoordTask = if (place == null) {

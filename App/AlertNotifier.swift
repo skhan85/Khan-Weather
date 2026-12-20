@@ -282,6 +282,7 @@ enum AlertNotifier {
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
             .applyingReports(bundle?.reports ?? [])
+        WeatherViewModel.saveBackgroundForecast(forecast)
         await planHeadsUps(using: forecast, foreground: foreground)
     }
 

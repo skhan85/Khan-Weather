@@ -175,6 +175,18 @@ final class WeatherViewModel: ObservableObject {
         try? data.write(to: url, options: .atomic)
     }
 
+    /// Saves a forecast fetched in the background so the next app open or resume starts fresh.
+    nonisolated static func saveBackgroundForecast(_ forecast: Forecast, for key: UUID? = nil) {
+        let prev = loadDiskCache(for: key, maxAge: launchCacheAge)
+        let snap = DiskSnapshot(
+            forecast: forecast,
+            name: prev?.name,
+            alerts: prev?.alerts ?? [],
+            airQuality: prev?.airQuality
+        )
+        saveDiskCache(snap, for: key)
+    }
+
     private nonisolated static func loadDiskCache(for key: UUID?, maxAge: TimeInterval = 6 * 3600) -> DiskSnapshot? {
         guard let url = diskCacheURL(key), let data = try? Data(contentsOf: url) else { return nil }
         if let snap = try? JSONDecoder().decode(DiskSnapshot.self, from: data),
@@ -239,6 +251,19 @@ final class WeatherViewModel: ObservableObject {
                 placeName = place?.name
                 alerts = []
                 airQuality = nil
+            }
+        } else if case .loaded(let current) = state {
+            if let cached = Self.loadDiskCache(for: key, maxAge: Self.launchCacheAge),
+               cached.forecast.fetchedAt > current.fetchedAt {
+                let shown = Date().timeIntervalSince(cached.forecast.fetchedAt) < cacheAge
+                    ? cached.forecast : cached.forecast.rolledForward()
+                state = .loaded(shown)
+                showingOldCopy = Date().timeIntervalSince(cached.forecast.fetchedAt) >= cacheAge
+                if placeName == nil { placeName = place?.name ?? cached.name }
+                alerts = cached.alerts.filter { ($0.expiresAt ?? .distantFuture) > Date() }
+                if let aq = cached.airQuality { airQuality = aq }
+            } else if Date().timeIntervalSince(current.fetchedAt) >= cacheAge {
+                showingOldCopy = true
             }
         }
         let target: Coordinate
