@@ -564,9 +564,14 @@ fun LabelLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text: Strin
 @Composable
 fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double, weekHigh: Double, current: Double?, normalTrend: Int?) {
     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(56.dp)) {
-            Text(if (isToday) "Today" else TimeText.weekdayShort(day.date, zone),
-                style = style(17.sp, FontWeight.Bold, if (isToday) Gold else Color.White))
+        Column(Modifier.width(70.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(if (isToday) "Today" else TimeText.weekdayShort(day.date, zone),
+                    style = style(17.sp, FontWeight.Bold, if (isToday) Gold else Color.White))
+                Spacer(Modifier.width(4.dp))
+                Text(TimeText.dayOfMonth(day.date, zone),
+                    style = style(12.sp, FontWeight.Medium, Color.White.copy(alpha = 0.6f)))
+            }
             day.confidence?.let { Spacer(Modifier.height(2.dp)); ConfidenceMark(it) }
         }
         Spacer(Modifier.width(6.dp))
