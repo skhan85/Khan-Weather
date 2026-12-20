@@ -184,8 +184,8 @@ fun TravelScreen(
                     saveCachedTravelReport(res, id)
                 }
                 val isPinned = savedRoutes.firstOrNull { it.id == id }?.pinned == true
-                if (isPinned && (TravelFormatting.hazardRank(res.summary.worst_hazard_level) >= 2 || res.summary.traffic_delay_s >= 600)) {
-                    maybeNotifyCommute(context, o.first, d.name, res)
+                if (isPinned) {
+                    Notifier.notifyIfCommuteHazard(context, id, o.first, d.name, res)
                 }
                 returnReport = if (roundTrip) {
                     val retDepart = (departEpoch ?: (System.currentTimeMillis() / 1000.0)) + returnDelayHours * 3600.0
@@ -1116,27 +1116,6 @@ private fun formatDepartShort(epoch: Double): String {
 private fun formatDepartFull(epoch: Double): String {
     val fmt = SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault())
     return fmt.format(Date((epoch * 1000).toLong()))
-}
-
-private fun maybeNotifyCommute(context: Context, origin: String, dest: String, report: TravelWeatherReport) {
-    val now = System.currentTimeMillis() / 1000.0
-    val last = Prefs.prefs.getLong("lastCommuteAlertEpoch", 0L).toDouble()
-    if (now - last < 3 * 3600) return
-    Prefs.prefs.edit().putLong("lastCommuteAlertEpoch", now.toLong()).apply()
-    runCatching {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val chId = "travel_commute_alerts"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(chId) == null) {
-            nm.createNotificationChannel(NotificationChannel(chId, "Travel Alerts", NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val notif = NotificationCompat.Builder(context, chId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Travel Alert: $origin → $dest")
-            .setContentText("${TravelFormatting.durationText(report.summary.duration_s)} · ${report.summary.headline}")
-            .setAutoCancel(true)
-            .build()
-        nm.notify(9401, notif)
-    }
 }
 
 private fun hazardColor(level: String): Color = when (level.lowercase()) {

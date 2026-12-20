@@ -1075,7 +1075,9 @@ struct TravelWeatherView: View {
             if viaPlace == nil, selectedOffsetHours == 0, customDepartDate == nil, let id = activeRouteId() {
                 Self.saveCachedReport(loaded, id: id)
             }
-            Self.notifyIfCommuteHazard(origin: o.name, dest: d.name, report: loaded, isPinned: savedRoutes.first(where: { $0.id == activeRouteId() })?.pinned == true)
+            if let id = activeRouteId(), savedRoutes.first(where: { $0.id == id })?.pinned == true {
+                AlertNotifier.notifyIfCommuteHazard(routeId: id, origin: o.name, dest: d.name, report: loaded)
+            }
             if roundTrip {
                 let retDepart = (departEpoch ?? Date().timeIntervalSince1970) + Double(returnDelayHours * 3600)
                 returnReport = try? await client.fetch(
@@ -1185,23 +1187,6 @@ struct TravelWeatherView: View {
     private func removeRoute(_ id: String) {
         savedRoutes.removeAll { $0.id == id }
         Self.saveRoutes(savedRoutes)
-    }
-
-    private static func notifyIfCommuteHazard(origin: String, dest: String, report: TravelWeatherReport, isPinned: Bool) {
-        guard isPinned else { return }
-        let hazard = TravelFormatting.hazardRank(report.summary.worst_hazard_level) >= 2
-        let delay = report.summary.traffic_delay_s >= 600
-        guard hazard || delay else { return }
-        let key = "lastCommuteAlertEpoch"
-        let now = Date().timeIntervalSince1970
-        if now - UserDefaults.standard.double(forKey: key) < 3 * 3600 { return }
-        UserDefaults.standard.set(now, forKey: key)
-        let content = UNMutableNotificationContent()
-        content.title = "Travel Alert: \(origin) → \(dest)"
-        content.body = "\(TravelFormatting.durationText(report.summary.duration_s)) · \(report.summary.headline)"
-        content.sound = .default
-        let req = UNNotificationRequest(identifier: "commute-alert-\(Int(now))", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
     }
 
     private static func loadRoutes() -> [SavedTravelRoute] {

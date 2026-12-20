@@ -26,6 +26,7 @@ object CommuteCompare {
         compareName: String,
         compare: Forecast,
         now: Epoch,
+        temperatureUnit: TemperatureUnit = UnitSettings.current.temperature,
     ): Summary {
         val horizon = now + 4.0 * 3600.0
         val primaryPop = primary.hourly
@@ -37,7 +38,8 @@ object CommuteCompare {
             .mapNotNull { it.precipitationProbability }
             .maxOrNull()
         val delta = compare.current.temperature - primary.current.temperature
-        val rounded = delta.roundToInt()
+        val scale = if (temperatureUnit == TemperatureUnit.fahrenheit) 1.8 else 1.0
+        val rounded = (delta * scale).roundToInt()
         val headline = when {
             abs(rounded) >= 2 -> {
                 val dir = if (rounded > 0) "warmer" else "cooler"

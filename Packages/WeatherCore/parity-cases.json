@@ -962,6 +962,40 @@
       "modelHighs": [20.8, 21.2],
       "unit": "celsius",
       "bullets": []
+    },
+    {
+      "stationName": null,
+      "distanceKm": null,
+      "dataProvider": null,
+      "appHigh": 18.0,
+      "modelHighs": [18.1, 17.9],
+      "unit": "celsius",
+      "appPrecipMm": 10.0,
+      "modelPrecipsMm": [5.0, 7.0],
+      "precipUnit": "metric",
+      "elevationAdjustmentC": -1.5,
+      "elevationMeters": 1600.0,
+      "bullets": [
+        "App precip blend is 4 mm more than the raw model average.",
+        "Adjusted 2° cooler for 1600 m elevation."
+      ]
+    },
+    {
+      "stationName": null,
+      "distanceKm": null,
+      "dataProvider": null,
+      "appHigh": null,
+      "modelHighs": [],
+      "unit": "fahrenheit",
+      "appPrecipMm": 2.0,
+      "modelPrecipsMm": [7.0, 8.0],
+      "precipUnit": "inches",
+      "elevationAdjustmentC": 1.5,
+      "elevationMeters": null,
+      "bullets": [
+        "App precip blend is 0.22 in less than the raw model average.",
+        "Adjusted 3° warmer for local elevation."
+      ]
     }
   ],
   "morningBriefingDiff": [
@@ -998,6 +1032,16 @@
       "compareTemp": 15.5,
       "comparePop": 70.0,
       "expectedHeadline": "Work has 70% precip next 4h"
+    },
+    {
+      "primaryName": "Home",
+      "primaryTemp": 20.0,
+      "primaryPop": 10.0,
+      "compareName": "Work",
+      "compareTemp": 15.0,
+      "comparePop": 20.0,
+      "unit": "fahrenheit",
+      "expectedHeadline": "Work is 9° cooler"
     }
   ],
   "thresholdAlerts": [

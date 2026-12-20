@@ -10,6 +10,11 @@ object ForecastAttribution {
         appHigh: Double?,
         modelHighs: List<Double>,
         temperatureUnit: TemperatureUnit = UnitSettings.current.temperature,
+        appPrecipMm: Double? = null,
+        modelPrecipsMm: List<Double> = emptyList(),
+        precipitationUnit: PrecipitationUnit = UnitSettings.current.precipitation,
+        elevationAdjustmentC: Double? = null,
+        elevationMeters: Double? = null,
     ): List<String> {
         val out = mutableListOf<String>()
 
@@ -38,6 +43,38 @@ object ForecastAttribution {
                 if (shown > 0) {
                     val dir = if (diffC > 0) "warmer" else "cooler"
                     out.add("App high is $shown° $dir than the raw model average.")
+                }
+            }
+        }
+
+        if (appPrecipMm != null && modelPrecipsMm.isNotEmpty()) {
+            val avg = modelPrecipsMm.sum() / modelPrecipsMm.size
+            val diffMm = appPrecipMm - avg
+            if (abs(diffMm) >= 1.0) {
+                val dir = if (diffMm > 0) "more" else "less"
+                if (precipitationUnit == PrecipitationUnit.inches) {
+                    val inches = abs(diffMm) / 25.4
+                    if (inches >= 0.05) {
+                        out.add(String.format(java.util.Locale.US, "App precip blend is %.2f in %s than the raw model average.", inches, dir))
+                    }
+                } else {
+                    val shown = abs(diffMm).rndInt()
+                    if (shown > 0) {
+                        out.add("App precip blend is $shown mm $dir than the raw model average.")
+                    }
+                }
+            }
+        }
+
+        if (elevationAdjustmentC != null && abs(elevationAdjustmentC) >= 0.8) {
+            val scale = if (temperatureUnit == TemperatureUnit.fahrenheit) 1.8 else 1.0
+            val shown = (abs(elevationAdjustmentC) * scale).rndInt()
+            if (shown > 0) {
+                val dir = if (elevationAdjustmentC > 0) "warmer" else "cooler"
+                if (elevationMeters != null) {
+                    out.add("Adjusted $shown° $dir for ${elevationMeters.rndInt()} m elevation.")
+                } else {
+                    out.add("Adjusted $shown° $dir for local elevation.")
                 }
             }
         }

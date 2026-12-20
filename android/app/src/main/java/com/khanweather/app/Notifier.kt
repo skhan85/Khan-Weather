@@ -44,7 +44,9 @@ object Notifier {
     private const val STORM = "storm"
     private const val COUNTDOWN = "countdown"
     private const val UPDATES = "updates"
+    private const val TRAVEL = "travel_commute_alerts"
     private const val COUNTDOWN_ID = 5
+    private const val COMMUTE_COOLDOWN = 3 * 3600.0
     private val json = Json
 
     fun createChannels(context: Context) {
@@ -62,6 +64,7 @@ object Notifier {
             setShowBadge(false)
         })
         nm.createNotificationChannel(NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(TRAVEL, "Travel Alerts", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     /** Background checks also keep the widgets fresh, so they always run. */
@@ -140,6 +143,7 @@ object Notifier {
                 old?.airQuality, nowEpoch(), here != null))
         }
         Widgets.updateAll(context)
+        val commute = async { runCatching { checkPinnedRoutes(context) } }
         if (Prefs.alertNotifications) checkAlerts(context, here, alertsHere.await())
         if (Prefs.stormNotifications && here != null) runCatching { checkStorm(context, here) }
         if (forecast != null && here != null) planHeadsUps(context, forecast)
@@ -150,6 +154,53 @@ object Notifier {
             if (!Prefs.morningBriefing) wm.cancelAllWorkByTag(MORNING_AHEAD)
             if (!Prefs.winterNotifications) wm.cancelAllWorkByTag(WINTER_AHEAD)
         }
+        commute.await()
+    }
+
+    private var commuteAlertEpochs: Map<String, Double>
+        get() = Prefs.prefs.getString("commuteAlertEpochs", null)?.let {
+            runCatching { json.decodeFromString(MapSerializer(String.serializer(), Double.serializer()), it) }.getOrNull()
+        } ?: emptyMap()
+        set(v) = Prefs.prefs.edit().putString("commuteAlertEpochs", json.encodeToString(MapSerializer(String.serializer(), Double.serializer()), v)).apply()
+
+    suspend fun checkPinnedRoutes(context: Context) {
+        val pinned = loadSavedRoutes().filter { it.pinned }
+        if (pinned.isEmpty()) return
+        for (route in pinned) {
+            val report = WeatherLoader.fetchTravel(
+                originLat = route.originLat,
+                originLon = route.originLon,
+                destLat = route.destLat,
+                destLon = route.destLon,
+                compare = false,
+            ) ?: continue
+            notifyIfCommuteHazard(context, route.id, route.originName, route.destName, report)
+        }
+    }
+
+    internal fun notifyIfCommuteHazard(
+        context: Context,
+        routeId: String,
+        origin: String,
+        dest: String,
+        report: TravelWeatherReport,
+    ) {
+        val hazard = TravelFormatting.hazardRank(report.summary.worst_hazard_level) >= 2
+        val delay = report.summary.traffic_delay_s >= 600
+        if (!hazard && !delay) return
+        val now = nowEpoch()
+        val active = commuteAlertEpochs.filterValues { now - it < COMMUTE_COOLDOWN }.toMutableMap()
+        if (active.containsKey(routeId)) return
+        active[routeId] = now
+        commuteAlertEpochs = active
+        val id = 9400 + (routeId.hashCode() and 0xFF)
+        post(
+            context = context,
+            channel = TRAVEL,
+            id = id,
+            title = "Travel Alert: $origin → $dest",
+            body = "${TravelFormatting.durationText(report.summary.duration_s)} · ${report.summary.headline}",
+        )
     }
 
     // MARK: Heads-ups planned ahead, like the iPhone's scheduled notifications.

@@ -29,6 +29,8 @@ enum AlertNotifier {
     private static let lastRainKey = "lastRainNotification"
     private static let lastLocationKey = "lastCurrentLocation"
     private static let notifiedKey = "notifiedAlertIDs"
+    private static let commuteAlertEpochsKey = "commuteAlertEpochs"
+    private static let commuteCooldown: TimeInterval = 3 * 3600
     static let lastBackgroundCheckKey = "lastBackgroundCheck"
     static let lastBackgroundReasonKey = "lastBackgroundReason"
 
@@ -77,10 +79,16 @@ enum AlertNotifier {
                                         cooldown: rainQuietPeriod))
     }
 
+    private static var hasPinnedRoutes: Bool {
+        guard let data = defaults.data(forKey: TravelWeatherView.savedRoutesKey),
+              let routes = try? JSONDecoder().decode([SavedTravelRoute].self, from: data) else { return false }
+        return routes.contains { $0.pinned }
+    }
+
     /// Asks iOS for the next background check. iOS decides the actual time.
     static func schedule() {
         publishSwitches()
-        guard isEnabled || rainEnabled || frostEnabled || stormEnabled || winterEnabled else { return }
+        guard isEnabled || rainEnabled || frostEnabled || stormEnabled || winterEnabled || hasPinnedRoutes else { return }
         let request = BGAppRefreshTaskRequest(identifier: taskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
@@ -191,10 +199,49 @@ enum AlertNotifier {
         async let alerts: Void = check()
         async let rain: Void = checkForecast()
         async let storm: Void = checkStorm()
-        _ = await (alerts, rain, storm)
+        async let commute: Void = checkPinnedRoutes()
+        _ = await (alerts, rain, storm, commute)
         // iOS woke the app (background refresh, or the phone moved): a good moment to let the
         // widgets refresh too, especially after a move, since they follow the phone's location.
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    static func checkPinnedRoutes() async {
+        guard let data = defaults.data(forKey: TravelWeatherView.savedRoutesKey),
+              let routes = try? JSONDecoder().decode([SavedTravelRoute].self, from: data) else { return }
+        let pinned = routes.filter(\.pinned)
+        guard !pinned.isEmpty else { return }
+        let client = TravelWeatherClient()
+        for route in pinned {
+            guard let report = await Deadline.run(10, {
+                try? await client.fetch(
+                    originLat: route.originLat,
+                    originLon: route.originLon,
+                    destLat: route.destLat,
+                    destLon: route.destLon,
+                    compare: false
+                )
+            }) else { continue }
+            notifyIfCommuteHazard(routeId: route.id, origin: route.originName, dest: route.destName, report: report)
+        }
+    }
+
+    static func notifyIfCommuteHazard(routeId: String, origin: String, dest: String, report: TravelWeatherReport) {
+        let hazard = TravelFormatting.hazardRank(report.summary.worst_hazard_level) >= 2
+        let delay = report.summary.traffic_delay_s >= 600
+        guard hazard || delay else { return }
+        let now = Date().timeIntervalSince1970
+        var epochs = defaults.dictionary(forKey: commuteAlertEpochsKey) as? [String: Double] ?? [:]
+        epochs = epochs.filter { now - $0.value < commuteCooldown }
+        if epochs[routeId] != nil { return }
+        epochs[routeId] = now
+        defaults.set(epochs, forKey: commuteAlertEpochsKey)
+        let content = UNMutableNotificationContent()
+        content.title = "Travel Alert: \(origin) → \(dest)"
+        content.body = "\(TravelFormatting.durationText(report.summary.duration_s)) · \(report.summary.headline)"
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "commute-alert-\(routeId)-\(Int(now))", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
     }
 
     static func check(provider: AlertProvider = WorldAlertProvider()) async {

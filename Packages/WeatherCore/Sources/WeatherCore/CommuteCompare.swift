@@ -22,7 +22,8 @@ public enum CommuteCompare {
         primary: Forecast,
         compareName: String,
         compare: Forecast,
-        now: Date = Date()
+        now: Date = Date(),
+        temperatureUnit: TemperatureUnit = UnitSettings.current.temperature
     ) -> Summary {
         let horizon = now.addingTimeInterval(4 * 3600)
         let primaryPop = primary.hourly
@@ -34,7 +35,8 @@ public enum CommuteCompare {
             .compactMap(\.precipitationProbability)
             .max()
         let delta = compare.current.temperature - primary.current.temperature
-        let rounded = Int(delta.rounded())
+        let scale = temperatureUnit == .fahrenheit ? 1.8 : 1.0
+        let rounded = Int((delta * scale).rounded())
         let headline: String
         if abs(rounded) >= 2 {
             let dir = rounded > 0 ? "warmer" : "cooler"

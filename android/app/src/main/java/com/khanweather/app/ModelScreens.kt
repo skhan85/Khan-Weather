@@ -129,6 +129,9 @@ fun ModelComparisonScreen(day: DailyForecast, forecast: Forecast, nav: (Screen) 
                 observation = forecast.observation,
                 appHigh = r.firstOrNull { it.model == used }?.high,
                 modelHighs = r.filter { it.model != used }.mapNotNull { it.high },
+                appPrecipMm = r.firstOrNull { it.model == used }?.rainMm,
+                modelPrecipsMm = r.filter { it.model != used }.mapNotNull { it.rainMm },
+                elevationMeters = ModelBlend.targetElevation(location),
             )
             if (whyBullets.isNotEmpty()) {
                 Section("Why this forecast changed", Icons.Filled.Info, PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {

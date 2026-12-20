@@ -169,12 +169,19 @@ class ParityCasesTest {
             val modelHighs = row.getValue("modelHighs").jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
             val expected = row.getValue("bullets").jsonArray.map { it.jsonPrimitive.content }
             val unit = if (row.str("unit") == "fahrenheit") TemperatureUnit.fahrenheit else TemperatureUnit.celsius
+            val precipUnit = if (row.str("precipUnit") == "inches") PrecipitationUnit.inches else PrecipitationUnit.metric
+            val modelPrecips = row["modelPrecipsMm"]?.jsonArray?.map { it.jsonPrimitive.doubleOrNull!! } ?: emptyList()
             val actual = ForecastAttribution.bullets(
                 learned = null,
                 observation = obs,
                 appHigh = row.num("appHigh"),
                 modelHighs = modelHighs,
                 temperatureUnit = unit,
+                appPrecipMm = row.num("appPrecipMm"),
+                modelPrecipsMm = modelPrecips,
+                precipitationUnit = precipUnit,
+                elevationAdjustmentC = row.num("elevationAdjustmentC"),
+                elevationMeters = row.num("elevationMeters"),
             )
             assertEquals(expected, actual)
         }
@@ -227,7 +234,8 @@ class ParityCasesTest {
                 hourly = listOf(pHr), daily = emptyList(), source = "test", fetchedAt = now)
             val cFc = Forecast(location = coord, timeZoneIdentifier = "America/Toronto", current = cCur,
                 hourly = listOf(cHr), daily = emptyList(), source = "test", fetchedAt = now)
-            val summary = CommuteCompare.summarize(row.str("primaryName")!!, pFc, row.str("compareName")!!, cFc, now)
+            val unit = if (row.str("unit") == "fahrenheit") TemperatureUnit.fahrenheit else TemperatureUnit.celsius
+            val summary = CommuteCompare.summarize(row.str("primaryName")!!, pFc, row.str("compareName")!!, cFc, now, unit)
             assertEquals(row.str("expectedHeadline"), summary.headline)
         }
     }

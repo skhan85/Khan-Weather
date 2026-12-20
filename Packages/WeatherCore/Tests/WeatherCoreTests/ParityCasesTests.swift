@@ -40,7 +40,10 @@ final class ParityCasesTests: XCTestCase {
         let activityScore: [ActivityCase]
         struct AttributionCase: Decodable {
             let stationName: String?; let distanceKm: Double?; let dataProvider: String?
-            let appHigh: Double?; let modelHighs: [Double]; let unit: String; let bullets: [String]
+            let appHigh: Double?; let modelHighs: [Double]; let unit: String
+            let appPrecipMm: Double?; let modelPrecipsMm: [Double]?; let precipUnit: String?
+            let elevationAdjustmentC: Double?; let elevationMeters: Double?
+            let bullets: [String]
         }
         let forecastAttribution: [AttributionCase]
         struct BriefingDiffCase: Decodable {
@@ -51,7 +54,7 @@ final class ParityCasesTests: XCTestCase {
         struct CommuteCompareCase: Decodable {
             let primaryName: String; let primaryTemp: Double; let primaryPop: Double
             let compareName: String; let compareTemp: Double; let comparePop: Double
-            let expectedHeadline: String
+            let unit: String?; let expectedHeadline: String
         }
         let commuteCompare: [CommuteCompareCase]
         struct ThresholdCase: Decodable {
@@ -193,9 +196,15 @@ final class ParityCasesTests: XCTestCase {
                 obs = o
             }
             let unit: TemperatureUnit = c.unit == "fahrenheit" ? .fahrenheit : .celsius
+            let precipUnit: PrecipitationUnit = c.precipUnit == "inches" ? .inches : .metric
             let actual = ForecastAttribution.bullets(
                 learned: nil, observation: obs, appHigh: c.appHigh,
-                modelHighs: c.modelHighs, temperatureUnit: unit
+                modelHighs: c.modelHighs, temperatureUnit: unit,
+                appPrecipMm: c.appPrecipMm,
+                modelPrecipsMm: c.modelPrecipsMm ?? [],
+                precipitationUnit: precipUnit,
+                elevationAdjustmentC: c.elevationAdjustmentC,
+                elevationMeters: c.elevationMeters
             )
             XCTAssertEqual(actual, c.bullets)
         }
@@ -243,8 +252,10 @@ final class ParityCasesTests: XCTestCase {
                                hourly: [pHr], daily: [], source: "test", fetchedAt: now)
             let cFc = Forecast(location: coord, timeZoneIdentifier: "America/Toronto", current: cCur,
                                hourly: [cHr], daily: [], source: "test", fetchedAt: now)
+            let unit: TemperatureUnit = c.unit == "fahrenheit" ? .fahrenheit : .celsius
             let summary = CommuteCompare.summarize(primaryName: c.primaryName, primary: pFc,
-                                                   compareName: c.compareName, compare: cFc, now: now)
+                                                   compareName: c.compareName, compare: cFc, now: now,
+                                                   temperatureUnit: unit)
             XCTAssertEqual(summary.headline, c.expectedHeadline)
         }
     }

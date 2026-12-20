@@ -80,7 +80,10 @@ struct ModelComparisonView: View {
                     learned: ModelBlend.learned(for: location),
                     observation: observation,
                     appHigh: rows.first(where: { $0.model == usedModel })?.high,
-                    modelHighs: rows.filter { $0.model != usedModel }.compactMap(\.high)
+                    modelHighs: rows.filter { $0.model != usedModel }.compactMap(\.high),
+                    appPrecipMm: rows.first(where: { $0.model == usedModel })?.rainMm,
+                    modelPrecipsMm: rows.filter { $0.model != usedModel }.compactMap(\.rainMm),
+                    elevationMeters: ModelBlend.targetElevation(for: location)
                 )
                 if !whyBullets.isEmpty {
                     Section {

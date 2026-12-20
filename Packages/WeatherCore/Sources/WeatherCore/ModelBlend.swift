@@ -167,7 +167,7 @@ public enum ModelBlend {
         lock.lock(); _targetElevation[key] = meters; lock.unlock()
     }
 
-    static func targetElevation(for coordinate: Coordinate) -> Double? {
+    public static func targetElevation(for coordinate: Coordinate) -> Double? {
         lock.lock(); defer { lock.unlock() }
         return _targetElevation[spotKey(coordinate)]
     }
