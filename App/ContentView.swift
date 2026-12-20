@@ -728,21 +728,17 @@ struct DailyRow: View {
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(isToday ? "Today" : day.date.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.abbreviated)))
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(isToday ? Brand.gold : .white)
-                    Text(day.date.formatted(Date.FormatStyle(timeZone: timeZone).day()))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                Text(isToday ? "Today" : day.date.formatted(Date.FormatStyle(timeZone: timeZone).weekday(.abbreviated)))
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(isToday ? Brand.gold : .white)
+                Text(day.date.formatted(Date.FormatStyle(timeZone: timeZone).month(.abbreviated).day()))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.6))
                 if let confidence = day.confidence {
                     ConfidenceMark(confidence: confidence)
                 }
             }
-            .frame(width: 70, alignment: .leading)
+            .frame(width: 60, alignment: .leading)
             // The chance with the day's amount under it ("58%" over "1 mm"), so a likely but light
             // day reads as light at a glance (CP24's daily rows, Saad, 2026-12-12).
             VStack(spacing: 1) {

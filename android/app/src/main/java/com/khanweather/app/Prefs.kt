@@ -224,7 +224,7 @@ object TimeText {
 
     /** "Mon" */
     fun weekdayShort(t: Epoch, zone: String) = format(t, zone, "EEE")
-    fun dayOfMonth(t: Epoch, zone: String) = format(t, zone, "d")
+    fun monthDay(t: Epoch, zone: String) = format(t, zone, "MMM d")
     /** "Monday" */
     fun weekday(t: Epoch, zone: String) = format(t, zone, "EEEE")
     /** "Monday 3 pm" */
