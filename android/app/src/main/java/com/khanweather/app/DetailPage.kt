@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,8 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.khanweather.core.*
 
 /** Colour for a scale row's tone: green fine, yellow mild, orange take care, red serious, purple extreme. */
@@ -42,15 +43,21 @@ fun scaleToneColor(tone: Int): Color = when {
  * The page a detail tile opens: the tile's number and note, the next 24 hours on a chart, a few facts
  * and the scale the number is judged on. Same as iOS `DetailPageSheet`.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailPageDialog(forecast: Forecast, kind: DetailKind, title: String, value: String, icon: ImageVector,
                      note: String, onDismiss: () -> Unit) {
     val zone = forecast.timeZoneIdentifier
     val page = forecast.detailPage(kind, hourText = { TimeText.hour(it, zone) }, timeText = { TimeText.time(it, zone) })
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0F1421),
+        contentColor = Color.White,
+    ) {
         Column(
-            Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF0F1421)).verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -86,7 +86,7 @@ class DisplayConsistencyTest {
     }
 
     @Test fun hourlyPeakAndOutlookMatchDailyHighWhenExtremesIncludePeak() {
-        var f = forecast { h -> if (h == 13) 13.1 else if (h == 6) 4.0 else 8.0 }
+        var f = forecast { h -> if (h == 13) 13.7 else if (h == 6) 4.0 else 8.0 }
         val temps = OpenMeteoProvider.ModelTemperatures()
         for (h in f.hourly) temps.hourly[h.time.toLong()] = OpenMeteoProvider.ModelTemperatures.Hour(h.temperature, null, h.temperature, h.temperature, 6, 0, 0)
         f = f.applying(temps)

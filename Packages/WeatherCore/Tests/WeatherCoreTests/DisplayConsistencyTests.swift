@@ -124,7 +124,7 @@ final class DisplayConsistencyTests: XCTestCase {
     }
 
     func testHourlyPeakAndOutlookMatchDailyHighWhenExtremesIncludePeak() {
-        var f = forecast { h in h == 13 ? 13.1 : (h == 6 ? 4.0 : 8.0) }
+        var f = forecast { h in h == 13 ? 13.7 : (h == 6 ? 4.0 : 8.0) }
         var temps = OpenMeteoProvider.ModelTemperatures()
         for h in f.hourly {
             temps.hourly[Int(h.time.timeIntervalSince1970)] = .init(temperature: h.temperature, feelsLike: nil,
@@ -132,7 +132,7 @@ final class DisplayConsistencyTests: XCTestCase {
                                                                     count: 6, wet: 0, freezing: 0)
         }
         f = f.applying(temps)
-        // Daily high is 13.1 + 0.9 = 14.0.
+        // Daily high is 13.7 + 0.3 = 14.0.
         XCTAssertEqual(f.daily[0].high, 14.0, accuracy: 0.001)
         let eightAM = midnight.addingTimeInterval(8 * 3600)
         f.current.time = eightAM
@@ -141,10 +141,10 @@ final class DisplayConsistencyTests: XCTestCase {
         XCTAssertEqual(strip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
         let dayStrip = f.displayHours(on: f.daily[0], at: eightAM)
         XCTAssertEqual(dayStrip.map(\.temperature).max() ?? 0, 14.0, accuracy: 0.001)
-        // The hours either side rise too (0.9 x 0.65, 0.9 x 0.3), so the peak isn't a one-hour spike.
+        // The hours either side rise too (0.3 x 0.65, 0.3 x 0.3), so the peak isn't a one-hour spike.
         func at(_ h: Double) -> Double? { dayStrip.first { $0.time == midnight.addingTimeInterval(h * 3600) }?.temperature }
-        XCTAssertEqual(at(12) ?? 0, 8.0 + 0.9 * 0.65, accuracy: 0.001)
-        XCTAssertEqual(at(15) ?? 0, 8.0 + 0.9 * 0.3, accuracy: 0.001)
+        XCTAssertEqual(at(12) ?? 0, 8.0 + 0.3 * 0.65, accuracy: 0.001)
+        XCTAssertEqual(at(15) ?? 0, 8.0 + 0.3 * 0.3, accuracy: 0.001)
         XCTAssertEqual(at(17) ?? 0, 8.0, accuracy: 0.001)
 
         let fmt = DateFormatter()

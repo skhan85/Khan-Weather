@@ -481,14 +481,10 @@ public enum ModelBlend {
     // MARK: Daily high and low
 
     /// Added to the warmest blended hour for the daily high. The real high falls between hours,
-    /// and the blend (an average) runs below each model's own peak. Scored worldwide against
-    /// official daily highs (NOAA GHCN-Daily, tools/score_highlow.py, 34 airports in North America,
-    /// Europe and Australia/NZ, Jan-Oct 2026): the blend's high needed +0.9 on average (median
-    /// +1.0), about the same in every region. Fitted on the other airports and scored on the one
-    /// left out, +0.9 cut tomorrow's high error from 1.08 to 0.97 (day after: 1.20 to 1.09) and
-    /// helped in all four regions. Was 0.4, fitted at six Ontario stations only.
-    /// The high can sit a degree above the warmest hour shown; that's where real highs land.
-    public static let highAllowance: Double = 0.9
+    /// and `phaseHighLift` already lifts toward the blended per-model peak; `app-scores.md`
+    /// (18 place-evenings against local stations) showed `0.9` on top of `phaseHighLift` left a
+    /// `+0.88°` warm bias on tomorrow's high, so `0.3` keeps the between-hour peak without overshooting.
+    public static let highAllowance: Double = 0.3
     /// Taken off the coldest blended hour for the low: the coldest hourly reading was 0.37-0.66°
     /// above the recorded low at the same stations. The worldwide check (tools/score_highlow.py)
     /// agreed: 0.5 scored as well as a fitted constant in every region, so it stays.
