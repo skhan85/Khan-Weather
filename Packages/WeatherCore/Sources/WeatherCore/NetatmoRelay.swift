@@ -200,7 +200,9 @@ public struct HyperlocalObservationProvider: ObservationProvider {
     }
 
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
-        async let a = try? official.observation(near: coordinate)
+        // Cap official stations at homeDeadline too, so a slow ECCC/METAR lookup never blows the
+        // caller's 8s budget and discards fresh local PWS stations.
+        async let a = Deadline.run(Self.homeDeadline) { try? await official.observation(near: coordinate) }
         // Home stations get a little under the app's 8 s wait, so a slow relay still leaves the
         // official reading rather than nothing.
         let netatmo = self.netatmo
