@@ -63,8 +63,7 @@ class FlurriesTest {
 
     @Test
     fun weakSnowVirgaInDryAirIgnoredWhenModelsAndStationsDry() {
-        val now = 1_797_733_560.0
-        val base = forecast(temperature = -1.0, humidity = 70.0, snowAt = null, now = now)
+        val base = forecast(rh = 70.0, snowAt = null, t = -1.0)
         val virga = RadarNow(0.22, 0.24, now)
         val afterRadar = base.applyingRadar(virga)
         assertEquals(WeatherCondition.mostlyCloudy, afterRadar.current.condition)
@@ -72,7 +71,7 @@ class FlurriesTest {
 
         // Heavier echo (>= 0.5 cm/h) or damp air (>= 80% RH) still counts.
         assertEquals(WeatherCondition.snow, base.applyingRadar(RadarNow(0.6, 0.6, now)).current.condition)
-        val damp = forecast(temperature = -1.0, humidity = 85.0, snowAt = null, now = now)
+        val damp = forecast(rh = 85.0, snowAt = null, t = -1.0)
         assertEquals(WeatherCondition.snow, damp.applyingRadar(virga).current.condition)
     }
 }
