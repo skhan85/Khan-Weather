@@ -276,6 +276,20 @@ public extension Forecast {
     /// The weakest extrapolated snow echo (cm/h) that counts as snow on its way.
     static let snowEchoFloor: Double = 0.2
 
+    /// Minimum snow echo rate (cm/h) expected to reach the ground rather than sublimate as virga.
+    /// In sub-saturated air (< 80% RH) with dry models and no nearby snow reports, weak echoes
+    /// (< 0.5 cm/h) evaporate before reaching the surface.
+    static func snowEchoMinRate(humidity: Double?, condition: WeatherCondition,
+                                snowNearby: Bool, modelsWet: Bool,
+                                radarSnowingNow: Bool = false) -> Double {
+        if snowNearby { return snowEchoFloor }
+        let rh = humidity ?? 100
+        if rh < 55 { return 0.50 }
+        if condition == .clear && rh < 75 && !radarSnowingNow { return 0.50 }
+        if rh < 80 && !modelsWet { return 0.50 }
+        return snowEchoFloor
+    }
+
     /// Rain or snow falling now would be snow (`RadarNow.isSnow`, without the models' vote).
     var snowAirNow: Bool {
         RadarNow.isSnow(temperature: current.temperature, humidity: current.humidity,
@@ -293,7 +307,11 @@ public extension Forecast {
         let windowEnd = now.addingTimeInterval(Self.nowcastWindow)
         if let nc, !nc.slots.isEmpty {
             evidence.radarSource = nc.source ?? "Radar"
-            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature, snowy: snowAirNow)
+            let snowConfirmed = snowReportedNearby || (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare || evidence.modelFirstWet != nil
+            let snowFloor = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
+                                                 snowNearby: snowReportedNearby, modelsWet: snowConfirmed,
+                                                 radarSnowingNow: radarNow?.isSnowing == true)
+            evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature, snowy: snowAirNow, snowFloor: snowFloor)
         }
         noted.nowcastEvidence = evidence
         guard let nc, !nc.slots.isEmpty, !minutely.isEmpty else { return noted }
@@ -348,8 +366,10 @@ public extension Forecast {
             // skies are clear and the live radar check isn't snowing, or snow is reported nearby.
             let minRate: Double
             if snowRate > 0 {
-                let clearDry = current.condition == .clear && rh < 75 && radarNow?.isSnowing != true
-                minRate = ((rh < 55 || clearDry) && !snowReportedNearby) ? 0.50 : Self.snowEchoFloor
+                let modelsWet = (modelWetShare(at: slot.time) ?? 0) >= Self.modelsWetDrizzleShare || evidence.modelFirstWet != nil
+                minRate = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
+                                               snowNearby: snowReportedNearby, modelsWet: modelsWet,
+                                               radarSnowingNow: radarNow?.isSnowing == true)
             } else {
                 minRate = rh < 80 ? 1.0 : rh >= Forecast.dampEchoHumidity ? 0.2 : 0.50
             }
