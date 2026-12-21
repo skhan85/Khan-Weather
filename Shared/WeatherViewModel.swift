@@ -373,7 +373,7 @@ final class WeatherViewModel: ObservableObject {
         // Give local stations a brief 0.75s head start so first paint usually lands straight on the
         // observed temperature instead of flashing the unanchored model first.
         let earlyObs = await Deadline.run(0.75) { await observedTask.value }
-        let recentPrev = previous.flatMap { Date().timeIntervalSince($0.observedAt) < 1800 ? $0 : nil }
+        let recentPrev = previous.flatMap { Date().timeIntervalSince($0.observedAt) < 900 ? $0 : nil }
         guard gen == generation else { blendTask?.cancel(); return }
         var paintedFresh = false
         if case .loaded = state, !showingOldCopy {} else {

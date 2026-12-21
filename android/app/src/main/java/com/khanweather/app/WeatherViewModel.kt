@@ -257,7 +257,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         if (gen != generation) { blendTask.cancel(); return@coroutineScope }
         val earlyObs = withTimeoutOrNull(750) { observedTask.await() }
         if (earlyObs != null) ObservationMemory.remember(target, earlyObs)
-        val recentPrev = ObservationMemory.last(target)?.takeIf { nowEpoch() - it.observedAt < 1800 }
+        val recentPrev = ObservationMemory.last(target)?.takeIf { nowEpoch() - it.observedAt < 900 }
         if (gen != generation) { blendTask.cancel(); return@coroutineScope }
         if (state !is LoadState.Loaded || showingStaleDiskCache) {
             show(with(WeatherLoader) { rawBase.applying(earlyObs ?: recentPrev).calibratingEnsemblePop().agreeingNowWithNowcast() })

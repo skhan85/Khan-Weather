@@ -164,7 +164,7 @@ class NetatmoRelayProvider(
 /** The last home-station reading per spot, so a slow or failed relay answer doesn't flip "now". */
 object HomeStationMemory {
     /** Readings older than this (by the stations' own time) aren't reused. */
-    const val maxAge = 40.0 * 60
+    const val maxAge = 15.0 * 60
     /** Only for the same neighbourhood. */
     const val maxKm = 2.0
     private val entries = mutableListOf<Pair<Coordinate, Observation>>()
@@ -187,9 +187,9 @@ class HyperlocalObservationProvider(
     private val netatmo: ObservationProvider = NetatmoRelayProvider(),
 ) : ObservationProvider {
     override suspend fun observation(near: Coordinate): Observation? = coroutineScope {
-        // Cap official stations at homeDeadline too, so a slow ECCC/METAR lookup never blows the
-        // caller's 8s budget and discards fresh local PWS stations.
-        val a = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { official.observation(near) } } }
+        // Cap official stations at officialDeadline, so a slow ECCC/METAR lookup never stalls
+        // local PWS + radar updates for the full 7s.
+        val a = async { kotlinx.coroutines.withTimeoutOrNull((officialDeadline * 1000).toLong()) { safely { official.observation(near) } } }
         // Home stations get a little under the app's wait, so a slow relay still leaves the official reading.
         if (netatmo is NetatmoRelayProvider) {
             val b = async { kotlinx.coroutines.withTimeoutOrNull((homeDeadline * 1000).toLong()) { safely { netatmo.observationAndGauges(near) } } }
@@ -227,6 +227,7 @@ class HyperlocalObservationProvider(
             return temps.max() - temps.min() <= closeGroupSpread
         }
         const val homeDeadline = 7.0
+        const val officialDeadline = 3.0
 
         fun mergeGauges(base: Observation, gauges: Triple<Int, Double, List<GaugeReading>>): Observation {
             return if (base.rainLastHourMm == null || gauges.first >= 2 || (base.distanceKm ?: 0.0) > 5.0) {

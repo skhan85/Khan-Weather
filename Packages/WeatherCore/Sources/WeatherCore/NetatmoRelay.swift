@@ -76,6 +76,7 @@ public struct NetatmoRelayProvider: ObservationProvider {
         parts.queryItems = [URLQueryItem(name: "lat", value: String(format: "%.4f", coordinate.latitude)),
                             URLQueryItem(name: "lon", value: String(format: "%.4f", coordinate.longitude))]
         var request = URLRequest(url: parts.url!, timeoutInterval: timeout)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await loader(request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw ForecastError.httpStatus(http.statusCode) }
@@ -200,9 +201,9 @@ public struct HyperlocalObservationProvider: ObservationProvider {
     }
 
     public func observation(near coordinate: Coordinate) async throws -> Observation? {
-        // Cap official stations at homeDeadline too, so a slow ECCC/METAR lookup never blows the
-        // caller's 8s budget and discards fresh local PWS stations.
-        async let a = Deadline.run(Self.homeDeadline) { try? await official.observation(near: coordinate) }
+        // Cap official stations at officialDeadline when home stations are in play, so a slow
+        // ECCC/METAR lookup never stalls local PWS + radar updates for the full 7s.
+        async let a = Deadline.run(Self.officialDeadline) { try? await official.observation(near: coordinate) }
         // Home stations get a little under the app's 8 s wait, so a slow relay still leaves the
         // official reading rather than nothing.
         let netatmo = self.netatmo
@@ -239,6 +240,7 @@ public struct HyperlocalObservationProvider: ObservationProvider {
     }
 
     static let homeDeadline: Double = 7
+    static let officialDeadline: Double = 3
 
     /// Further than this from a nearby official station, the Netatmo reading is set aside.
     static let officialLimit: Double = 2
@@ -312,7 +314,7 @@ enum HomeStationMemory {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var entries: [(at: Coordinate, observation: Observation)] = []
     /// Readings older than this (by the stations' own time) aren't reused.
-    static let maxAge: TimeInterval = 40 * 60
+    static let maxAge: TimeInterval = 15 * 60
     /// Only for the same neighbourhood.
     static let maxKm: Double = 2
 
