@@ -114,6 +114,8 @@ struct RainCountdownWatchView: View {
                     Text(timerInterval: countdown.updated...at, countsDown: true)
                         .font(.title3.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.leading)
                     ProgressView(timerInterval: countdown.updated...at, countsDown: false) {
                         EmptyView()
@@ -149,10 +151,14 @@ struct RainCountdownTimer: View {
         if let at = countdown.at, at > countdown.updated {
             Text(timerInterval: countdown.updated...at, countsDown: true)
                 .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         } else if countdown.at != nil {
             Text("now")
+                .lineLimit(1)
         } else {
             Text("2 hr+")
+                .lineLimit(1)
         }
     }
 }
@@ -191,9 +197,9 @@ struct RainCountdownLockScreenView: View {
             Spacer(minLength: 8)
             if countdown.at != nil {
                 RainCountdownTimer(countdown: countdown)
-                    .font(.system(size: 30, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 26, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
-                    .frame(maxWidth: 110, alignment: .trailing)
+                    .frame(maxWidth: 120, alignment: .trailing)
             }
         }
     }
