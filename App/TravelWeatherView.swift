@@ -58,6 +58,7 @@ struct TravelWeatherView: View {
     @State private var destPlace: SavedPlace?
     @State private var pickingFor: RouteEndpoint?
     @State private var selectedOffsetHours: Int = 0
+    @State private var routeGeneration: Int = 0
     @State private var customDepartDate: Date?
     @State private var showingDepartPicker = false
     @State private var report: TravelWeatherReport?
@@ -166,12 +167,12 @@ struct TravelWeatherView: View {
         .navigationTitle("Travel Weather")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if let fresh = await LocationManager().currentCoordinate() {
-                gpsLocation = fresh
-            }
             if let pending = pendingRoute {
                 applySavedRoute(pending)
                 pendingRoute = nil
+            }
+            if let fresh = await LocationManager().currentCoordinate() {
+                gpsLocation = fresh
             }
         }
         .onChange(of: pendingRoute) { _, newRoute in
@@ -1036,6 +1037,8 @@ struct TravelWeatherView: View {
 
     private func loadRoute() async {
         guard let o = effectiveOrigin, let d = destPlace else { return }
+        routeGeneration += 1
+        let gen = routeGeneration
         if viaPlace == nil, selectedOffsetHours == 0, customDepartDate == nil,
            let id = activeRouteId(), let cached = Self.loadCachedReport(id: id) {
             report = cached
@@ -1046,8 +1049,10 @@ struct TravelWeatherView: View {
         }
         errorMessage = nil
         defer {
-            loading = false
-            refreshing = false
+            if gen == routeGeneration {
+                loading = false
+                refreshing = false
+            }
         }
         let departEpoch: Double? = if let custom = customDepartDate {
             custom.timeIntervalSince1970
@@ -1067,6 +1072,7 @@ struct TravelWeatherView: View {
                 departEpoch: departEpoch,
                 compare: true
             )
+            guard gen == routeGeneration else { return }
             report = loaded
             selectedAltIndex = 0
             scrubFraction = 0
@@ -1080,7 +1086,7 @@ struct TravelWeatherView: View {
             }
             if roundTrip {
                 let retDepart = (departEpoch ?? Date().timeIntervalSince1970) + Double(returnDelayHours * 3600)
-                returnReport = try? await client.fetch(
+                let retLoaded = try? await client.fetch(
                     originLat: d.coordinate.latitude,
                     originLon: d.coordinate.longitude,
                     destLat: o.coord.latitude,
@@ -1088,11 +1094,13 @@ struct TravelWeatherView: View {
                     departEpoch: retDepart,
                     compare: false
                 )
+                guard gen == routeGeneration else { return }
+                returnReport = retLoaded
             } else {
                 returnReport = nil
             }
         } catch {
-            if report == nil {
+            if gen == routeGeneration, report == nil {
                 errorMessage = "Could not fetch route weather. Check your connection or relay."
             }
         }

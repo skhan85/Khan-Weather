@@ -425,6 +425,7 @@ final class WeatherViewModel: ObservableObject {
             Forecast.radarGaveNoReading(covered: radarCovered, checkDone: radarCheckDone, relayDone: relayDone,
                                         check: currentRadar, relayHasFrames: !(currentBundle?.nowcast?.slots.isEmpty ?? true))
         }
+        var showedFresh = paintedFresh
         func recomputeAndShow() {
             let radarNow = observationSettled ? currentRadar : nil
             let composed = currentBase
@@ -440,6 +441,7 @@ final class WeatherViewModel: ObservableObject {
                 .applyingSatelliteSky(observationSettled ? currentSatellite : nil)
                 .applyingObservedHigh(currentObservedHigh)
             self.show(composed)
+            showedFresh = true
         }
 
         await withTaskGroup(of: ProgressiveStep.self) { group in
@@ -520,6 +522,9 @@ final class WeatherViewModel: ObservableObject {
                     }
                 }
             }
+        }
+        if gen == generation, !showedFresh {
+            recomputeAndShow()
         }
         guard gen == generation, case .loaded(let shown) = state else { return }
         cache[key] = Snapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality, at: Date())
