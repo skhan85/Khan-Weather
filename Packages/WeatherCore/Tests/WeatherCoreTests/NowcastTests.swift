@@ -30,6 +30,16 @@ final class NowcastTests: XCTestCase {
         XCTAssertEqual(n?.text, "Snow stopping in about 1 hr 15 min")
     }
 
+    /// 23 Dec, 6:10 pm in Milton: rain now, a dry hour, then rain again. Not "then dry".
+    func testOnAndOff() {
+        let f = forecast([(0.1, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0.1, 0), (0.2, 0), (0.1, 0)])
+        let n = f.nowcast(at: start)
+        XCTAssertEqual(n, Nowcast(kind: .rain, change: .stopping(minutes: 15), resumesInMinutes: 75))
+        XCTAssertEqual(n?.text, "On and off rain for the next 2 hours")
+        XCTAssertEqual(n?.shortText, "On and off rain")
+        XCTAssertEqual(n?.minutesUntilChange, 15)
+    }
+
     func testContinuing() {
         let f = forecast(Array(repeating: (0.5, 0), count: 12))
         XCTAssertEqual(f.nowcast(at: start)?.change, .continuing)

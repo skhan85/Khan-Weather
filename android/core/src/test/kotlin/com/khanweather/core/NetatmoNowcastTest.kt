@@ -250,6 +250,14 @@ class NowcastTest {
         assertEquals("Snow stopping in about 1 hr 15 min", n?.text)
     }
 
+    /** 23 Dec, 6:10 pm in Milton: rain now, a dry hour, then rain again. Not "then dry". */
+    @Test fun onAndOff() {
+        val n = forecast(listOf(0.1 to 0.0) + List(4) { 0.0 to 0.0 } + listOf(0.1 to 0.0, 0.2 to 0.0, 0.1 to 0.0)).nowcast(start)
+        assertEquals(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Stopping(15), resumesInMinutes = 75), n)
+        assertEquals("On and off rain for the next 2 hours", n?.text)
+        assertEquals("On and off rain", n?.shortText)
+    }
+
     @Test fun continuing() {
         assertEquals(Nowcast.Change.Continuing, forecast(List(12) { 0.5 to 0.0 }).nowcast(start)?.change)
     }

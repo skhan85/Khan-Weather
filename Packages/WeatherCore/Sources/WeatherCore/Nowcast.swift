@@ -30,15 +30,25 @@ public struct Nowcast: Equatable, Sendable {
 
     public var kind: Kind
     public var change: Change
+    /// With `.stopping`: minutes from now until it starts again within the two hours, nil when it
+    /// stays dry. 23 Dec, 6:10 pm in Milton: "Rain stopping in about 5 min" and "Rain ends around
+    /// 6:14 PM, then dry" over bars that were wet again from 7:15, while The Weather Network said
+    /// "On and off rain for the next 3 hours".
+    public var resumesInMinutes: Int?
 
-    public init(kind: Kind, change: Change) {
+    public init(kind: Kind, change: Change, resumesInMinutes: Int? = nil) {
         self.kind = kind
         self.change = change
+        self.resumesInMinutes = resumesInMinutes
     }
+
+    /// "rain", "snow", "rain and snow" for the middle of a sentence.
+    var lowerNoun: String { kind.noun.lowercased() }
 
     public var text: String {
         switch change {
         case .starting(let m): return "\(kind.noun) starting in about \(Self.duration(m))"
+        case .stopping where resumesInMinutes != nil: return "On and off \(lowerNoun) for the next 2 hours"
         case .stopping(let m): return "\(kind.noun) stopping in about \(Self.duration(m))"
         case .continuing: return "\(kind.noun) for at least the next 2 hours"
         case .now: return "\(kind.noun) now"
@@ -50,6 +60,7 @@ public struct Nowcast: Equatable, Sendable {
     public var shortText: String {
         switch change {
         case .starting(let m): return "\(kind.noun) in \(Self.duration(m))"
+        case .stopping where resumesInMinutes != nil: return "On and off \(lowerNoun)"
         case .stopping(let m): return "\(kind.noun) ends in \(Self.duration(m))"
         case .continuing: return "\(kind.noun) next 2 hr"
         case .now: return "\(kind.noun) now"
@@ -387,8 +398,11 @@ public extension Forecast {
             if !rawFirstWet, slots.dropFirst().allSatisfy({ !$0.isWet }) {
                 return Nowcast(kind: kind, change: .now)
             }
-            if let dry = slots.first(where: { !$0.isWet }) {
-                return Nowcast(kind: kind, change: .stopping(minutes: Nowcast.minutes(from: now, to: dry.time)))
+            if let dryIndex = slots.firstIndex(where: { !$0.isWet }) {
+                // Wet again later in the two hours: "On and off rain", with the dry break's times.
+                let back = slots[dryIndex...].first(where: \.isWet)
+                return Nowcast(kind: kind, change: .stopping(minutes: Nowcast.minutes(from: now, to: slots[dryIndex].time)),
+                               resumesInMinutes: back.map { Nowcast.minutes(from: now, to: $0.time) })
             }
             return Nowcast(kind: kind, change: .continuing)
         }

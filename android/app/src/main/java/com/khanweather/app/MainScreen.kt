@@ -726,7 +726,10 @@ fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: Str
             val t = TimeText.time(nowEpoch() + m * 60.0, zone)
             val line = when (nowcast.change) {
                 is Nowcast.Change.Starting -> "Dry until about $t"
-                is Nowcast.Change.Stopping -> "${nowcast.kind.noun} ends around $t, then dry"
+                // A dry break with more to come: "Dry from about 6:15 PM to 7:15 PM".
+                is Nowcast.Change.Stopping -> nowcast.resumesInMinutes?.let { back ->
+                    "Dry from about $t to ${TimeText.time(nowEpoch() + back * 60.0, zone)}"
+                } ?: "${nowcast.kind.noun} ends around $t, then dry"
                 is Nowcast.Change.Heavier -> "Heavier rain from about $t"
                 Nowcast.Change.Continuing, Nowcast.Change.Now -> null
             }
