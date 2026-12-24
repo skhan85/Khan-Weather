@@ -30,6 +30,23 @@ class NowcastSourcesTest {
         assertEquals(Nowcast.Change.Starting(35), f.nowcast(start)?.change)
     }
 
+    /** 23 Dec, 11:14 pm in Milton: Models chip "Dry" while two models had light rain. Same as iOS. */
+    @Test fun modelsChipShowsASplit() {
+        fun chip(wet: Int, n: Int): NowcastChip? {
+            val f = forecast(List(8) { 0.0 })
+            f.hourly = listOf(HourlyForecast(start, 5.0, condition = WeatherCondition.overcast).apply { modelCount = n; modelsWet = wet })
+            f.nowcastEvidence = NowcastEvidence()
+            return f.nowcastChips(start + 600).firstOrNull { it.source == "Models" }
+        }
+        assertEquals("Dry", chip(0, 6)?.value)
+        assertEquals("Mostly dry", chip(2, 6)?.value)
+        assertEquals("2 of 6 show rain", chip(2, 6)?.detail)
+        assertEquals(false, chip(2, 6)?.wet)
+        assertEquals("Light rain", chip(3, 6)?.value)
+        assertEquals(true, chip(3, 6)?.wet)
+        assertEquals("Dry", chip(1, 2)?.value)
+    }
+
     @Test fun chipsAgreeAndDisagree() {
         val f = forecast(listOf(0.0, 0.0, 0.6, 0.6, 0.6, 0.0, 0.0, 0.0))
         val o = Observation("Milton", start, 5.0, distanceKm = 2.0)

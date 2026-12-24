@@ -47,6 +47,28 @@ final class NowcastSourcesTests: XCTestCase {
         XCTAssertEqual(f.nowcast(at: start)?.change, .starting(minutes: 35))
     }
 
+    /// 23 Dec, 11:14 pm in Milton: the blend's 15-minute data was dry, the Models chip said "Dry",
+    /// yet two of the blend's models had light rain and it was drizzling.
+    func testModelsChipShowsASplit() {
+        func chip(wet: Int, of n: Int) -> NowcastChip? {
+            var f = forecast(Array(repeating: 0, count: 8))
+            var h = HourlyForecast(time: start, temperature: 5, condition: .overcast)
+            h.modelCount = n
+            h.modelsWet = wet
+            f.hourly = [h]
+            f.nowcastEvidence = NowcastEvidence()
+            return f.nowcastChips(at: start.addingTimeInterval(600)).first { $0.source == .models }
+        }
+        XCTAssertEqual(chip(wet: 0, of: 6)?.value, "Dry")
+        XCTAssertNil(chip(wet: 0, of: 6)?.detail)
+        XCTAssertEqual(chip(wet: 2, of: 6)?.value, "Mostly dry")
+        XCTAssertEqual(chip(wet: 2, of: 6)?.detail, "2 of 6 show rain")
+        XCTAssertEqual(chip(wet: 2, of: 6)?.wet, false)
+        XCTAssertEqual(chip(wet: 3, of: 6)?.value, "Light rain")
+        XCTAssertEqual(chip(wet: 3, of: 6)?.wet, true)
+        XCTAssertEqual(chip(wet: 1, of: 2)?.value, "Dry", "fewer than 3 models: no split shown")
+    }
+
     func testChipsAgreeAndDisagree() {
         var f = forecast([0, 0, 0.6, 0.6, 0.6, 0, 0, 0])
         var obs = Observation(stationName: "Milton", observedAt: start, temperature: 5, distanceKm: 2)
