@@ -1,0 +1,61 @@
+name: App source
+
+# Publishes apps.json on the altsource branch: an AltStore-format source listing the newest
+# Khan Weather and KhanFliX (NuvioMobile fork) releases, so BariStore, SideStore or AltStore
+# offer each new build as an update. Add this address as a source:
+#   https://raw.githubusercontent.com/skhan85/Khan-Weather/altsource/apps.json
+#
+# Runs after each build (a new Khan Weather release) and after each App forecast log run, which
+# the VPS cron starts every hour, so KhanFliX releases from the other repository show up within
+# about an hour. GitHub's own schedule runs here only a few times a day, so it is a backstop.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_run:
+    workflows:
+      - Build unsigned IPA
+      - App forecast log
+    types: [completed]
+    branches: [main]
+  pull_request:
+    paths:
+      - tools/make_altsource.py
+      - .github/workflows/altsource.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: altsource
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the published source
+        run: |
+          git fetch --depth 1 origin altsource && git show FETCH_HEAD:apps.json > previous.json || echo '{}' > previous.json
+
+      - name: Make apps.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/make_altsource.py apps.json previous.json
+
+      - name: Publish to the altsource branch
+        if: github.event_name != 'pull_request'
+        run: |
+          if cmp -s apps.json previous.json; then echo "No new releases."; exit 0; fi
+          mkdir out && cp apps.json out/
+          cd out
+          git init -q -b altsource
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add apps.json
+          git commit -qm "Source for ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" altsource
