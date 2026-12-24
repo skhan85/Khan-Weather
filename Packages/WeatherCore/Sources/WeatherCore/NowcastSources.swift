@@ -143,6 +143,12 @@ public extension Forecast {
                     detail = "\(w) of \(count) agree"
                 }
                 add(.models, when(first, n), detail, wet: true)
+            } else if let split = modelsSplit(from: now, until: end) {
+                // The blend's 15-minute data stays under the wet line, but some models still have
+                // rain in these hours. 23 Dec, 11:14 pm in Milton: the chip said "Dry" while the
+                // Canadian high-res model and ECMWF both had light rain and it was drizzling.
+                let most = split.wet * 2 >= split.of
+                add(.models, most ? "Light rain" : "Mostly dry", "\(split.wet) of \(split.of) show rain", wet: most)
             } else {
                 add(.models, "Dry", nil, wet: false)
             }
@@ -176,6 +182,17 @@ public extension Forecast {
             add(.reports, text, "\(who), \(mins < 1 ? "just now" : "\(mins) min ago")", wet: ev?.reportWet == true)
         }
         return chips
+    }
+
+    /// The hour from now to `until` with the most of the blend's models (at least 3) showing
+    /// measurable rain, when at least one does: (models wet, models). nil when every model is dry.
+    func modelsSplit(from now: Date, until end: Date) -> (wet: Int, of: Int)? {
+        hourly.filter { $0.time.addingTimeInterval(3600) > now && $0.time < end }
+            .compactMap { h -> (wet: Int, of: Int)? in
+                guard let n = h.modelCount, n >= 3, let w = h.modelsWet, w > 0 else { return nil }
+                return (w, n)
+            }
+            .max { Double($0.wet) / Double($0.of) < Double($1.wet) / Double($1.of) }
     }
 
     /// Notes that the radar was asked for this spot and gave nothing back (`NowcastEvidence.radarNoReading`).

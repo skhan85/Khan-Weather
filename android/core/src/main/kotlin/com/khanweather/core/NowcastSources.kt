@@ -136,7 +136,15 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
             val w = h?.modelsWet
             add("Models", whenText(first, ev.modelKind?.noun ?: "Rain"), if (count != null && w != null && count >= 2) "$w of $count agree" else null, true)
         } else {
-            add("Models", "Dry", null, false)
+            // Blend under the wet line but some models still have rain in these hours (same as iOS:
+            // 23 Dec, 11:14 pm in Milton, "Dry" while HRDPS and ECMWF had light rain).
+            val split = modelsSplit(now, end)
+            if (split != null) {
+                val most = split.first * 2 >= split.second
+                add("Models", if (most) "Light rain" else "Mostly dry", "${split.first} of ${split.second} show rain", most)
+            } else {
+                add("Models", "Dry", null, false)
+            }
         }
     }
 
@@ -173,3 +181,14 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
     }
     return chips
 }
+
+/** The hour from [now] to [end] with the most of the blend's models (at least 3) showing measurable
+ *  rain, when at least one does: (models wet, models). null when every model is dry. Same as iOS. */
+fun Forecast.modelsSplit(now: Epoch, end: Epoch): Pair<Int, Int>? =
+    hourly.filter { it.time + 3600 > now && it.time < end }
+        .mapNotNull { h ->
+            val n = h.modelCount ?: return@mapNotNull null
+            val w = h.modelsWet ?: return@mapNotNull null
+            if (n >= 3 && w > 0) w to n else null
+        }
+        .maxByOrNull { it.first.toDouble() / it.second }
