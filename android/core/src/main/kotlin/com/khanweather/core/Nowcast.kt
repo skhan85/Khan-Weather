@@ -5,7 +5,16 @@ package com.khanweather.core
 import kotlin.math.max
 
 /** "Rain starting in about 20 min" style summary of the next two hours. */
-data class Nowcast(val kind: Kind, val change: Change) {
+data class Nowcast(
+    val kind: Kind,
+    val change: Change,
+    /**
+     * With [Change.Stopping]: minutes from now until it starts again within the two hours, null when
+     * it stays dry. 23 Dec, 6:10 pm in Milton: "Rain stopping in about 5 min" and "then dry" over bars
+     * that were wet again from 7:15, while The Weather Network said "On and off rain".
+     */
+    val resumesInMinutes: Int? = null,
+) {
     enum class Kind(val noun: String) { rain("Rain"), snow("Snow"), mixed("Rain and snow") }
 
     sealed class Change {
@@ -31,7 +40,8 @@ data class Nowcast(val kind: Kind, val change: Change) {
     val text: String
         get() = when (val c = change) {
             is Change.Starting -> "${kind.noun} starting in about ${duration(c.minutes)}"
-            is Change.Stopping -> "${kind.noun} stopping in about ${duration(c.minutes)}"
+            is Change.Stopping -> if (resumesInMinutes != null) "On and off ${kind.noun.lowercase()} for the next 2 hours"
+                else "${kind.noun} stopping in about ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} for at least the next 2 hours"
             Change.Now -> "${kind.noun} now"
             is Change.Heavier -> "Drizzle now, rain in about ${duration(c.minutes)}"
@@ -41,7 +51,8 @@ data class Nowcast(val kind: Kind, val change: Change) {
     val shortText: String
         get() = when (val c = change) {
             is Change.Starting -> "${kind.noun} in ${duration(c.minutes)}"
-            is Change.Stopping -> "${kind.noun} ends in ${duration(c.minutes)}"
+            is Change.Stopping -> if (resumesInMinutes != null) "On and off ${kind.noun.lowercase()}"
+                else "${kind.noun} ends in ${duration(c.minutes)}"
             Change.Continuing -> "${kind.noun} next 2 hr"
             Change.Now -> "${kind.noun} now"
             is Change.Heavier -> "Rain in ${duration(c.minutes)}"
@@ -333,9 +344,12 @@ fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
         if (!rawFirstWet && slots.drop(1).none { it.isWet }) {
             return Nowcast(kind, Nowcast.Change.Now)
         }
-        val dry = slots.firstOrNull { !it.isWet }
-        return if (dry != null) Nowcast(kind, Nowcast.Change.Stopping(Nowcast.minutes(now, dry.time)))
-        else Nowcast(kind, Nowcast.Change.Continuing)
+        val dryIndex = slots.indexOfFirst { !it.isWet }
+        if (dryIndex < 0) return Nowcast(kind, Nowcast.Change.Continuing)
+        // Wet again later in the two hours: "On and off rain", with the dry break's times.
+        val back = slots.drop(dryIndex).firstOrNull { it.isWet }
+        return Nowcast(kind, Nowcast.Change.Stopping(Nowcast.minutes(now, slots[dryIndex].time)),
+            back?.let { Nowcast.minutes(now, it.time) })
     }
     val start = slots.indexOfFirst { it.isWet }
     if (start < 0) return null

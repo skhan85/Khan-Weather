@@ -318,7 +318,12 @@ struct NextTwoHoursView: View {
         let t = TimeText.time(now.addingTimeInterval(Double(m) * 60), timeZone)
         switch nowcast.change {
         case .starting: return "Dry until about \(t)"
-        case .stopping: return "\(nowcast.kind.noun) ends around \(t), then dry"
+        case .stopping:
+            // A dry break with more to come: "Dry from about 6:15 PM to 7:15 PM".
+            if let back = nowcast.resumesInMinutes {
+                return "Dry from about \(t) to \(TimeText.time(now.addingTimeInterval(Double(back) * 60), timeZone))"
+            }
+            return "\(nowcast.kind.noun) ends around \(t), then dry"
         case .heavier: return "Heavier rain from about \(t)"
         case .continuing, .now: return nil
         }
