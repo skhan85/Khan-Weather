@@ -58,9 +58,20 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun show(f: Forecast) {
         unreported = f
-        val shown = f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports))
+        val shown = remembered(f.applyingReports(ConditionReport.merged(Reports.mine(), relayReports)))
         state = LoadState.Loaded(shown)
         if (scoreHere) runCatching { RainScorecardStore.record(shown) }
+    }
+
+    /** `f` with what fell here earlier today (`FellToday`), after noting whether its Now card is wet. */
+    private fun remembered(f: Forecast): Forecast {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val ser = kotlinx.serialization.builtins.ListSerializer(FellToday.serializer())
+        val saved = runCatching { Prefs.prefs.getString("fellToday", null)?.let { json.decodeFromString(ser, it) } }
+            .getOrNull() ?: emptyList()
+        val list = FellToday.updated(saved, f)
+        if (list != saved) Prefs.prefs.edit().putString("fellToday", json.encodeToString(ser, list)).apply()
+        return f.noting(list)
     }
 
     /** This phone's report the Now card is showing, if any. */
@@ -170,7 +181,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 disk.copy(forecast = f, alerts = disk.alerts.filter { (it.expiresAt ?: Double.MAX_VALUE) > nowEpoch() })
             }
             if (snap != null) {
-                state = LoadState.Loaded(snap.forecast)
+                state = LoadState.Loaded(remembered(snap.forecast))
                 placeName = snap.placeName; alerts = snap.alerts; airQuality = snap.airQuality
             } else {
                 state = LoadState.Loading
@@ -182,7 +193,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 val disk = SnapshotStore.load(context, key, maxAge = launchCacheAge)
                 if (disk != null && disk.forecast.fetchedAt > current.fetchedAt) {
                     val f = if (nowEpoch() - disk.forecast.fetchedAt < cacheAge) disk.forecast else disk.forecast.rolledForward()
-                    state = LoadState.Loaded(f)
+                    state = LoadState.Loaded(remembered(f))
                     showingStaleDiskCache = nowEpoch() - disk.forecast.fetchedAt >= cacheAge
                     if (placeName == null) placeName = disk.placeName
                     alerts = disk.alerts.filter { (it.expiresAt ?: Double.MAX_VALUE) > nowEpoch() }
@@ -247,7 +258,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             if (state is LoadState.Loaded) return@coroutineScope
             val cached = SnapshotStore.load(context, key)
             if (cached != null) {
-                state = LoadState.Loaded(cached.forecast.rolledForward())
+                state = LoadState.Loaded(remembered(cached.forecast.rolledForward()))
                 placeName = cached.placeName; alerts = cached.alerts
                 return@coroutineScope
             }

@@ -55,7 +55,18 @@ final class WeatherViewModel: ObservableObject {
     /// Shows `f` with any fresh "what's it doing now" report on top.
     private func show(_ f: Forecast) {
         unreported = f
-        state = .loaded(f.applyingReports(ConditionReportStore.merged(mine: ConditionReportStore.mine(), relay: relayReports)))
+        state = .loaded(remembered(f.applyingReports(ConditionReportStore.merged(mine: ConditionReportStore.mine(), relay: relayReports))))
+    }
+
+    /// `f` with what fell here earlier today (`FellToday`), after noting whether its Now card is wet,
+    /// so today's row in the daily list keeps flurries that have stopped.
+    private func remembered(_ f: Forecast) -> Forecast {
+        let key = "fellToday"
+        let saved = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode([FellToday].self, from: $0) } ?? []
+        let list = FellToday.updated(saved, with: f)
+        if list != saved, let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: key) }
+        return f.noting(fellToday: list)
     }
 
     /// This phone's report that the Now card is showing, if any.
@@ -233,14 +244,14 @@ final class WeatherViewModel: ObservableObject {
             unreported = nil
             if let snap = cache[key], Date().timeIntervalSince(snap.at) < cacheAge {
                 // Saved forecasts were calibrated before saving; calibrating again would push rain chances up.
-                state = .loaded(snap.forecast)
+                state = .loaded(remembered(snap.forecast))
                 placeName = snap.name
                 alerts = snap.alerts
                 airQuality = snap.airQuality
             } else if let cached = Self.loadDiskCache(for: key, maxAge: Self.launchCacheAge) {
                 let shown = Date().timeIntervalSince(cached.forecast.fetchedAt) < cacheAge
                     ? cached.forecast : cached.forecast.rolledForward()
-                state = .loaded(shown)
+                state = .loaded(remembered(shown))
                 showingStaleDiskCache = true
                 showingOldCopy = Date().timeIntervalSince(cached.forecast.fetchedAt) >= cacheAge
                 placeName = place?.name ?? cached.name
@@ -257,7 +268,7 @@ final class WeatherViewModel: ObservableObject {
                cached.forecast.fetchedAt > current.fetchedAt {
                 let shown = Date().timeIntervalSince(cached.forecast.fetchedAt) < cacheAge
                     ? cached.forecast : cached.forecast.rolledForward()
-                state = .loaded(shown)
+                state = .loaded(remembered(shown))
                 showingOldCopy = Date().timeIntervalSince(cached.forecast.fetchedAt) >= cacheAge
                 if placeName == nil { placeName = place?.name ?? cached.name }
                 alerts = cached.alerts.filter { ($0.expiresAt ?? .distantFuture) > Date() }
@@ -360,7 +371,7 @@ final class WeatherViewModel: ObservableObject {
             // Keep showing the last good forecast if we have one.
             if case .loaded = state { return }
             if let cached = Self.loadDiskCache(for: key) {
-                state = .loaded(cached.forecast.rolledForward())
+                state = .loaded(remembered(cached.forecast.rolledForward()))
                 placeName = place?.name ?? cached.name
                 alerts = cached.alerts.filter { ($0.expiresAt ?? .distantFuture) > Date() }
                 airQuality = cached.airQuality

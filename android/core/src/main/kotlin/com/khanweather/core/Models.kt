@@ -277,6 +277,8 @@ data class Forecast(
     var extremesIncludePeak: Boolean? = null,
     /** What radar, the models and reports each said about the next two hours (chips under Next 2 hours). */
     var nowcastEvidence: NowcastEvidence? = null,
+    /** Rain or snow the Now card showed here earlier today (`FellToday`), for today's row. */
+    var fellToday: FellToday? = null,
 ) {
     /** A copy whose lists and nested values can be changed without touching this one. */
     fun deepCopy(): Forecast = copy(
@@ -522,13 +524,15 @@ data class Forecast(
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
         rows[todayIndex] = restOfToday(rows[todayIndex], date)
-        // What's falling now is part of today (iOS, 25 Dec flurries under a dry-cloud row).
-        if (kotlin.math.abs(current.time - date) < 7200 && current.condition.isPrecipitation &&
-            !rows[todayIndex].condition.isPrecipitation) {
-            rows[todayIndex].condition = when (current.condition) {
+        // What's falling now, or fell here earlier today, is part of today (iOS, 25 Dec flurries).
+        val fallingNow = if (kotlin.math.abs(current.time - date) < 7200 && current.condition.isPrecipitation)
+            current.condition else null
+        val wet = fallingNow ?: fellToday?.takeIf { it.covers(this, date) }?.condition
+        if (wet != null && !rows[todayIndex].condition.isPrecipitation) {
+            rows[todayIndex].condition = when (wet) {
                 WeatherCondition.snow, WeatherCondition.snowGrains -> WeatherCondition.snowShowers
                 WeatherCondition.rain -> WeatherCondition.rainShowers
-                else -> current.condition
+                else -> wet
             }
         }
         val tonight = tonightLow(date)
