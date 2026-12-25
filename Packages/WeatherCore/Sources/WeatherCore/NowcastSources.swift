@@ -167,11 +167,12 @@ public extension Forecast {
                 add(.stations, "Rain", "\(WeatherFormat.precipitationAmount(mm)) last hour", wet: true)
             } else if o.condition?.isPrecipitation == true, o.skyIsLocal {
                 add(.stations, o.conditionText ?? o.condition?.description ?? "Rain", o.skyStationName.map { WeatherFormat.plainStationName($0) }, wet: true)
-            } else if o.gaugesSayDry {
+            } else if o.gaugesSayDry, current.temperature > 1 {
                 let n = o.rainGauges ?? 0
                 add(.stations, "Dry", "\(n) rain gauge\(n == 1 ? "" : "s")", wet: false)
             } else {
-                add(.stations, "Dry", "None reporting rain", wet: false)
+                // Below freezing the gauges can't catch snow, so they don't make it "Dry".
+                add(.stations, "Dry", current.temperature > 1 ? "None reporting rain" : "No snow reported", wet: false)
             }
         }
 

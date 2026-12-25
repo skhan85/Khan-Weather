@@ -164,11 +164,11 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
             }
             o.condition?.isPrecipitation == true && o.skyIsLocal ->
                 add("Stations", o.conditionText ?: "Rain", o.skyStationName?.let { WeatherFormat.plainStationName(it) }, true)
-            o.gaugesSayDry -> {
+            o.gaugesSayDry && current.temperature > 1 -> {
                 val n = o.rainGauges ?: 0
                 add("Stations", "Dry", "$n rain gauge${if (n == 1) "" else "s"}", false)
             }
-            else -> add("Stations", "Dry", "None reporting rain", false)
+            else -> add("Stations", "Dry", if (current.temperature > 1) "None reporting rain" else "No snow reported", false)
         }
     }
 

@@ -581,6 +581,12 @@ public struct Forecast: Equatable, Codable, Sendable {
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
         rows[todayIndex] = restOfToday(rows[todayIndex], at: date)
+        // 25 Dec, 10:52 am in Milton: flurrying, the Now card said so, and today's row showed a dry
+        // cloud because no model had snow in the hours left. What's falling now is part of today.
+        if abs(current.time.timeIntervalSince(date)) < 7200, current.condition.isPrecipitation,
+           !rows[todayIndex].condition.isPrecipitation {
+            rows[todayIndex].condition = Self.showers(current.condition)
+        }
         if let tonight = tonightLow(from: date) {
             let allowance = extremesIncludePeak == true ? ModelBlend.lowAllowance : 0
             var low = tonight - allowance
@@ -639,6 +645,15 @@ public struct Forecast: Equatable, Codable, Sendable {
             d.precipitationHours = max(0, wetHours - Double(past.filter { ($0.precipitation ?? 0) >= 0.1 }.count))
         }
         return Self.headline(d, hours: rest)
+    }
+
+    /// What's falling now as a day's icon: snow or rain showers for a passing fall.
+    internal static func showers(_ c: WeatherCondition) -> WeatherCondition {
+        switch c {
+        case .snow, .snowGrains: return .snowShowers
+        case .rain: return .rainShowers
+        default: return c
+        }
     }
 
     /// Today's row as displayed (see `displayDaily`).

@@ -194,13 +194,20 @@ public extension Forecast {
             gauges = [GaugeReading(name: WeatherFormat.plainStationName(o.stationName), distanceKm: o.distanceKm ?? 0,
                                    mm: mm, observedAt: o.observedAt)]
         }
+        // 25 Dec, 10:50 am in Milton: flurrying at -2°, Campbellville (8 km) reporting flurries, and
+        // all 5 gauges read "Dry last hour", marked as differing. Home gauges aren't heated: snow sits
+        // in the funnel unmeasured, so below freezing a dry gauge says nothing (the app already
+        // ignores them there, see `gaugesSayDry` uses); the list now says so.
+        let frozen = current.temperature <= 1
         for (i, g) in gauges.sorted(by: { $0.distanceKm < $1.distanceKm }).enumerated() {
             let wet = g.mm >= 0.1
+            let ignored = frozen && !wet
             rows.append(NowcastSourceRow(
                 id: "gauge-\(i)", title: g.name,
                 value: wet ? "\(WeatherFormat.precipitationAmount(g.mm)) last hour" : "Dry last hour",
                 detail: detail(g.distanceKm, g.observedAt),
-                wet: wet, agrees: wet == headlineWet, note: wet == headlineWet ? nil : Self.differsNote))
+                wet: wet, agrees: !ignored && wet == headlineWet, counted: !ignored,
+                note: ignored ? Self.gaugeSnowNote : wet == headlineWet ? nil : Self.differsNote))
         }
 
         // The sky station within 10 km, when it reports rain or snow itself.
@@ -252,6 +259,9 @@ public extension Forecast {
         let summary: String
         if n == 0 {
             summary = "No rain gauges report near you."
+        } else if peak < 0.1, frozen {
+            summary = n == 1 ? "The rain gauge near you can't catch snow, so it doesn't count below freezing."
+                : "The \(n) rain gauges near you can't catch snow, so they don't count below freezing."
         } else if peak < 0.1 {
             summary = n == 1 ? "The rain gauge near you was dry in the last hour."
                 : "All \(n) rain gauges near you were dry in the last hour."
@@ -264,6 +274,9 @@ public extension Forecast {
             title: "Stations", summary: summary, rows: rows,
             footnote: "Rain gauges within \(WeatherFormat.roughDistance(Observation.localRadiusKm)) decide. While they're dry, rain reported farther away doesn't count, except drizzle, which is too light for gauges and radar to catch.")
     }
+
+    /// Why a dry home rain gauge is left out below freezing.
+    static let gaugeSnowNote = "Not counted: home rain gauges aren't heated and can't catch snow"
 
     /// "European (ECMWF)" for "ecmwf_ifs025".
     static func modelName(_ raw: String) -> String { WeatherModel(rawValue: raw)?.name ?? raw }
