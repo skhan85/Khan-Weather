@@ -47,6 +47,17 @@ final class RestOfTodayTests: XCTestCase {
                         current: current, hourly: hours, daily: [today, tomorrow], source: "test", fetchedAt: midnight)
     }
 
+    /// 25 Dec, 10:52 am in Milton: flurrying now, no model snow in the hours left, row showed a cloud.
+    func testFallingNowMakesTodayWet() throws {
+        var f = forecast { _ in nil }
+        let late = midnight.addingTimeInterval(10 * 3600 + 52 * 60)
+        f.current.time = late
+        f.current.condition = .snow
+        XCTAssertEqual(f.displayDay(at: late)?.condition, .snowShowers)
+        f.current.condition = .overcast
+        XCTAssertEqual(f.displayDay(at: late)?.condition, .overcast)
+    }
+
     func testSnowThatEndedOvernightLeavesTodayDry() throws {
         // 1 mm of snow at midnight and 1 AM, dry after.
         let f = forecast { h -> Wet? in

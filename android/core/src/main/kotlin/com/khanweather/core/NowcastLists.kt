@@ -223,6 +223,9 @@ fun Forecast.nowcastModelList(now: Epoch = nowEpoch(), time: (Epoch) -> String):
     return NowcastSourceList("Models", summary, rows, footnote)
 }
 
+/** Why a dry home rain gauge is left out below freezing. */
+const val gaugeSnowNote = "Not counted: home rain gauges aren't heated and can't catch snow"
+
 /**
  * Each rain gauge near you and each station reporting rain, drizzle or snow, for the list behind
  * the Stations box, with the ones that don't count marked. Same as iOS `nowcastStationList`.
@@ -244,13 +247,17 @@ fun Forecast.nowcastStationList(now: Epoch = nowEpoch(), time: (Epoch) -> String
     if (gauges.isEmpty() && (o.rainGauges ?: 0) > 0 && official != null) {
         gauges = listOf(GaugeReading(WeatherFormat.plainStationName(o.stationName), o.distanceKm ?: 0.0, official, o.observedAt))
     }
+    // Below freezing a dry home gauge says nothing: it isn't heated and can't catch snow (iOS, 25 Dec).
+    val frozen = current.temperature <= 1
     gauges.sortedBy { it.distanceKm }.forEachIndexed { i, g ->
         val wet = g.mm >= 0.1
+        val ignored = frozen && !wet
         rows += NowcastSourceRow(
             "gauge-$i", g.name,
             if (wet) "${WeatherFormat.rainAmount(g.mm)} last hour" else "Dry last hour",
             detail(g.distanceKm, g.observedAt),
-            wet, wet == headlineWet, note = if (wet == headlineWet) null else nowcastDiffersNote,
+            wet, !ignored && wet == headlineWet, !ignored,
+            note = if (ignored) gaugeSnowNote else if (wet == headlineWet) null else nowcastDiffersNote,
         )
     }
 
@@ -301,6 +308,8 @@ fun Forecast.nowcastStationList(now: Epoch = nowEpoch(), time: (Epoch) -> String
     val wetGauges = gauges.count { it.mm >= 0.1 }
     val summary = when {
         n == 0 -> "No rain gauges report near you."
+        peak < 0.1 && frozen -> if (n == 1) "The rain gauge near you can't catch snow, so it doesn't count below freezing."
+            else "The $n rain gauges near you can't catch snow, so they don't count below freezing."
         peak < 0.1 -> if (n == 1) "The rain gauge near you was dry in the last hour."
             else "All $n rain gauges near you were dry in the last hour."
         listed || n == 1 -> "$wetGauges of $n rain gauge${if (n == 1) "" else "s"} near you caught rain in the last hour."

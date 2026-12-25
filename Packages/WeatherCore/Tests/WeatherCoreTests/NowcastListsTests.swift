@@ -113,6 +113,21 @@ final class NowcastListsTests: XCTestCase {
         }
     }
 
+    /// 25 Dec, 10:50 am in Milton: flurrying at -2°, and all 5 gauges read "Dry", marked as differing.
+    func testDryGaugesDontCountBelowFreezing() throws {
+        var f = milton()
+        f.current.temperature = -2
+        let list = try XCTUnwrap(f.nowcastStationList(at: now, time: { _ in "T" }))
+        XCTAssertEqual(list.summary, "The 5 rain gauges near you can't catch snow, so they don't count below freezing.")
+        let gauges = list.rows.filter { $0.id.hasPrefix("gauge-") }
+        XCTAssertFalse(gauges.isEmpty)
+        for g in gauges {
+            XCTAssertFalse(g.counted)
+            XCTAssertEqual(g.note, Forecast.gaugeSnowNote)
+        }
+        XCTAssertNotEqual(f.nowcastChips(at: now).first { $0.source == .stations }?.detail, "5 rain gauges")
+    }
+
     func testRainReportedCloseByCounts() throws {
         let f = milton(wetKm: 8)
         let list = try XCTUnwrap(f.nowcastStationList(at: now, time: { _ in "T" }))

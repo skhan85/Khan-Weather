@@ -522,6 +522,15 @@ data class Forecast(
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
         rows[todayIndex] = restOfToday(rows[todayIndex], date)
+        // What's falling now is part of today (iOS, 25 Dec flurries under a dry-cloud row).
+        if (kotlin.math.abs(current.time - date) < 7200 && current.condition.isPrecipitation &&
+            !rows[todayIndex].condition.isPrecipitation) {
+            rows[todayIndex].condition = when (current.condition) {
+                WeatherCondition.snow, WeatherCondition.snowGrains -> WeatherCondition.snowShowers
+                WeatherCondition.rain -> WeatherCondition.rainShowers
+                else -> current.condition
+            }
+        }
         val tonight = tonightLow(date)
         if (tonight != null) {
             val allowance = if (extremesIncludePeak == true) ModelBlend.lowAllowance else 0.0
