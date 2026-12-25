@@ -74,4 +74,27 @@ class FlurriesTest {
         val damp = forecast(rh = 85.0, snowAt = null, t = -1.0)
         assertEquals(WeatherCondition.snow, damp.applyingRadar(virga).current.condition)
     }
+
+    /** 25 Dec, 7:41 am in Milton: -2°, 66-73%, every model dry, Pearson and Burlington Pier with snow, 0.19 cm/h echo. */
+    @Test fun distantSnowReportDoesNotCountWhenAirAndModelsAreDry() {
+        fun christmas(rh: Double = 73.0, modelsWet: Int = 0, km: Double = 30.0) = forecast(rh = rh, snowAt = null, t = -2.0).apply {
+            current.condition = WeatherCondition.overcast
+            observation?.noteDrizzle("Toronto Pearson", km, WeatherCondition.snowShowers, now - 900, now)
+            observation?.noteDrizzle("Burlington Pier", 24.0, WeatherCondition.snow, now - 600, now)
+            val hour = kotlin.math.floor(now / 3600) * 3600
+            hourly = (0 until 3).map {
+                HourlyForecast(time = hour + it * 3600, temperature = -2.0, condition = WeatherCondition.partlyCloudy,
+                    modelCount = 6, modelsWet = modelsWet)
+            }
+        }
+        val echo = RadarNow(0.15, 0.19, now)
+        val dry = christmas()
+        assertTrue(dry.snowReportsHere.isEmpty())
+        val shown = dry.applyingRadar(echo)
+        assertNotEquals(WeatherCondition.snow, shown.current.condition)
+        assertNotEquals("Flurries", shown.observation?.conditionText)
+        assertEquals(WeatherCondition.snow, christmas(km = 8.0).applyingRadar(echo).current.condition)
+        assertEquals(WeatherCondition.snow, christmas(rh = 85.0).applyingRadar(echo).current.condition)
+        assertFalse(christmas(modelsWet = 1).snowReportsHere.isEmpty())
+    }
 }

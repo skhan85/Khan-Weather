@@ -266,6 +266,7 @@ fun Forecast.nowcastStationList(now: Epoch = nowEpoch(), time: (Epoch) -> String
 
     // Stations and airports farther out reporting rain, drizzle or snow.
     val counting = rainReportsHere.toSet()
+    val snowHere = snowReportsHere.toSet()
     (o.stationReports ?: emptyList()).sortedBy { it.distanceKm }.forEachIndexed { i, r ->
         val drizzle = r.name == o.nearbyDrizzleStation
         val snow = !r.condition.isRainLike
@@ -275,8 +276,9 @@ fun Forecast.nowcastStationList(now: Epoch = nowEpoch(), time: (Epoch) -> String
             counted = true
             note = "Counts: drizzle is too light for gauges and radar"
         } else if (snow) {
-            counted = snowAirNow && (o.nearbySnowStations ?: emptyList()).contains(r.name)
-            if (!counted) note = "Not counted: too warm for snow here"
+            counted = snowAirNow && r.name in snowHere
+            if (!counted) note = if (!snowAirNow) "Not counted: too warm for snow here"
+                else "Not counted: over ${WeatherFormat.roughDistance(Observation.localRadiusKm)} away, the air here is dry and the models have no snow"
         } else {
             counted = r.name in counting
             if (!counted) {

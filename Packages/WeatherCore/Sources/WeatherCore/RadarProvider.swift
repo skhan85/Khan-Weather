@@ -297,7 +297,7 @@ public extension Forecast {
             if !radar.isSnowing, current.temperature >= 3, !damp, (radar.rainMmPerHour < 0.5 || (rawRadarRain < 0.5)) {
                 if radar.isPrecipitating { return self }
             }
-            if radar.isSnowing, !groundConfirmed, !snowReportedNearby {
+            if radar.isSnowing, !groundConfirmed, snowReportsHere.isEmpty {
                 let modelsWet = (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare
                 let minRate = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
                                                    snowNearby: false, modelsWet: modelsWet)
@@ -319,7 +319,7 @@ public extension Forecast {
             let clearDistantRain = current.temperature > 1 && current.condition.isRainLike && notLocalSky && !drizzleRadarCantSee
             let isSnowCondition = current.condition.isPrecipitation && !current.condition.isRainLike
             let drySunnyAir = (current.humidity ?? 100) < 75 && modelPrecipitationKind(at: current.time) == nil
-            let minorityModelSnow = !snowReportedNearby && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare
+            let minorityModelSnow = snowReportsHere.isEmpty && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare
             let clearDistantSnow = isSnowCondition && notLocalSky && (wetBulb >= 2.0 || drySunnyAir || minorityModelSnow)
             guard clearDistantRain || clearDistantSnow else { return self }
             var copy = self

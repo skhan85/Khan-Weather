@@ -158,7 +158,7 @@ public extension Forecast {
         if let o = observation {
             if let name = o.nearbyDrizzleStation {
                 add(.stations, "Drizzle", [name, o.nearbyDrizzleKm.map { WeatherFormat.roughDistance($0) }].compactMap { $0 }.joined(separator: ", "), wet: true)
-            } else if let snow = o.nearbySnowStations, let name = snow.first, snowAirNow {
+            } else if case let snow = snowReportsHere, let name = snow.first, snowAirNow {
                 add(.stations, "Snow", snow.count > 1 ? "\(name) +\(snow.count - 1)" : name, wet: true)
             } else if let name = rainReportsHere.first {
                 let more = rainReportsHere.count - 1

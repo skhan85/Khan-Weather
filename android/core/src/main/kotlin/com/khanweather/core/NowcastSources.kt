@@ -151,7 +151,7 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
     observation?.let { o ->
         val drizzle = o.nearbyDrizzleStation
         val wet = rainReportsHere
-        val snow = o.nearbySnowStations
+        val snow = snowReportsHere
         val mm = o.rainLastHourMm
         when {
             drizzle != null -> add("Stations", "Drizzle", listOfNotNull(drizzle, o.nearbyDrizzleKm?.let { WeatherFormat.roughDistance(it) }).joinToString(", "), true)

@@ -229,12 +229,13 @@ public extension Forecast {
     /// in dry air (64-79%), Pearson reporting snow showers, light snow echoes coming and going around
     /// the spot, and the card said "Cloudy". Snow showers are patchy and flurries fall from echoes too
     /// light for the radar to be sure of, so all of these together say it's flurrying:
-    /// - snow reported at a station or airport within 40 km in the last 90 minutes;
+    /// - snow reported at a station or airport within 40 km in the last 90 minutes that still counts
+    ///   here (`snowReportsHere`);
     /// - air that keeps snow frozen here (`RadarNow.isSnow`);
     /// - some cloud, and snow due within the hour or most models with snow falling now.
     func flurriesRadarCantSee(slots: [PrecipitationSlot]) -> Forecast? {
         guard [.overcast, .mostlyCloudy, .partlyCloudy].contains(current.condition),
-              let station = observation?.nearbySnowStations?.first, snowAirNow,
+              let station = snowReportsHere.first, snowAirNow,
               radar?.isPrecipitating != true else { return nil }
         let snowSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind != .rain }
         guard snowSoon || (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare else { return nil }
@@ -332,6 +333,24 @@ public extension Forecast {
            (o.nearbyWetKm ?? .infinity) > Observation.localRadiusKm { return [] }
         return wet
     }
+
+    /// Stations and airports reporting snow that still say something about here. 25 Dec, 7:41 am in
+    /// Milton: Pearson (about 30 km) had a snow shower and Burlington Pier reported snow, a 0.2 cm/h
+    /// echo crossed the spot, and the card said "Flurries" and "Snow now". The sky was dry: every
+    /// model had nothing this hour and the air here was at 66-73%, so the echo was evaporating on the
+    /// way down. Past `Observation.localRadiusKm`, a snow report counts only when the air here is
+    /// damp or some of the models have snow falling now. A report within that radius still counts.
+    var snowReportsHere: [String] {
+        guard let o = observation, let snow = o.nearbySnowStations, !snow.isEmpty else { return [] }
+        let km = (o.stationReports ?? []).filter { snow.contains($0.name) }.map(\.distanceKm).min()
+        if let km, km <= Observation.localRadiusKm { return snow }
+        if (current.humidity ?? 100) < Self.distantSnowHumidity, let share = modelWetShareNow, share == 0 { return [] }
+        return snow
+    }
+
+    /// Below this humidity (%), with every model dry, snow reported farther than
+    /// `Observation.localRadiusKm` away is a passing shower somewhere else.
+    static let distantSnowHumidity: Double = 80
 
     /// A wet slot in the next hour that rests only on the models' own 15-minute rain (one model)
     /// while fewer than half the blend's models have rain in that hour: no radar echo reaches it and

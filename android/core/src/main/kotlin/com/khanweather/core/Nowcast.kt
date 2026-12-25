@@ -217,6 +217,28 @@ val Forecast.rainReportsHere: List<String>
     }
 
 /**
+ * Stations and airports reporting snow that still say something about here. 25 Dec, 7:41 am in Milton:
+ * Pearson (about 30 km) had a snow shower and Burlington Pier reported snow, a 0.2 cm/h echo crossed
+ * the spot, and the card said "Flurries" while it was dry: every model had nothing this hour and the
+ * air here was at 66-73%. Past `Observation.localRadiusKm`, a snow report counts only when the air here
+ * is damp or some of the models have snow falling now. A report within that radius still counts.
+ */
+val Forecast.snowReportsHere: List<String>
+    get() {
+        val o = observation ?: return emptyList()
+        val snow = o.nearbySnowStations
+        if (snow.isNullOrEmpty()) return emptyList()
+        val km = (o.stationReports ?: emptyList()).filter { it.name in snow }.minOfOrNull { it.distanceKm }
+        if (km != null && km <= Observation.localRadiusKm) return snow
+        val share = modelWetShareNow
+        if ((current.humidity?.toDouble() ?: 100.0) < distantSnowHumidity && share != null && share == 0.0) return emptyList()
+        return snow
+    }
+
+/** Below this humidity (%), with every model dry, snow reported past `Observation.localRadiusKm` is a shower elsewhere. */
+const val distantSnowHumidity = 80.0
+
+/**
  * A wet slot in the next hour that rests only on the models' own 15-minute rain (one model) while fewer
  * than half the blend's models have rain in that hour: no radar echo reaches it and no report says it's wet.
  */
@@ -249,7 +271,7 @@ const val regionalWetHumidity = 86.0
 fun Forecast.flurriesRadarCantSee(slots: List<PrecipitationSlot>): Forecast? {
     val c = current.condition
     if (c != WeatherCondition.overcast && c != WeatherCondition.mostlyCloudy && c != WeatherCondition.partlyCloudy) return null
-    val station = observation?.nearbySnowStations?.firstOrNull() ?: return null
+    val station = snowReportsHere.firstOrNull() ?: return null
     if (!snowAirNow || radar?.isPrecipitating == true) return null
     val snowSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind != PrecipitationKind.rain }
     if (!snowSoon && (modelWetShareNow ?: 0.0) < modelsWetDrizzleShare) return null
