@@ -947,7 +947,10 @@
       "distanceKm": 11.4,
       "dataProvider": "ECCC",
       "appHigh": 20.0,
-      "modelHighs": [22.0, 22.5],
+      "modelHighs": [
+        22.0,
+        22.5
+      ],
       "unit": "celsius",
       "bullets": [
         "Anchored to Toronto Pearson (11 km away) via ECCC.",
@@ -959,7 +962,10 @@
       "distanceKm": null,
       "dataProvider": null,
       "appHigh": 21.0,
-      "modelHighs": [20.8, 21.2],
+      "modelHighs": [
+        20.8,
+        21.2
+      ],
       "unit": "celsius",
       "bullets": []
     },
@@ -968,10 +974,16 @@
       "distanceKm": null,
       "dataProvider": null,
       "appHigh": 18.0,
-      "modelHighs": [18.1, 17.9],
+      "modelHighs": [
+        18.1,
+        17.9
+      ],
       "unit": "celsius",
       "appPrecipMm": 10.0,
-      "modelPrecipsMm": [5.0, 7.0],
+      "modelPrecipsMm": [
+        5.0,
+        7.0
+      ],
       "precipUnit": "metric",
       "elevationAdjustmentC": -1.5,
       "elevationMeters": 1600.0,
@@ -988,7 +1000,10 @@
       "modelHighs": [],
       "unit": "fahrenheit",
       "appPrecipMm": 2.0,
-      "modelPrecipsMm": [7.0, 8.0],
+      "modelPrecipsMm": [
+        7.0,
+        8.0
+      ],
       "precipUnit": "inches",
       "elevationAdjustmentC": 1.5,
       "elevationMeters": null,
@@ -1052,7 +1067,11 @@
       "minDewPoint": 20.0,
       "aqhi": 7.0,
       "minAqhi": 7.0,
-      "expectedKinds": ["gust", "dewPoint", "aqhi"]
+      "expectedKinds": [
+        "gust",
+        "dewPoint",
+        "aqhi"
+      ]
     },
     {
       "gust": 35.0,
@@ -1062,6 +1081,120 @@
       "aqhi": 3.0,
       "minAqhi": 7.0,
       "expectedKinds": []
+    }
+  ],
+  "likelySpread": [
+    {
+      "values": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "down": 1.5,
+      "up": 1.5
+    },
+    {
+      "values": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        10
+      ],
+      "down": 1.5,
+      "up": 1.5
+    },
+    {
+      "values": [
+        5,
+        5,
+        5
+      ],
+      "down": null,
+      "up": null
+    },
+    {
+      "values": [
+        2,
+        2.5,
+        3,
+        3,
+        3,
+        7,
+        9
+      ],
+      "down": 0.5,
+      "up": 4.0
+    }
+  ],
+  "likelySnow": [
+    {
+      "snowCm": 4,
+      "precipitationMm": 4,
+      "totals": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        9
+      ],
+      "lo": 3,
+      "hi": 6,
+      "metric": "3–6 cm",
+      "inches": "1.2–2.4 in snow"
+    },
+    {
+      "snowCm": 4,
+      "precipitationMm": 4,
+      "totals": [
+        3.8,
+        4,
+        4.2,
+        4.4
+      ],
+      "lo": null,
+      "hi": null,
+      "metric": "4 cm",
+      "inches": "1.6 in snow"
+    },
+    {
+      "snowCm": 0.6,
+      "precipitationMm": 1,
+      "totals": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "lo": null,
+      "hi": null,
+      "metric": "1 cm",
+      "inches": "0.2 in snow"
+    }
+  ],
+  "howWeDid": [
+    {
+      "day": "2026-12-24",
+      "today": "2026-12-25",
+      "saidHigh": 4,
+      "saidLow": -2,
+      "wasHigh": 5.2,
+      "wasLow": -1.4,
+      "unit": "celsius",
+      "line": "How we did yesterday: we said 4° / -2°, it was 5° / -1°"
+    },
+    {
+      "day": "2026-12-23",
+      "today": "2026-12-25",
+      "saidHigh": 0,
+      "saidLow": -5,
+      "wasHigh": 1,
+      "wasLow": -6,
+      "unit": "fahrenheit",
+      "line": "How we did on Dec 23: we said 32° / 23°, it was 34° / 21°"
     }
   ]
 }

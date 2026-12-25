@@ -182,6 +182,8 @@ struct DayDetailView: View {
     var appDays: [DailyForecast] = []
     /// 1991–2020 normal high and low for the date, when known.
     var normal: (high: Double, low: Double)? = nil
+    /// "2–5 cm" where the models differ on the day's snow (`Forecast.likelySnow(for:)`).
+    var snowRange: (lo: Double, hi: Double)? = nil
 
     /// "Models agree (±1°)", or nil without a blend.
     private var confidenceText: String? {
@@ -223,7 +225,8 @@ struct DayDetailView: View {
             Section {
                 DetailRow(title: "Precipitation", value: chanceText(day.precipitationProbability, day.precipitationKind),
                           systemImage: day.precipitationKind.symbolName)
-                DetailRow(title: "Total", value: WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum),
+                DetailRow(title: "Total", value: WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum,
+                                                                                    snowRange: snowRange),
                           systemImage: "drop.triangle")
                 DetailRow(title: "Hours of precipitation",
                           value: day.precipitationHours.flatMap { $0 > 0 ? "\(Int($0.rounded())) h" : nil },
@@ -241,6 +244,9 @@ struct DayDetailView: View {
                     }
                 } else {
                     DetailRow(title: "Forecast confidence", value: confidenceText, systemImage: "checkmark.seal")
+                }
+                if let range = day.likelyRangeText() {
+                    DetailRow(title: "Likely range", value: range, systemImage: "arrow.up.and.down")
                 }
                 DetailRow(title: "Normal for the date",
                           value: normal.map { "\(WeatherFormat.temperature($0.high)) / \(WeatherFormat.temperature($0.low))" },

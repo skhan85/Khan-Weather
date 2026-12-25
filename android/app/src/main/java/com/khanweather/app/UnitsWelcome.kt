@@ -47,7 +47,7 @@ fun UnitsWelcomeScreen(onDone: () -> Unit) {
         for (preset in UnitPreset.entries) {
             val s = preset.settings
             val sample = listOf(WeatherFormat.temperature(21.0, s.temperature), WeatherFormat.wind(20.0, s.wind),
-                WeatherFormat.precipitationTotals(25.0, null, s.precipitation) ?: "", WeatherFormat.distance(3.0, s.distance) ?: "")
+                WeatherFormat.precipitationTotals(25.0, null, unit = s.precipitation) ?: "", WeatherFormat.distance(3.0, s.distance) ?: "")
                 .joinToString(" · ")
             val selected = choice == preset
             Row(

@@ -641,6 +641,32 @@ public enum ModelBlend {
     /// daily chance runs far too low (days it gave 20-30% were wet half the time). Mixing in the
     /// models' share cut the Brier score by about 30% today and tomorrow (best with 3/4 share) and
     /// 15-20% on days 3-6 (best half and half).
+    /// How far the models' values (each model's own high, say) reach below and above their middle
+    /// one, leaving out the single highest and lowest when there are 6 or more (one outlier model
+    /// shouldn't make every day look unsure). nil with fewer than 4 models.
+    public static func likelySpread(_ values: [Double]) -> (down: Double, up: Double)? {
+        guard values.count >= 4 else { return nil }
+        let v = values.sorted()
+        let mid = v.count % 2 == 1 ? v[v.count / 2] : (v[v.count / 2 - 1] + v[v.count / 2]) / 2
+        let kept = v.count >= 6 ? Array(v.dropFirst().dropLast()) : v
+        return (max(0, mid - kept.first!), max(0, kept.last! - mid))
+    }
+
+    /// The likely snow (cm) for a day the app shows `snowCm` on, from each model's total water
+    /// (mm) over the same hours, `precipitationMm` being the blend's: each model's total turned
+    /// into snow at the day's own snow-to-water ratio, the outermost two dropped when there are 6
+    /// or more. nil under 1 cm, with fewer than 4 models, or when the ends round to within 2 cm.
+    public static func likelySnow(snowCm: Double, precipitationMm: Double,
+                                  modelTotalsMm: [Double]) -> (lo: Double, hi: Double)? {
+        guard snowCm >= 1, precipitationMm > 0, modelTotalsMm.count >= 4 else { return nil }
+        let ratio = snowCm / precipitationMm
+        let v = modelTotalsMm.map { $0 * ratio }.sorted()
+        let kept = v.count >= 6 ? Array(v.dropFirst().dropLast()) : v
+        let lo = min(snowCm, kept.first!), hi = max(snowCm, kept.last!)
+        guard Int(hi.rounded()) - max(0, Int(lo.rounded())) >= 2 else { return nil }
+        return (max(0, lo), hi)
+    }
+
     public static func dailyChance(openMeteo: Double?, wet: Int, of count: Int, dayIndex: Int) -> Double? {
         guard count >= minModelsForChance else { return openMeteo }
         let share = 100 * Double(wet) / Double(count)

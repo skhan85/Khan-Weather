@@ -1023,6 +1023,32 @@ def regime_score(fit, rows):
     return r, l, k
 
 
+# KHAN_LEARN_NEIGHBOURS_V1: a cell whose own data can't prove a temperature correction (Milton's
+# pinned cell, 25 Dec 2026: 1% better while the four cells around it were 4-7% better) may fit its
+# bias on its own pairs plus the cells next to it. It still has to beat the raw forecast by GAIN on
+# its OWN held-out hours, so nothing is switched on that this spot's truth doesn't back.
+NEIGHBOUR_CELLS = 1          # cells each way (0.1° ~ 11 km)
+
+
+def neighbour_pairs(cell, now):
+    a, b = (int(x) for x in cell.split(","))
+    since = now - KEEP_DAYS * 86400
+    out, used = [], []
+    for da in range(-NEIGHBOUR_CELLS, NEIGHBOUR_CELLS + 1):
+        for db in range(-NEIGHBOUR_CELLS, NEIGHBOUR_CELLS + 1):
+            if da == 0 and db == 0:
+                continue
+            key = f"{a + da}_{b + db}"
+            fp, op = os.path.join(DATA, "fc", key + ".jsonl"), os.path.join(DATA, "obs", key + ".jsonl")
+            if not (os.path.exists(fp) and os.path.exists(op)):
+                continue
+            ps = pairs(read_jsonl(fp, since), read_jsonl(op, since))
+            if ps:
+                out += ps
+                used.append(f"{a + da},{b + db}")
+    return out, used
+
+
 def learn(cell, now):
     key = cell.replace(",", "_")
     since = now - KEEP_DAYS * 86400
@@ -1058,8 +1084,19 @@ def learn(cell, now):
     t_raw, t_lrn, t_n, t_days = check(ps, now, fit_temperature, temp_score)
     bins = fit_temperature(ps, now)
     t_ok = days >= MIN_DAYS and t_days >= 7 and t_n > 0 and t_lrn <= GAIN * t_raw
+    borrowed = []
+    if not t_ok and days >= MIN_DAYS:
+        nps, used = neighbour_pairs(cell, now)
+        if nps:
+            pooled = lambda p, cutoff: fit_temperature(p + nps, cutoff)   # noqa: E731
+            p_raw, p_lrn, p_n, p_days = check(ps, now, pooled, temp_score)
+            if p_days >= 7 and p_n > 0 and p_lrn <= GAIN * p_raw:
+                t_raw, t_lrn, t_n, t_days = p_raw, p_lrn, p_n, p_days
+                bins = pooled(ps, now)
+                t_ok, borrowed = True, used
     out["temperature"] = {
         "enabled": bool(t_ok), "bias_3h": bins if t_ok else [0.0] * 8, "measured_bias_3h": bins,
+        "borrowed_from": borrowed,
         "mae_raw": round(t_raw / t_n, 2) if t_n else None, "mae_learned": round(t_lrn / t_n, 2) if t_n else None,
         "checked_pairs": t_n, "checked_days": t_days,
         "truth": max(set(srcs), key=srcs.count) if srcs else None,

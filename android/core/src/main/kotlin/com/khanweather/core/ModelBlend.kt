@@ -528,6 +528,29 @@ object ModelBlend {
     }
 
     /** Open-Meteo's chance for the day mixed with the share of models whose day total is wet. */
+    /** How far the models' values (each model's own high, say) reach below and above their middle
+     *  one, leaving out the single highest and lowest when there are 6 or more. null under 4. */
+    fun likelySpread(values: List<Double>): Pair<Double, Double>? {
+        if (values.size < 4) return null
+        val v = values.sorted()
+        val mid = if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2
+        val kept = if (v.size >= 6) v.subList(1, v.size - 1) else v
+        return maxOf(0.0, mid - kept.first()) to maxOf(0.0, kept.last() - mid)
+    }
+
+    /** The likely snow (cm) for a day showing `snowCm`: each model's total water (mm) over the
+     *  same hours turned into snow at the day's own ratio, the outermost two dropped at 6 or more.
+     *  null under 1 cm, with fewer than 4 models, or when the ends round to within 2 cm. */
+    fun likelySnow(snowCm: Double, precipitationMm: Double, modelTotalsMm: List<Double>): Pair<Double, Double>? {
+        if (snowCm < 1 || precipitationMm <= 0 || modelTotalsMm.size < 4) return null
+        val ratio = snowCm / precipitationMm
+        val v = modelTotalsMm.map { it * ratio }.sorted()
+        val kept = if (v.size >= 6) v.subList(1, v.size - 1) else v
+        val lo = minOf(snowCm, kept.first()); val hi = maxOf(snowCm, kept.last())
+        if (hi.rndInt() - maxOf(0, lo.rndInt()) < 2) return null
+        return maxOf(0.0, lo) to hi
+    }
+
     fun dailyChance(openMeteo: Double?, wet: Int, count: Int, dayIndex: Int): Double? {
         if (count < minModelsForChance) return openMeteo
         val share = 100.0 * wet / count

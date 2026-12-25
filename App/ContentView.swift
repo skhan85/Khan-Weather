@@ -313,7 +313,8 @@ private struct ForecastList: View {
             guard !isSavedPlace, !usingFallbackLocation else { return }
             await AccuracyTracker.update(location: forecast.location, timeZone: forecast.timeZone,
                                         observation: forecast.observation,
-                                        shownTemperature: forecast.current.temperature)
+                                        shownTemperature: forecast.current.temperature,
+                                        appTomorrow: forecast.appTomorrow())
         }
         .task(id: "\(forecast.fetchedAt.timeIntervalSince1970)|\(forecast.nowcastEvidence?.reportTime?.timeIntervalSince1970 ?? 0)") {
             // Next 2 hours scorecard, for where the user actually is (see RainScorecard).
@@ -651,6 +652,7 @@ private struct ForecastList: View {
                     DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
                              weekLow: weekLow, weekHigh: weekHigh,
                              current: index == 0 ? forecast.current.temperature : nil,
+                             snowRange: forecast.likelySnow(for: day),
                              normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
                         .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
                 }
@@ -662,6 +664,18 @@ private struct ForecastList: View {
                     Text("Month at a glance").font(.subheadline.weight(.semibold))
                 } icon: {
                     Image(systemName: "calendar").foregroundStyle(Brand.gold)
+                }
+            }
+            // Yesterday's forecast against what was recorded, for where the user is (AccuracyTracker).
+            if !isSavedPlace, !usingFallbackLocation, let line = AccuracyTracker.howWeDidLine(timeZone: tz) {
+                NavigationLink {
+                    AccuracyView()
+                } label: {
+                    Label {
+                        Text(line).font(.subheadline.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "target").foregroundStyle(Brand.gold)
+                    }
                 }
             }
         } header: {
@@ -722,6 +736,8 @@ struct DailyRow: View {
     let weekLow: Double
     let weekHigh: Double
     var current: Double?
+    /// "2–5 cm" where the models differ on the day's snow.
+    var snowRange: (lo: Double, hi: Double)? = nil
     /// +1 above normal, -1 below, 0 or nil: no arrow.
     var normalTrend: Int? = nil
 
@@ -745,7 +761,8 @@ struct DailyRow: View {
                 IconBadge(condition: day.condition, size: 34, heavy: (day.rainSum ?? 0) >= 12, mixed: day.isMixedPrecipitation)
                 PrecipChance(probability: day.precipitationProbability, kind: day.precipitationKind,
                              font: .caption2.weight(.semibold), showsIcon: false)
-                if let totals = WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum) {
+                if let totals = WeatherFormat.precipitationTotals(rainMm: day.rainSum, snowCm: day.snowfallSum,
+                                                                  snowRange: snowRange) {
                     Text(totals.replacingOccurrences(of: ", ", with: "\n"))
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.82))
@@ -1432,6 +1449,7 @@ private struct DayDetailDestination: View {
                       // The model comparison covers the blend's days only.
                       location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
                       appDays: forecast.daily,
-                      normal: normals?.normal(for: day.date, timeZone: forecast.timeZone))
+                      normal: normals?.normal(for: day.date, timeZone: forecast.timeZone),
+                      snowRange: forecast.likelySnow(for: day))
     }
 }

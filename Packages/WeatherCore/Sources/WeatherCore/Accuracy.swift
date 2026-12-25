@@ -10,9 +10,22 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
         public var day: String                 // "2026-11-15", local to the place
         public var highs: [String: Double]     // WeatherModel raw value -> °C
         public var lows: [String: Double]
-        public init(day: String, highs: [String: Double], lows: [String: Double]) {
-            self.day = day; self.highs = highs; self.lows = lows
+        /// Khan Weather's own high and low for the day, as the app showed them the day before.
+        /// Optional so logs saved before it existed still decode.
+        public var appHigh: Double?
+        public var appLow: Double?
+        public init(day: String, highs: [String: Double], lows: [String: Double],
+                    appHigh: Double? = nil, appLow: Double? = nil) {
+            self.day = day; self.highs = highs; self.lows = lows; self.appHigh = appHigh; self.appLow = appLow
         }
+    }
+
+    /// One day checked: what the app said the day before and what was recorded.
+    public struct AppCheck: Equatable, Sendable {
+        public var day: String
+        public var saidHigh: Double, saidLow: Double
+        public var wasHigh: Double, wasLow: Double
+        public var station: String
     }
     public struct Observed: Codable, Equatable, Sendable {
         public var day: String
@@ -93,7 +106,14 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
     public static let keepDays = 45
 
     public mutating func record(_ f: Forecast) {
-        guard !forecasts.contains(where: { $0.day == f.day }) else { return }   // keep the day-before forecast
+        if let i = forecasts.firstIndex(where: { $0.day == f.day }) {
+            // Keep the day-before forecast; only fill in the app's own numbers if they're missing.
+            if forecasts[i].appHigh == nil, let h = f.appHigh, let l = f.appLow {
+                forecasts[i].appHigh = h
+                forecasts[i].appLow = l
+            }
+            return
+        }
         forecasts.append(f)
         forecasts = Array(forecasts.suffix(Self.keepDays))
     }
@@ -128,6 +148,52 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
                              lowError: lo.reduce(0, +) / Double(lo.count)))
         }
         return out.sorted { $0.overall < $1.overall }
+    }
+
+    /// Every day with both the app's own forecast and a record, oldest first.
+    public func appChecks() -> [AppCheck] {
+        let truth = Dictionary(observed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
+        return forecasts.compactMap { f in
+            guard let h = f.appHigh, let l = f.appLow, let o = truth[f.day] else { return nil }
+            return AppCheck(day: f.day, saidHigh: h, saidLow: l, wasHigh: o.high, wasLow: o.low, station: o.station)
+        }.sorted { $0.day < $1.day }
+    }
+
+    /// The newest checked day from the last three days before `today`, for "How we did".
+    public func latestAppCheck(today: String) -> AppCheck? {
+        guard let oldest = Self.day(today, offsetBy: -3) else { return nil }
+        return appChecks().last { $0.day >= oldest && $0.day < today }
+    }
+
+    /// Khan Weather's own average miss (°C) over the checked days: (days, high, low).
+    public func appScore() -> (days: Int, highError: Double, lowError: Double)? {
+        let c = appChecks()
+        guard !c.isEmpty else { return nil }
+        let n = Double(c.count)
+        return (c.count, c.reduce(0) { $0 + abs($1.saidHigh - $1.wasHigh) } / n,
+                c.reduce(0) { $0 + abs($1.saidLow - $1.wasLow) } / n)
+    }
+
+    /// "How we did yesterday: we said 4° / -2°, it was 5° / -1°" ("How we did on Dec 23: ..."
+    /// when the newest checked day is older).
+    public static func checkLine(_ c: AppCheck, today: String,
+                                 unit: TemperatureUnit = UnitSettings.current.temperature) -> String {
+        let t = { WeatherFormat.temperature($0, unit: unit) }
+        let when: String
+        if c.day == day(today, offsetBy: -1) {
+            when = "yesterday"
+        } else {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = "yyyy-MM-dd"
+            let out = DateFormatter()
+            out.locale = Locale(identifier: "en_US_POSIX")
+            out.timeZone = TimeZone(identifier: "UTC")
+            out.dateFormat = "MMM d"
+            when = "on " + (f.date(from: c.day).map { out.string(from: $0) } ?? c.day)
+        }
+        return "How we did \(when): we said \(t(c.saidHigh)) / \(t(c.saidLow)), it was \(t(c.wasHigh)) / \(t(c.wasLow))"
     }
 
     /// `date` (plus `offsetDays`) in `timeZone`, as "yyyy-MM-dd".

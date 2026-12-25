@@ -544,6 +544,9 @@ fun Forecast.applying(temps: OpenMeteoProvider.ModelTemperatures): Forecast {
         val lowDrop = modelMin?.let { 0.5 * max(0.0, rawLo - it) } ?: 0.0
         d.phaseHighLift = if (highLift > 0.0) highLift else null
         d.phaseLowDrop = if (lowDrop > 0.0) lowDrop else null
+        // How far the models' own highs and lows spread around their middle one (day page range).
+        ModelBlend.likelySpread(fullModels.values.map { it.max() })?.let { d.highRangeDown = it.first; d.highRangeUp = it.second }
+        ModelBlend.likelySpread(fullModels.values.map { it.min() })?.let { d.lowRangeDown = it.first; d.lowRangeUp = it.second }
         d.high = rawHi + highLift + ModelBlend.highAllowance
         d.low = rawLo - lowDrop - ModelBlend.lowAllowance
         val feels = hours.mapNotNull { it.feelsLike }

@@ -262,4 +262,39 @@ class ParityCasesTest {
             assertEquals(expected, hits.map { it.kind })
         }
     }
+
+    @Test fun likelySpread() {
+        val list = rows("likelySpread")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val values = row.getValue("values").jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
+            val s = ModelBlend.likelySpread(values)
+            assertEquals(row.num("down") ?: -1.0, s?.first ?: -1.0, 0.001, "$values")
+            assertEquals(row.num("up") ?: -1.0, s?.second ?: -1.0, 0.001, "$values")
+        }
+    }
+
+    @Test fun likelySnow() {
+        val list = rows("likelySnow")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val totals = row.getValue("totals").jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
+            val snow = row.num("snowCm")!!
+            val r = ModelBlend.likelySnow(snow, row.num("precipitationMm")!!, totals)
+            assertEquals(row.num("lo") ?: -1.0, r?.first ?: -1.0, 0.001, "$totals")
+            assertEquals(row.num("hi") ?: -1.0, r?.second ?: -1.0, 0.001, "$totals")
+            assertEquals(row.str("metric"), WeatherFormat.precipitationTotals(null, snow, r, PrecipitationUnit.metric))
+            assertEquals(row.str("inches"), WeatherFormat.precipitationTotals(null, snow, r, PrecipitationUnit.inches))
+        }
+    }
+
+    @Test fun howWeDid() {
+        val list = rows("howWeDid")
+        check(list.isNotEmpty())
+        for (row in list) {
+            val c = AccuracyLog.AppCheck(row.str("day")!!, row.num("saidHigh")!!, row.num("saidLow")!!,
+                row.num("wasHigh")!!, row.num("wasLow")!!, "X")
+            assertEquals(row.str("line"), AccuracyLog.checkLine(c, row.str("today")!!, TemperatureUnit.valueOf(row.str("unit")!!)))
+        }
+    }
 }

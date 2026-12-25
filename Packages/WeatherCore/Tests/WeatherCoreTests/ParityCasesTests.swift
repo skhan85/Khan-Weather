@@ -64,6 +64,18 @@ final class ParityCasesTests: XCTestCase {
             let expectedKinds: [String]
         }
         let thresholdAlerts: [ThresholdCase]
+        struct Spread: Decodable { let values: [Double]; let down: Double?; let up: Double? }
+        let likelySpread: [Spread]
+        struct Snow: Decodable {
+            let snowCm: Double; let precipitationMm: Double; let totals: [Double]
+            let lo: Double?; let hi: Double?; let metric: String; let inches: String
+        }
+        let likelySnow: [Snow]
+        struct HowWeDid: Decodable {
+            let day: String; let today: String; let unit: String; let line: String
+            let saidHigh: Double; let saidLow: Double; let wasHigh: Double; let wasLow: Double
+        }
+        let howWeDid: [HowWeDid]
     }
 
     private func load() throws -> Cases {
@@ -278,6 +290,38 @@ final class ParityCasesTests: XCTestCase {
             let rules = ThresholdAlerts.Rules(gustKmh: c.minGust, dewPointC: c.minDewPoint, aqhi: c.minAqhi)
             let hits = ThresholdAlerts.evaluate(forecast: fc, airQuality: aq, rules: rules, now: now, hourText: { _ in "7 am" })
             XCTAssertEqual(hits.map(\.kind), c.expectedKinds)
+        }
+    }
+
+    func testLikelySpread() throws {
+        let cases = try load().likelySpread
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let s = ModelBlend.likelySpread(c.values)
+            XCTAssertEqual(s?.down ?? -1, c.down ?? -1, accuracy: 0.001, "\(c.values)")
+            XCTAssertEqual(s?.up ?? -1, c.up ?? -1, accuracy: 0.001, "\(c.values)")
+        }
+    }
+
+    func testLikelySnow() throws {
+        let cases = try load().likelySnow
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let r = ModelBlend.likelySnow(snowCm: c.snowCm, precipitationMm: c.precipitationMm, modelTotalsMm: c.totals)
+            XCTAssertEqual(r?.lo ?? -1, c.lo ?? -1, accuracy: 0.001, "\(c.totals)")
+            XCTAssertEqual(r?.hi ?? -1, c.hi ?? -1, accuracy: 0.001, "\(c.totals)")
+            XCTAssertEqual(WeatherFormat.precipitationTotals(rainMm: nil, snowCm: c.snowCm, snowRange: r, unit: .metric), c.metric)
+            XCTAssertEqual(WeatherFormat.precipitationTotals(rainMm: nil, snowCm: c.snowCm, snowRange: r, unit: .inches), c.inches)
+        }
+    }
+
+    func testHowWeDid() throws {
+        let cases = try load().howWeDid
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let check = AccuracyLog.AppCheck(day: c.day, saidHigh: c.saidHigh, saidLow: c.saidLow,
+                                             wasHigh: c.wasHigh, wasLow: c.wasLow, station: "X")
+            XCTAssertEqual(AccuracyLog.checkLine(check, today: c.today, unit: TemperatureUnit(rawValue: c.unit)!), c.line)
         }
     }
 }

@@ -349,6 +349,28 @@ def mae(rows, weights):
 
 ROWS = defaultdict(list)
 
+# REGION_CURRENT=path/to/blend-regions.json: also score the app's live table on the same hours
+# (e.g. a winter-only period against the weights fitted on the whole year), as "held_out_current".
+_CURRENT = None
+
+
+def current_weights(rid, day):
+    global _CURRENT
+    path = os.environ.get("REGION_CURRENT")
+    if not path:
+        return None
+    if _CURRENT is None:
+        with open(path) as f:
+            t = json.load(f)
+        _CURRENT = {r["id"]: r["byDay"] for r in t["regions"]}
+        _CURRENT["global"] = t["global"]["byDay"]
+    rows = _CURRENT.get(rid) or _CURRENT.get("global")
+    if not rows:
+        return None
+    d = rows[min(day, len(rows) - 1)]
+    back = {v: k for k, v in NAMES.items()}
+    return {back[m]: w for m, w in d.items() if m in back and w > 0}
+
 
 def main():
     stations = []
@@ -435,7 +457,7 @@ def main():
             w_all = fit(st, mem)
             # Leave one airport out: fit on the others in the region (and, for the worldwide
             # weights, on every other airport), score on the one left out.
-            loso = {"region": [], "global": [], "milton": [], "equal": []}
+            loso = {"region": [], "global": [], "milton": [], "equal": [], "current": []}
             for s in icaos:
                 test = rows[(s, n)]
                 if not test:
@@ -446,6 +468,9 @@ def main():
                 loso["global"].append((len(test), mae(test, global_wo[(s, n)])))
                 loso["milton"].append((len(test), mae(test, MILTON[n])))
                 loso["equal"].append((len(test), mae(test, {m: 1 for m in mem})))
+                cur = current_weights(rid, n)
+                if cur:
+                    loso["current"].append((len(test), mae(test, cur)))
             day = {"hours": len(r), "members": mem,
                    "weights": {NAMES[m]: round(w, 3) for m, w in w_all.items()},
                    "single_mae": {NAMES[m]: round(sum(abs(e[m]) for e in r if m in e) / max(1, sum(m in e for e in r)), 3) for m in mem},
@@ -477,6 +502,8 @@ def main():
                 day["held_out_europe"] = round(sum(a * b for a, b in v) / sum(a for a, _ in v), 3)
 
     # Against best_match (Previous Runs archive: each model's latest run as "day 0").
+    if os.environ.get("REGION_SKIP_BM"):
+        BM_MONTHS.clear()
     bm = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0, 0]))   # region -> lead -> [blend, bm, n]
     for icao, lat, lon, reg, obs in stations:
         na = in_north_america(lat, lon)
@@ -536,7 +563,7 @@ def main():
                 continue
             print(f"  day{n} hours={day['hours']} held-out MAE region={day.get('held_out_region')} "
                   f"global={day.get('held_out_global')} milton={day.get('held_out_milton')} "
-                  f"equal={day.get('held_out_equal')}")
+                  f"equal={day.get('held_out_equal')} app-table={day.get('held_out_current')}")
             if "held_out_europe" in day:
                 print(f"        Europe's weights here: {day['held_out_europe']}")
             print(f"        weights={day['weights']}")

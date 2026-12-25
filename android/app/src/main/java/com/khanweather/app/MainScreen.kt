@@ -214,7 +214,7 @@ fun ForecastList(
                         LinkRow({ nav(Screen.Day(day, i)) }) {
                             Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.BLEND_DAYS) 0.75f else 1f)) {
                                 DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
-                                    normalHigh(day)?.let { NormalComparison.trend(day.high, it) })
+                                    normalHigh(day)?.let { NormalComparison.trend(day.high, it) }, forecast.likelySnow(day))
                             }
                         }
                         if (i < days.lastIndex) RowDivider()
@@ -224,6 +224,17 @@ fun ForecastList(
                         Icon(Icons.Filled.CalendarMonth, null, tint = Gold, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
                         Text("Month at a glance", style = style(15.sp, FontWeight.SemiBold))
+                    }
+                    // Yesterday's forecast against what was recorded, for where the user is (AccuracyTracker).
+                    if (!isSavedPlace && !usingFallbackLocation) {
+                        AccuracyTracker.howWeDidLine(forecast.cal.zone)?.let { line ->
+                            RowDivider()
+                            LinkRow({ nav(Screen.Accuracy) }) {
+                                Icon(Icons.Filled.TrackChanges, null, tint = Gold, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(line, style = style(15.sp, FontWeight.SemiBold))
+                            }
+                        }
                     }
                 }
                 }
@@ -562,7 +573,8 @@ fun LabelLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text: Strin
 
 /** One day in the list: weekday, icon, chance of rain or snow, and the high-to-low bar. */
 @Composable
-fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double, weekHigh: Double, current: Double?, normalTrend: Int?) {
+fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double, weekHigh: Double, current: Double?, normalTrend: Int?,
+             snowRange: Pair<Double, Double>? = null) {
     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(60.dp)) {
             Text(if (isToday) "Today" else TimeText.weekdayShort(day.date, zone),
@@ -577,7 +589,7 @@ fun DailyRow(day: DailyForecast, isToday: Boolean, zone: String, weekLow: Double
         Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             IconBadge(day.condition, true, 34.dp, heavy = (day.rainSum ?: 0.0) >= 12.0, mixed = day.isMixedPrecipitation)
             PrecipChance(day.precipitationProbability, day.precipitationKind, 11.sp, showsIcon = false)
-            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum)?.let {
+            WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum, snowRange)?.let {
                 Text(it.replace(", ", "\n"), style = style(10.sp, color = White82).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                     maxLines = 2)
             }

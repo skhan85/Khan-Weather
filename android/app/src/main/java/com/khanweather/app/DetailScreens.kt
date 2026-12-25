@@ -106,7 +106,7 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
         }
         Section("Details", Icons.AutoMirrored.Filled.List, PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             DetailRow("Precipitation", chanceText(day.precipitationProbability, day.precipitationKind), precipIcon(day.precipitationKind))
-            DetailRow("Total", WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum), Icons.Filled.Opacity)
+            DetailRow("Total", WeatherFormat.precipitationTotals(day.rainSum, day.snowfallSum, forecast.likelySnow(day)), Icons.Filled.Opacity)
             DetailRow("Hours of precipitation", day.precipitationHours?.takeIf { it > 0 }?.let { "${it.rndInt()} h" }, Icons.Filled.Schedule)
             DetailRow("Wind", windText(day.windSpeedMax, day.windGustsMax, day.windDirectionDominant), Icons.Filled.Air)
             DetailRow("UV index", WeatherFormat.uvLevel(day.uvIndexMax), Icons.Filled.WbSunny)
@@ -122,6 +122,7 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             } else {
                 DetailRow("Forecast confidence", confidence, Icons.Filled.Verified)
             }
+            day.likelyRangeText()?.let { DetailRow("Likely range", it, Icons.Filled.UnfoldMore) }
             DetailRow("Normal for the date", normal?.let { "${WeatherFormat.temperature(it.first)} / ${WeatherFormat.temperature(it.second)}" }, Icons.Filled.Event)
             DetailRow("Sunrise", day.sunrise?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
             DetailRow("Sunset", day.sunset?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)
