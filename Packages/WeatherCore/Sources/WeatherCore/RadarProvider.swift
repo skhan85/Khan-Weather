@@ -266,6 +266,10 @@ public extension Forecast {
     /// In saturated air, a station this close (km) reporting rain under a dry radar means drizzle here.
     static let stationRainUnderDryRadarKm: Double = 25
 
+    /// In cold air (wet-bulb below 1°), a sky station this close (km) reporting snow keeps it under a
+    /// dry radar: light lake-effect flurries fall from cloud below the beam.
+    static let stationSnowUnderDryRadarKm: Double = 10
+
     /// In air this damp (%), a light radar echo (0.1-0.5 mm/h) is reaching the ground.
     static let dampEchoHumidity: Double = 90
 
@@ -320,7 +324,12 @@ public extension Forecast {
             let isSnowCondition = current.condition.isPrecipitation && !current.condition.isRainLike
             let drySunnyAir = (current.humidity ?? 100) < 75 && modelPrecipitationKind(at: current.time) == nil
             let minorityModelSnow = snowReportsHere.isEmpty && (modelWetShareNow ?? 0) < Self.modelsWetDrizzleShare
-            let clearDistantSnow = isSnowCondition && notLocalSky && (wetBulb >= 2.0 || drySunnyAir || minorityModelSnow)
+            // 25 Dec, 6-9 am in Milton: Campbellville (6 km) reported light snow, the radar was dry and the
+            // models had none, and it was flurrying (Saad). Shallow lake-effect flurries sit under the
+            // beam, so in cold air a sky station within 10 km reporting snow stays.
+            let closeStationSnowInCold = (stationRainKm ?? .infinity) <= Self.stationSnowUnderDryRadarKm && wetBulb < 1.0
+            let clearDistantSnow = isSnowCondition && notLocalSky && !closeStationSnowInCold
+                && (wetBulb >= 2.0 || drySunnyAir || minorityModelSnow)
             guard clearDistantRain || clearDistantSnow else { return self }
             var copy = self
             // 27 Nov, 7:48 pm in Mississauga: Pearson (9 km) reported light rain, the air was at 92%,

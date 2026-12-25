@@ -1173,6 +1173,22 @@
       "hi": null,
       "metric": "1 cm",
       "inches": "0.2 in snow"
+    },
+    {
+      "snowCm": 1.2,
+      "precipitationMm": 1,
+      "totals": [
+        0,
+        0.2,
+        1,
+        1.5,
+        2.4,
+        4
+      ],
+      "lo": 0.24,
+      "hi": 2.88,
+      "metric": "up to 3 cm",
+      "inches": "0.1–1.1 in snow"
     }
   ],
   "howWeDid": [
