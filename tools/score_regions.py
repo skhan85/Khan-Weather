@@ -30,7 +30,7 @@ START = date.fromisoformat(os.environ.get("REGION_START", "2026-04-04"))
 END = date.fromisoformat(os.environ.get("REGION_END", "2026-11-15"))
 EVERY = int(os.environ.get("REGION_EVERY", "5"))      # days between sampled runs
 ISSUE_DELAY = 5
-DAYS = 6
+DAYS = int(os.environ.get("REGION_DAYS", "6"))      # forecast-day rows scored
 
 CORE = ["gem_seamless", "gfs_seamless", "ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless",
         "ukmo_seamless"]
@@ -398,7 +398,7 @@ def main():
 
         def load(run):
             models = CORE + (NA_HIRES if na else []) + EXTRAS.get(reg, DEFAULT_EXTRAS)
-            return run, single_run(lat, lon, models, run, icao, 7)
+            return run, single_run(lat, lon, models, run, icao, DAYS + 1)
 
         with ThreadPoolExecutor(3) as pool:
             for run, series in pool.map(load, runs):
