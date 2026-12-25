@@ -3,7 +3,7 @@ import XCTest
 
 final class LikelyRangeTests: XCTestCase {
     func testRangeTextShowsOnlyWideParts() {
-        var d = DailyForecast(date: Date(), high: 4, low: -2, condition: .cloudy)
+        var d = DailyForecast(date: Date(), high: 4, low: -2, condition: .overcast)
         XCTAssertNil(d.likelyRangeText(unit: .celsius))
         (d.highRangeDown, d.highRangeUp) = (1.2, 1.9)      // 2.8 to 5.9: 3° to 6°
         (d.lowRangeDown, d.lowRangeUp) = (0.3, 0.4)        // -2.3 to -1.6: -2° to -2°

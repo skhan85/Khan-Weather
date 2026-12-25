@@ -6,6 +6,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Umbrella
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -73,12 +75,23 @@ object AccuracyTracker {
         val zone = forecast.cal.zone
         val location = forecast.location
         synchronized(this) { recordObservation(forecast.observation, forecast.current.temperature, zone, now) }
+        val tomorrow = AccuracyLog.dayString(now, zone, offsetDays = 1)
+        // The app's own numbers for tomorrow, the first time they're seen today (kept even when the
+        // models' are written down later, see AccuracyLog.record).
+        forecast.appTomorrow(now)?.let { (high, low) ->
+            synchronized(this) {
+                val l = this.log
+                if (l.forecasts.none { it.day == tomorrow && it.appHigh != null }) {
+                    l.record(AccuracyLog.Forecast(tomorrow, emptyMap(), emptyMap(), high, low))
+                    this.log = l
+                }
+            }
+        }
         if (!claimRun(now)) return
         val log = this.log
         val today = AccuracyLog.dayString(now, zone)
-        val tomorrow = AccuracyLog.dayString(now, zone, offsetDays = 1)
 
-        if (log.forecasts.none { it.day == tomorrow }) {
+        if (log.forecasts.none { it.day == tomorrow && it.highs.isNotEmpty() }) {
             val rows = runCatching { ModelComparisonProvider().days(location) }.getOrNull()
             if (rows != null) {
                 val next = rows.filter { AccuracyLog.dayString(it.date, zone) == tomorrow }
@@ -87,7 +100,11 @@ object AccuracyTracker {
                     row.high?.let { highs[row.model.raw] = it }
                     row.low?.let { lows[row.model.raw] = it }
                 }
-                if (highs.isNotEmpty()) log.record(AccuracyLog.Forecast(tomorrow, highs, lows))
+                if (highs.isNotEmpty()) {
+                    val existing = log.forecasts.firstOrNull { it.day == tomorrow }
+                    if (existing != null && existing.highs.isEmpty()) { existing.highs = highs; existing.lows = lows }
+                    else log.record(AccuracyLog.Forecast(tomorrow, highs, lows))
+                }
             }
         }
 
@@ -103,6 +120,12 @@ object AccuracyTracker {
         }
         this.log = log
     }
+}
+
+/** "How we did yesterday: we said 4° / -2°, it was 5° / -1°", or null before a day is checked. */
+fun AccuracyTracker.howWeDidLine(zone: ZoneId, now: Epoch = nowEpoch()): String? {
+    val today = AccuracyLog.dayString(now, zone)
+    return log.latestAppCheck(today)?.let { AccuracyLog.checkLine(it, today) }
 }
 
 /** Keeps the Next 2 hours scorecard for the user's current location (see `RainScorecard`). Port of the iOS RainScorecardStore. */
@@ -143,6 +166,20 @@ fun AccuracyScreen() {
                 Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.",
                     style = style(15.sp, FontWeight.Medium))
             } else {
+                log.appScore()?.let { (days, hi, lo) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.WbSunny, null, tint = Gold, modifier = Modifier.width(26.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Khan Weather", style = style(15.sp, FontWeight.Black))
+                            Text("$days day${if (days == 1) "" else "s"} checked, as the app showed it", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("High ±${error(hi)}", style = style(12.sp, FontWeight.SemiBold))
+                            Text("Low ±${error(lo)}", style = style(12.sp, FontWeight.SemiBold))
+                        }
+                    }
+                    RowDivider()
+                }
                 scores.forEachIndexed { rank, score ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${rank + 1}", style = style(17.sp, FontWeight.Black, if (rank == 0) Gold else Color.White.copy(alpha = 0.7f)),

@@ -18,9 +18,16 @@ data class AccuracyLog(
     @Serializable
     data class Forecast(
         val day: String,                    // "2026-11-15", local to the place
-        val highs: Map<String, Double>,     // WeatherModel raw value -> °C
-        val lows: Map<String, Double>,
+        var highs: Map<String, Double>,     // WeatherModel raw value -> °C
+        var lows: Map<String, Double>,
+        /** Khan Weather's own high and low for the day, as the app showed them the day before. */
+        var appHigh: Double? = null,
+        var appLow: Double? = null,
     )
+
+    /** One day checked: what the app said the day before and what was recorded. */
+    data class AppCheck(val day: String, val saidHigh: Double, val saidLow: Double,
+                        val wasHigh: Double, val wasLow: Double, val station: String)
 
     @Serializable
     data class Observed(val day: String, val high: Double, val low: Double, val station: String)
@@ -71,7 +78,11 @@ data class AccuracyLog(
     }
 
     fun record(f: Forecast) {
-        if (forecasts.any { it.day == f.day }) return   // keep the day-before forecast
+        forecasts.firstOrNull { it.day == f.day }?.let { e ->
+            // Keep the day-before forecast; only fill in the app's own numbers if they're missing.
+            if (e.appHigh == null && f.appHigh != null && f.appLow != null) { e.appHigh = f.appHigh; e.appLow = f.appLow }
+            return
+        }
         forecasts.add(f)
         while (forecasts.size > KEEP_DAYS) forecasts.removeAt(0)
     }
@@ -106,8 +117,40 @@ data class AccuracyLog(
         return out.sortedBy { it.overall }
     }
 
+    /** Every day with both the app's own forecast and a record, oldest first. */
+    fun appChecks(): List<AppCheck> {
+        val truth = observed.associateBy { it.day }
+        return forecasts.mapNotNull { f ->
+            val h = f.appHigh ?: return@mapNotNull null; val l = f.appLow ?: return@mapNotNull null
+            val o = truth[f.day] ?: return@mapNotNull null
+            AppCheck(f.day, h, l, o.high, o.low, o.station)
+        }.sortedBy { it.day }
+    }
+
+    /** The newest checked day from the last three days before `today`, for "How we did". */
+    fun latestAppCheck(today: String): AppCheck? {
+        val oldest = day(today, -3) ?: return null
+        return appChecks().lastOrNull { it.day >= oldest && it.day < today }
+    }
+
+    /** Khan Weather's own average miss (°C) over the checked days: (days, high, low). */
+    fun appScore(): Triple<Int, Double, Double>? {
+        val c = appChecks()
+        if (c.isEmpty()) return null
+        return Triple(c.size, c.sumOf { abs(it.saidHigh - it.wasHigh) } / c.size, c.sumOf { abs(it.saidLow - it.wasLow) } / c.size)
+    }
+
     companion object {
         const val KEEP_DAYS = 45
+
+        /** "How we did yesterday: we said 4° / -2°, it was 5° / -1°" ("How we did on Dec 23: ..."). */
+        fun checkLine(c: AppCheck, today: String, unit: TemperatureUnit = UnitSettings.current.temperature): String {
+            val t = { v: Double -> WeatherFormat.temperature(v, unit) }
+            val whenText = if (c.day == day(today, -1)) "yesterday" else "on " + try {
+                LocalDate.parse(c.day).format(java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US))
+            } catch (e: Exception) { c.day }
+            return "How we did $whenText: we said ${t(c.saidHigh)} / ${t(c.saidLow)}, it was ${t(c.wasHigh)} / ${t(c.wasLow)}"
+        }
 
         /** "2026-11-15" shifted by `days`, or null if it isn't a date. */
         fun day(day: String, offsetBy: Int): String? = try {

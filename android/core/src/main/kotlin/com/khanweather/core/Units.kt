@@ -231,14 +231,19 @@ object WeatherFormat {
     }
 
     /** "3 mm", "2 cm", or "2 cm, 3 mm" for a day's totals; null when there's less than 0.5 of either. */
-    fun precipitationTotals(rainMm: Double?, snowCm: Double?,
+    fun precipitationTotals(rainMm: Double?, snowCm: Double?, snowRange: Pair<Double, Double>? = null,
                             unit: PrecipitationUnit = UnitSettings.current.precipitation): String? {
         val parts = mutableListOf<String>()
         if (unit == PrecipitationUnit.inches) {
-            if (snowCm != null && snowCm >= 0.5) parts.add(inches(snowCm / 2.54) + " snow")
+            if (snowRange != null && snowCm != null && snowCm >= 0.5) {
+                val lo = maxOf(0.1, (snowRange.first / 2.54 * 10).rnd() / 10); val hi = (snowRange.second / 2.54 * 10).rnd() / 10
+                parts.add(if (hi - lo >= 0.4) String.format(Locale.US, "%.1f–%.1f in snow", lo, hi) else inches(snowCm / 2.54) + " snow")
+            } else if (snowCm != null && snowCm >= 0.5) parts.add(inches(snowCm / 2.54) + " snow")
             if (rainMm != null && rainMm >= 0.5) parts.add(inches(rainMm / 25.4))
         } else {
-            if (snowCm != null && snowCm >= 0.5) parts.add("${maxOf(1, snowCm.rndInt())} cm")
+            if (snowRange != null && snowCm != null && snowCm >= 0.5) {
+                parts.add("${maxOf(0, snowRange.first.rndInt())}–${maxOf(1, snowRange.second.rndInt())} cm")
+            } else if (snowCm != null && snowCm >= 0.5) parts.add("${maxOf(1, snowCm.rndInt())} cm")
             if (rainMm != null && rainMm >= 0.5) parts.add("${maxOf(1, rainMm.rndInt())} mm")
         }
         return if (parts.isEmpty()) null else parts.joinToString(", ")

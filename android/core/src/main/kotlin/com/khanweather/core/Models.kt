@@ -145,7 +145,33 @@ data class DailyForecast(
     var modelSpread: Double? = null,
     var phaseHighLift: Double? = null,
     var phaseLowDrop: Double? = null,
+    /** How far below and above the shown high (and low) the models' own highs (lows) reach, °C,
+     *  from `ModelBlend.likelySpread`. null without a blend. */
+    var highRangeDown: Double? = null,
+    var highRangeUp: Double? = null,
+    var lowRangeDown: Double? = null,
+    var lowRangeUp: Double? = null,
 ) {
+    /** The likely high, `high` widened by the models' spread: (lowest, highest) in °C. */
+    val likelyHigh: Pair<Double, Double>?
+        get() { val a = highRangeDown ?: return null; val b = highRangeUp ?: return null; return (high - a) to (high + b) }
+
+    /** The likely low, the same way. */
+    val likelyLow: Pair<Double, Double>?
+        get() { val a = lowRangeDown ?: return null; val b = lowRangeUp ?: return null; return (low - a) to (low + b) }
+
+    /** "High 3° to 6°, low -2° to 0°": the parts whose ends differ by at least 2° as shown, or null. */
+    fun likelyRangeText(unit: TemperatureUnit = UnitSettings.current.temperature): String? {
+        fun part(name: String, r: Pair<Double, Double>?): String? {
+            r ?: return null
+            if (unit.convert(r.second).rndInt() - unit.convert(r.first).rndInt() < 2) return null
+            return "$name ${WeatherFormat.temperature(r.first, unit)} to ${WeatherFormat.temperature(r.second, unit)}"
+        }
+        val parts = listOfNotNull(part("high", likelyHigh), part("low", likelyLow))
+        if (parts.isEmpty()) return null
+        return parts.joinToString(", ").replaceFirstChar { it.uppercase() }
+    }
+
     /** Sure when the models are within about 2°, unsure past about 4°. */
     val confidence: ForecastConfidence?
         get() {
@@ -459,6 +485,31 @@ data class Forecast(
      * The daily rows as every screen and the widget show them: today's low is tonight's low,
      * never above today's high.
      */
+    /** Tomorrow's high and low as the daily list shows them, written down for "How we did". */
+    fun appTomorrow(date: Epoch = nowEpoch()): Pair<Double, Double>? {
+        val i = todayIndex(date) ?: return null
+        val rows = displayDaily(date)
+        if (i + 1 >= rows.size) return null
+        return rows[i + 1].high to rows[i + 1].low
+    }
+
+    /** The likely snow for a row of `displayDaily` ("2–5 cm" where the models differ), from the
+     *  hours still to come that day: `ModelBlend.likelySnow`. */
+    fun likelySnow(row: DailyForecast, date: Epoch = nowEpoch()): Pair<Double, Double>? {
+        val snow = row.snowfallSum ?: return null
+        if (snow < 1) return null
+        val hours = hoursOn(row).filter { it.time + 3600 > date }
+        if (hours.isEmpty() || hours.any { it.modelPrecipitation == null }) return null
+        val totals = mutableMapOf<String, Double>(); val counts = mutableMapOf<String, Int>()
+        for (h in hours) for ((m, mm) in h.modelPrecipitation ?: emptyMap()) {
+            totals[m] = (totals[m] ?: 0.0) + mm
+            counts[m] = (counts[m] ?: 0) + 1
+        }
+        val full = totals.filter { counts[it.key] == hours.size }.values.toList()
+        val water = hours.sumOf { it.precipitation ?: 0.0 }
+        return ModelBlend.likelySnow(snow, water, full)
+    }
+
     fun displayDaily(date: Epoch = nowEpoch()): List<DailyForecast> {
         val todayIndex = todayIndex(date) ?: return daily
         val rows = daily.map { it.copy() }.toMutableList()
