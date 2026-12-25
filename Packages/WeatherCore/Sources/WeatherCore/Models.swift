@@ -193,7 +193,40 @@ public struct DailyForecast: Equatable, Codable, Sendable, Identifiable {
     /// Extra peak lift / half-trough drop carried so Google-blended days can keep multi-model timing spread.
     public var phaseHighLift: Double? = nil
     public var phaseLowDrop: Double? = nil
+    /// How far below and above the shown high (and low) the models' own highs (lows) reach, °C,
+    /// from `ModelBlend.likelySpread`. nil without a blend.
+    public var highRangeDown: Double? = nil
+    public var highRangeUp: Double? = nil
+    public var lowRangeDown: Double? = nil
+    public var lowRangeUp: Double? = nil
     public var id: Date { date }
+
+    /// The likely high, `high` widened by the models' spread: (lowest, highest) in °C.
+    public var likelyHigh: (lo: Double, hi: Double)? {
+        guard let a = highRangeDown, let b = highRangeUp else { return nil }
+        return (high - a, high + b)
+    }
+
+    /// The likely low, the same way.
+    public var likelyLow: (lo: Double, hi: Double)? {
+        guard let a = lowRangeDown, let b = lowRangeUp else { return nil }
+        return (low - a, low + b)
+    }
+
+    /// "High 3° to 6°, low -2° to 0°": the parts whose ends differ by at least 2° as shown (a
+    /// range of 1° says nothing the number doesn't), or nil.
+    public func likelyRangeText(unit: TemperatureUnit = UnitSettings.current.temperature) -> String? {
+        func part(_ name: String, _ r: (lo: Double, hi: Double)?) -> String? {
+            guard let r else { return nil }
+            let a = Int(unit.convert(r.lo).rounded()), b = Int(unit.convert(r.hi).rounded())
+            guard b - a >= 2 else { return nil }
+            return "\(name) \(WeatherFormat.temperature(r.lo, unit: unit)) to \(WeatherFormat.temperature(r.hi, unit: unit))"
+        }
+        let parts = [part("high", likelyHigh), part("low", likelyLow)].compactMap { $0 }
+        guard !parts.isEmpty else { return nil }
+        let text = parts.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
 
     /// Sure when the models are within about 2°, unsure past about 4°.
     public var confidence: ForecastConfidence? {
@@ -569,6 +602,32 @@ public struct Forecast: Equatable, Codable, Sendable {
     /// The daily rows as every screen and the widget show them: today's low is tonight's low
     /// (like The Weather Network), never above today's high. Use this instead of `daily` for
     /// anything displayed, so the list, the Now card, the day screen and the widget agree.
+    /// Tomorrow's high and low as the daily list shows them, written down for "How we did".
+    public func appTomorrow(at date: Date = Date()) -> (high: Double, low: Double)? {
+        guard let i = todayIndex(at: date) else { return nil }
+        let rows = displayDaily(at: date)
+        guard i + 1 < rows.count else { return nil }
+        return (rows[i + 1].high, rows[i + 1].low)
+    }
+
+    /// The likely snow for a row of `displayDaily(at:)` ("2–5 cm" where the models differ), from
+    /// the hours still to come that day: `ModelBlend.likelySnow`.
+    public func likelySnow(for row: DailyForecast, at date: Date = Date()) -> (lo: Double, hi: Double)? {
+        guard let snow = row.snowfallSum, snow >= 1 else { return nil }
+        let hours = self.hours(on: row).filter { $0.time.addingTimeInterval(3600) > date }
+        guard !hours.isEmpty, hours.allSatisfy({ $0.modelPrecipitation != nil }) else { return nil }
+        var totals: [String: Double] = [:], counts: [String: Int] = [:]
+        for h in hours {
+            for (m, mm) in h.modelPrecipitation ?? [:] {
+                totals[m, default: 0] += mm
+                counts[m, default: 0] += 1
+            }
+        }
+        let full = totals.filter { counts[$0.key] == hours.count }.map(\.value)
+        let water = hours.reduce(0) { $0 + ($1.precipitation ?? 0) }
+        return ModelBlend.likelySnow(snowCm: snow, precipitationMm: water, modelTotalsMm: full)
+    }
+
     public func displayDaily(at date: Date = Date()) -> [DailyForecast] {
         guard let todayIndex = todayIndex(at: date) else { return daily }
         var rows = daily

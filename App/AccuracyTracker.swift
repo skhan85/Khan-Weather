@@ -59,17 +59,27 @@ enum AccuracyTracker {
 
     @MainActor
     static func update(location: Coordinate, timeZone: TimeZone, observation: Observation? = nil,
-                       shownTemperature: Double? = nil, now: Date = Date()) async {
+                       shownTemperature: Double? = nil, appTomorrow: (high: Double, low: Double)? = nil,
+                       now: Date = Date()) async {
         if let shownTemperature {
             recordObservation(observation, shownTemperature: shownTemperature, timeZone: timeZone, now: now)
+        }
+        let tomorrow = AccuracyLog.dayString(now, timeZone: timeZone, offsetDays: 1)
+        // The app's own numbers for tomorrow, the first time they're seen today (kept even when the
+        // models' are written down later, see AccuracyLog.record).
+        if let app = appTomorrow {
+            var log = self.log
+            if !log.forecasts.contains(where: { $0.day == tomorrow && $0.appHigh != nil }) {
+                log.record(AccuracyLog.Forecast(day: tomorrow, highs: [:], lows: [:], appHigh: app.high, appLow: app.low))
+                self.log = log
+            }
         }
         if let last = defaults.object(forKey: lastRunKey) as? Date, now.timeIntervalSince(last) < 3 * 3600 { return }
         defaults.set(now, forKey: lastRunKey)
         var log = self.log
         let today = AccuracyLog.dayString(now, timeZone: timeZone)
-        let tomorrow = AccuracyLog.dayString(now, timeZone: timeZone, offsetDays: 1)
 
-        if !log.forecasts.contains(where: { $0.day == tomorrow }),
+        if !log.forecasts.contains(where: { $0.day == tomorrow && !$0.highs.isEmpty }),
            let rows = try? await ModelComparisonProvider().days(at: location) {
             let next = rows.filter { AccuracyLog.dayString($0.date, timeZone: timeZone) == tomorrow }
             var highs: [String: Double] = [:], lows: [String: Double] = [:]
@@ -77,7 +87,14 @@ enum AccuracyTracker {
                 if let h = row.high { highs[row.model.rawValue] = h }
                 if let l = row.low { lows[row.model.rawValue] = l }
             }
-            if !highs.isEmpty { log.record(AccuracyLog.Forecast(day: tomorrow, highs: highs, lows: lows)) }
+            if !highs.isEmpty {
+                if let i = log.forecasts.firstIndex(where: { $0.day == tomorrow }), log.forecasts[i].highs.isEmpty {
+                    log.forecasts[i].highs = highs
+                    log.forecasts[i].lows = lows
+                } else {
+                    log.record(AccuracyLog.Forecast(day: tomorrow, highs: highs, lows: lows))
+                }
+            }
         }
 
         // Climate stations post a day's record the next morning or so; try the three oldest open days.
@@ -92,6 +109,14 @@ enum AccuracyTracker {
             }
         }
         self.log = log
+    }
+}
+
+extension AccuracyTracker {
+    /// "How we did yesterday: we said 4° / -2°, it was 5° / -1°", or nil before a day is checked.
+    static func howWeDidLine(timeZone: TimeZone, now: Date = Date()) -> String? {
+        let today = AccuracyLog.dayString(now, timeZone: timeZone)
+        return log.latestAppCheck(today: today).map { AccuracyLog.checkLine($0, today: today) }
     }
 }
 
@@ -131,6 +156,21 @@ struct AccuracyView: View {
                     Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.")
                         .font(.subheadline.weight(.medium))
                 } else {
+                    if let app = log.appScore() {
+                        HStack(spacing: 12) {
+                            Image(systemName: "sun.max.fill").foregroundStyle(Brand.gold).frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Khan Weather").font(.subheadline.weight(.heavy))
+                                Text("\(app.days) day\(app.days == 1 ? "" : "s") checked, as the app showed it")
+                                    .font(.caption).foregroundStyle(.white.opacity(0.7))
+                            }
+                            Spacer(minLength: 4)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("High ±\(error(app.highError))").font(.caption.weight(.semibold))
+                                Text("Low ±\(error(app.lowError))").font(.caption.weight(.semibold))
+                            }
+                        }
+                    }
                     ForEach(Array(scores.enumerated()), id: \.element.id) { rank, score in
                         HStack(spacing: 12) {
                             Text("\(rank + 1)")

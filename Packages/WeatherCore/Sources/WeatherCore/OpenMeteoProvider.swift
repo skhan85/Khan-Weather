@@ -780,6 +780,14 @@ public extension Forecast {
             let lowDrop = modelMin.map { 0.5 * max(0, rawLo - $0) } ?? 0
             d.phaseHighLift = highLift > 0 ? highLift : nil
             d.phaseLowDrop = lowDrop > 0 ? lowDrop : nil
+            // How far the models' own highs and lows spread around their middle one, so the day page
+            // can say "High 3° to 6°" around whatever high the app shows.
+            if let s = ModelBlend.likelySpread(fullModels.values.compactMap { $0.max() }) {
+                (d.highRangeDown, d.highRangeUp) = (s.down, s.up)
+            }
+            if let s = ModelBlend.likelySpread(fullModels.values.compactMap { $0.min() }) {
+                (d.lowRangeDown, d.lowRangeUp) = (s.down, s.up)
+            }
             // The real high and low fall between hours, beyond the warmest and coldest hour.
             d.high = rawHi + highLift + ModelBlend.highAllowance
             d.low = rawLo - lowDrop - ModelBlend.lowAllowance
