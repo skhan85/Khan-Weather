@@ -307,9 +307,10 @@ public extension Forecast {
         let windowEnd = now.addingTimeInterval(Self.nowcastWindow)
         if let nc, !nc.slots.isEmpty {
             evidence.radarSource = nc.source ?? "Radar"
-            let snowConfirmed = snowReportedNearby || (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare || evidence.modelFirstWet != nil
+            let snowHere = !snowReportsHere.isEmpty
+            let snowConfirmed = snowHere || (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare || evidence.modelFirstWet != nil
             let snowFloor = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
-                                                 snowNearby: snowReportedNearby, modelsWet: snowConfirmed,
+                                                 snowNearby: snowHere, modelsWet: snowConfirmed,
                                                  radarSnowingNow: radarNow?.isSnowing == true)
             evidence.radarFirstEcho = NowcastEvidence.firstEcho(nc, from: now, until: windowEnd, humidity: current.humidity ?? 100, temperature: current.temperature, snowy: snowAirNow, snowFloor: snowFloor)
         }
@@ -339,9 +340,10 @@ public extension Forecast {
             || observation?.nearbyDrizzleStation != nil
         let radarSaysDry = nc.source.map(RelayNowcast.nationalRadarSources.contains) == true
             && !groundWet && rh < Self.dampEchoHumidity
+        let snowHere = !snowReportsHere.isEmpty
         let dryVeto = (observation?.gaugesSayDry == true || radarSaysDry) && temp > 1 && nearRadarClean
         let snowDryVeto = nc.source.map(RelayNowcast.nationalRadarSources.contains) == true
-            && !snowReportedNearby && nearRadarClean
+            && snowReportsHere.isEmpty && nearRadarClean
         copy.minutely = minutely.map { slot in
             let start = slot.time.timeIntervalSince1970
             let end = start + 900
@@ -368,7 +370,7 @@ public extension Forecast {
             if snowRate > 0 {
                 let modelsWet = (modelWetShare(at: slot.time) ?? 0) >= Self.modelsWetDrizzleShare || evidence.modelFirstWet != nil
                 minRate = Self.snowEchoMinRate(humidity: current.humidity, condition: current.condition,
-                                               snowNearby: snowReportedNearby, modelsWet: modelsWet,
+                                               snowNearby: snowHere, modelsWet: modelsWet,
                                                radarSnowingNow: radarNow?.isSnowing == true)
             } else {
                 minRate = rh < 80 ? 1.0 : rh >= Forecast.dampEchoHumidity ? 0.2 : 0.50

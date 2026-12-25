@@ -223,9 +223,10 @@ object WeatherLoader {
         // Note what the models and the radar each say before they're merged (chips under Next 2 hours).
         val snowAir = snowAirNow
         var evidence = NowcastEvidence.models(minutely, now)
-        val snowConfirmed = snowReportedNearby || (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare || evidence.modelFirstWet != null
+        val snowHere = snowReportsHere.isNotEmpty()
+        val snowConfirmed = snowHere || (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare || evidence.modelFirstWet != null
         val snowFloor = snowEchoMinRate(current.humidity?.toDouble(), current.condition,
-            snowReportedNearby, snowConfirmed, radarNow?.isSnowing == true)
+            snowHere, snowConfirmed, radarNow?.isSnowing == true)
         fun firstEcho(nc: RelayNowcast, from: Epoch): Epoch? = nc.slots
             .filter { it.epoch >= from - 300 && it.epoch < now + nowcastWindow }
             .sortedBy { it.epoch }
@@ -275,7 +276,7 @@ object WeatherLoader {
             val minRate = if (snowRate > 0.0) {
                 val modelsWet = (modelWetShare(slot.time) ?: 0.0) >= modelsWetDrizzleShare || evidence.modelFirstWet != null
                 snowEchoMinRate(current.humidity?.toDouble(), current.condition,
-                    snowReportedNearby, modelsWet, radarNow?.isSnowing == true)
+                    snowHere, modelsWet, radarNow?.isSnowing == true)
             } else if (rh < 80.0) 1.0 else if (rh >= dampEchoHumidity) 0.2 else 0.50
             if (peakRate < minRate) return@map slot
             val rain = if (rainRate >= minRate) maxOf(slot.rain, maxOf(PrecipitationSlot.wetThreshold, rainRate / 4.0)) else slot.rain

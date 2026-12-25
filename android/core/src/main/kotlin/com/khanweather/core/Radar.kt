@@ -258,7 +258,7 @@ fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
             (radar.rainMmPerHour < 0.5 || (radarNow?.rainMmPerHour ?: 0.0) < 0.5)) return this
         // Flurries in sub-saturated air stay snow only when nearby stations or models confirm them,
         // or the echo is >= 0.5 cm/h; otherwise weak echoes (< 0.5 cm/h) below 80% RH are virga.
-        if (radar.isSnowing && !groundConfirmed && !snowReportedNearby) {
+        if (radar.isSnowing && !groundConfirmed && snowReportsHere.isEmpty()) {
             val modelsWet = (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare
             val minRate = snowEchoMinRate(current.humidity?.toDouble(), current.condition,
                 snowNearby = false, modelsWet = modelsWet)

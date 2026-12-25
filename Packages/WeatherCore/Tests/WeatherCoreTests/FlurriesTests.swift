@@ -120,4 +120,39 @@ final class FlurriesTests: XCTestCase {
         let damp = forecast(temperature: -1, humidity: 85, snowAt: nil, now: now)
         XCTAssertEqual(damp.applyingRadar(virga).current.condition, .snow)
     }
+
+    /// 25 Dec, 7:41 am in Milton: -2°, home stations 66-73%, every model dry, Pearson (about 30 km)
+    /// with a snow shower and Burlington Pier reporting snow, a 0.19 cm/h echo over the spot. The card
+    /// said "Flurries" and "Snow now"; it wasn't snowing.
+    func testDistantSnowReportDoesNotCountWhenAirAndModelsAreDry() {
+        let now = Date()
+        func christmas(humidity: Double = 73, modelsWet: Int = 0, km: Double = 30) -> Forecast {
+            var f = forecast(temperature: -2, humidity: humidity, snowAt: nil, now: now)
+            f.current.condition = .overcast
+            f.observation?.noteDrizzle(station: "Toronto Pearson", km: km, condition: .snowShowers, observedAt: now.addingTimeInterval(-900), now: now)
+            f.observation?.noteDrizzle(station: "Burlington Pier", km: 24, condition: .snow, observedAt: now.addingTimeInterval(-600), now: now)
+            let hour = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+            f.hourly = (0..<3).map { i in
+                var h = HourlyForecast(time: hour.addingTimeInterval(Double(i) * 3600), temperature: -2, condition: .partlyCloudy)
+                h.modelCount = 6
+                h.modelsWet = modelsWet
+                return h
+            }
+            return f
+        }
+        let echo = RadarNow(rainMmPerHour: 0.15, snowCmPerHour: 0.19, time: now)
+        let dry = christmas()
+        XCTAssertTrue(dry.snowReportsHere.isEmpty)
+        let shown = dry.applyingRadar(echo)
+        XCTAssertNotEqual(shown.current.condition, .snow)
+        XCTAssertNotEqual(shown.observation?.conditionText, "Flurries")
+        XCTAssertNotEqual(shown.nowcastChips(at: now).first { $0.source == .stations }?.value, "Snow")
+        // No flurries under a clean radar either.
+        XCTAssertNotEqual(dry.agreeingNowWithNowcast(at: now).observation?.conditionText, "Flurries")
+
+        // A report within 10 km, damp air, or a model with snow now still counts.
+        XCTAssertEqual(christmas(km: 8).applyingRadar(echo).current.condition, .snow)
+        XCTAssertEqual(christmas(humidity: 85).applyingRadar(echo).current.condition, .snow)
+        XCTAssertFalse(christmas(modelsWet: 1).snowReportsHere.isEmpty)
+    }
 }

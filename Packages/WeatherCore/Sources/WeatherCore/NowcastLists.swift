@@ -214,6 +214,7 @@ public extension Forecast {
 
         // Stations and airports farther out reporting rain, drizzle or snow.
         let counting = Set(rainReportsHere)
+        let snowHere = snowReportsHere
         for (i, r) in (o.stationReports ?? []).sorted(by: { $0.distanceKm < $1.distanceKm }).enumerated() {
             let drizzle = r.name == o.nearbyDrizzleStation
             let snow = !r.condition.isRainLike
@@ -223,8 +224,11 @@ public extension Forecast {
                 counted = true
                 note = "Counts: drizzle is too light for gauges and radar"
             } else if snow {
-                counted = snowAirNow && (o.nearbySnowStations ?? []).contains(r.name)
-                if !counted { note = "Not counted: too warm for snow here" }
+                counted = snowAirNow && snowHere.contains(r.name)
+                if !counted {
+                    note = !snowAirNow ? "Not counted: too warm for snow here"
+                        : "Not counted: over \(WeatherFormat.roughDistance(Observation.localRadiusKm)) away, the air here is dry and the models have no snow"
+                }
             } else {
                 counted = counting.contains(r.name)
                 if !counted {
