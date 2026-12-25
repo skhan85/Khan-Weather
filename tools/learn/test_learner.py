@@ -230,6 +230,23 @@ def test_nowcast_scorecard_tracks_hits_misses_and_false_alarms():
     assert L.nowcast_scorecard([], NOW) is None
 
 
+def test_quiet_cell_borrows_neighbours_only_when_its_own_hours_back_it():
+    # A new cell (11 days) with a warm-night bias it can't yet prove alone; the cells around it,
+    # with a month of data, have the same bias.
+    warm = lambda v: 0.6 if (v % 86400) // 3600 in range(3, 12) else 0.0   # noqa: E731
+    centre = "445,-789"
+    synth(centre, warm, days=11, seed=90)
+    for i, c in enumerate(["446,-789", "445,-788", "444,-790"]):
+        synth(c, warm, days=30, seed=41 + i)
+    t = L.learn(centre, NOW)["temperature"]
+    assert t["enabled"] and len(t["borrowed_from"]) == 3, t
+    assert t["mae_learned"] <= t["mae_raw"] * 0.97, t
+    # A neighbour with a bias this cell doesn't share must not switch it on.
+    synth("455,-779", lambda v: 0.0, days=14, seed=50)
+    synth("456,-779", lambda v: -2.0, days=30, seed=51)
+    t = L.learn("455,-779", NOW)["temperature"]
+    assert not t["enabled"] and t["borrowed_from"] == [], t
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
