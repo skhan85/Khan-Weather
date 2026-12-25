@@ -449,7 +449,8 @@ public extension WeatherFormat {
         }
         var parts: [String] = []
         if let r = snowRange, let snowCm, snowCm >= 0.5 {
-            parts.append("\(max(0, Int(r.lo.rounded())))–\(max(1, Int(r.hi.rounded()))) cm")
+            let lo = max(0, Int(r.lo.rounded())), hi = max(1, Int(r.hi.rounded()))
+            parts.append(lo == 0 ? "up to \(hi) cm" : "\(lo)–\(hi) cm")
         } else if let snowCm, snowCm >= 0.5 { parts.append("\(max(1, Int(snowCm.rounded()))) cm") }
         if let rainMm, rainMm >= 0.5 { parts.append("\(max(1, Int(rainMm.rounded()))) mm") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")

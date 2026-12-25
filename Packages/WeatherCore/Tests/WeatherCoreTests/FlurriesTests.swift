@@ -155,4 +155,30 @@ final class FlurriesTests: XCTestCase {
         XCTAssertEqual(christmas(humidity: 85).applyingRadar(echo).current.condition, .snow)
         XCTAssertFalse(christmas(modelsWet: 1).snowReportsHere.isEmpty)
     }
+
+    /// 25 Dec, 6-9 am in Milton: Campbellville (6 km, the sky station) reported light snow at -2.8°,
+    /// the radar over Milton was dry, every model dry, and the card said "Clear". It was flurrying (Saad).
+    func testCloseSkyStationSnowStaysUnderDryRadarInColdAir() {
+        let now = Date()
+        func campbellville(temperature: Double = -2.8, km: Double = 6.2) -> Forecast {
+            var f = forecast(temperature: temperature, humidity: 73, snowAt: nil, now: now)
+            f.current.condition = .snow
+            f.observation?.skyStationName = "CR-27 Campbellville"
+            f.observation?.skyDistanceKm = km
+            f.observation?.conditionText = "Light Snow"
+            let hour = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
+            f.hourly = (0..<3).map { i in
+                var h = HourlyForecast(time: hour.addingTimeInterval(Double(i) * 3600), temperature: temperature, condition: .clear)
+                h.modelCount = 6
+                h.modelsWet = 0
+                return h
+            }
+            return f
+        }
+        let dryRadar = RadarNow(rainMmPerHour: 0, snowCmPerHour: 0, time: now)
+        XCTAssertEqual(campbellville().applyingRadar(dryRadar).current.condition, .snow)
+        // Farther than 10 km, or air too mild for snow to hold, the dry radar still wins.
+        XCTAssertNotEqual(campbellville(km: 14).applyingRadar(dryRadar).current.condition, .snow)
+        XCTAssertNotEqual(campbellville(temperature: 4).applyingRadar(dryRadar).current.condition, .snow)
+    }
 }

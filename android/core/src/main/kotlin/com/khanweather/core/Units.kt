@@ -242,7 +242,8 @@ object WeatherFormat {
             if (rainMm != null && rainMm >= 0.5) parts.add(inches(rainMm / 25.4))
         } else {
             if (snowRange != null && snowCm != null && snowCm >= 0.5) {
-                parts.add("${maxOf(0, snowRange.first.rndInt())}–${maxOf(1, snowRange.second.rndInt())} cm")
+                val lo = maxOf(0, snowRange.first.rndInt()); val hi = maxOf(1, snowRange.second.rndInt())
+                parts.add(if (lo == 0) "up to $hi cm" else "$lo–$hi cm")
             } else if (snowCm != null && snowCm >= 0.5) parts.add("${maxOf(1, snowCm.rndInt())} cm")
             if (rainMm != null && rainMm >= 0.5) parts.add("${maxOf(1, rainMm.rndInt())} mm")
         }
