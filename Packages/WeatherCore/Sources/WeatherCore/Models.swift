@@ -352,6 +352,8 @@ public struct Forecast: Equatable, Codable, Sendable {
     /// What radar, the models and reports each said about the next two hours, before merging
     /// (the chips under Next 2 hours). nil on copies saved before it existed.
     public var nowcastEvidence: NowcastEvidence?
+    /// Rain or snow the Now card showed here earlier today (`FellToday`), for today's row.
+    public var fellToday: FellToday?
 
     public init(location: Coordinate, timeZoneIdentifier: String, current: CurrentConditions,
                 hourly: [HourlyForecast], daily: [DailyForecast], source: String, fetchedAt: Date,
@@ -640,11 +642,14 @@ public struct Forecast: Equatable, Codable, Sendable {
             rows[i].high = min(rows[i].high, warmest + allowance)
         }
         rows[todayIndex] = restOfToday(rows[todayIndex], at: date)
-        // 25 Dec, 10:52 am in Milton: flurrying, the Now card said so, and today's row showed a dry
-        // cloud because no model had snow in the hours left. What's falling now is part of today.
-        if abs(current.time.timeIntervalSince(date)) < 7200, current.condition.isPrecipitation,
-           !rows[todayIndex].condition.isPrecipitation {
-            rows[todayIndex].condition = Self.showers(current.condition)
+        // 25 Dec in Milton: flurrying, the Now card said so, and today's row showed a dry cloud
+        // because no model had snow in the hours left, and still at 6 pm after the flurries ended.
+        // What's falling now, or fell here earlier today, is part of today.
+        let fallingNow = abs(current.time.timeIntervalSince(date)) < 7200 && current.condition.isPrecipitation
+            ? current.condition : nil
+        let fellEarlier = fellToday.flatMap { $0.covers(self, at: date) ? $0.condition : nil }
+        if let wet = fallingNow ?? fellEarlier, !rows[todayIndex].condition.isPrecipitation {
+            rows[todayIndex].condition = Self.showers(wet)
         }
         if let tonight = tonightLow(from: date) {
             let allowance = extremesIncludePeak == true ? ModelBlend.lowAllowance : 0
