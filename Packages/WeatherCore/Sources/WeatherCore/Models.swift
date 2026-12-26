@@ -354,6 +354,8 @@ public struct Forecast: Equatable, Codable, Sendable {
     public var nowcastEvidence: NowcastEvidence?
     /// Rain or snow the Now card showed here earlier today (`FellToday`), for today's row.
     public var fellToday: FellToday?
+    /// Rain or snow two or more airports nearby reported earlier today (`TodayReports`).
+    public var reportedToday: ReportedToday?
 
     public init(location: Coordinate, timeZoneIdentifier: String, current: CurrentConditions,
                 hourly: [HourlyForecast], daily: [DailyForecast], source: String, fetchedAt: Date,
@@ -648,7 +650,8 @@ public struct Forecast: Equatable, Codable, Sendable {
         let fallingNow = abs(current.time.timeIntervalSince(date)) < 7200 && current.condition.isPrecipitation
             ? current.condition : nil
         let fellEarlier = fellToday.flatMap { $0.covers(self, at: date) ? $0.condition : nil }
-        if let wet = fallingNow ?? fellEarlier, !rows[todayIndex].condition.isPrecipitation {
+        let reported = reportedToday.flatMap { $0.day == FellToday.dayKey(date, timeZone) ? $0.condition : nil }
+        if let wet = fallingNow ?? fellEarlier ?? reported, !rows[todayIndex].condition.isPrecipitation {
             rows[todayIndex].condition = Self.showers(wet)
         }
         if let tonight = tonightLow(from: date) {

@@ -325,6 +325,7 @@ final class WeatherViewModel: ObservableObject {
         }
         let noaaMosTask = Task { await Deadline.run(3) { await NoaaMosProvider().forecast(near: target) } }
         let observedHighTask = Task { await Deadline.run(6) { await ObservedHighProvider().correction(near: target) } }
+        let reportedTodayTask = Task { await Deadline.run(6) { await TodayReportsProvider().metars(near: target) } }
         // Capped like the rest, so the refresh ends (and the "Updating" note goes) within ~10 s
         // even when one of these services hangs; a missed answer keeps the last copy.
         let alertsTask = Task { await Deadline.run(10) { try? await alertProvider.alerts(near: target) } }
@@ -397,6 +398,7 @@ final class WeatherViewModel: ObservableObject {
             case bundle(RelayExtrasProvider.RelayBundle?)
             case noaaMos(NoaaMosForecast?)
             case observedHigh(ObservedHighCorrection?)
+            case reportedToday(Data?)
             case radar(RadarNow?)
             case satellite(SatelliteSky?)
         }
@@ -415,6 +417,7 @@ final class WeatherViewModel: ObservableObject {
         var currentRadar: RadarNow? = nil
         var currentNoaaMos: NoaaMosForecast? = nil
         var currentObservedHigh: ObservedHighCorrection? = nil
+        var currentReportedToday: ReportedToday? = nil
         var currentSatellite: SatelliteSky? = nil
         // The radar waits for the station reading: whether a light echo is rain reaching the ground
         // depends on the humidity and nearby rain reports that come with it (`applyingRadar`). 4 Dec,
@@ -444,6 +447,7 @@ final class WeatherViewModel: ObservableObject {
                 .agreeingNowWithNowcast()
                 .applyingSatelliteSky(observationSettled ? currentSatellite : nil)
                 .applyingObservedHigh(currentObservedHigh)
+                .applyingReportedToday(currentReportedToday)
             self.show(composed)
             showedFresh = true
         }
@@ -458,6 +462,7 @@ final class WeatherViewModel: ObservableObject {
             group.addTask { .bundle(await bundleTask.value) }
             group.addTask { .noaaMos(await noaaMosTask.value) }
             group.addTask { .observedHigh(await observedHighTask.value) }
+            group.addTask { .reportedToday(await reportedTodayTask.value) }
             group.addTask { .radar(await radarTask.value) }
             group.addTask { .satellite(await satelliteTask.value) }
 
@@ -505,6 +510,11 @@ final class WeatherViewModel: ObservableObject {
                 case .observedHigh(let correction):
                     if let correction {
                         currentObservedHigh = correction
+                        recomputeAndShow()
+                    }
+                case .reportedToday(let data):
+                    if let data, let reported = TodayReports.evaluate(data, near: target, timeZone: currentBase.timeZone, now: Date()) {
+                        currentReportedToday = reported
                         recomputeAndShow()
                     }
                 case .radar(let fresh):

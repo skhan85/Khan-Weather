@@ -380,6 +380,9 @@ object WeatherLoader {
         }
     }
 
+    /** Today's METARs around the spot, for rain or snow reported earlier today (core TodayReports). */
+    suspend fun todayMetars(target: Coordinate): String? = deadline(6.0) { TodayReports.fetch(target) }
+
     /** Nearby airports' recorded highs, for today's high once the afternoon is over (core ObservedHigh). */
     suspend fun observedHigh(target: Coordinate): ObservedHighCorrection? =
         deadline(6.0) { ObservedHigh.correction(target) }
