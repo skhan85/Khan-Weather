@@ -25,6 +25,13 @@ final class BlendRegionTests: XCTestCase {
                 for (model, w) in sd { XCTAssertEqual(jd["\(model)"] ?? -1, w, accuracy: 1e-9, "\(s.id) short \(model)") }
                 for m in sd.keys { XCTAssertTrue(s.models.contains(m), "\(s.id) short-range weights \(m) but doesn't ask for it") }
             }
+            let winter = (j["winterByDay"] as? [[String: Double]]) ?? []
+            XCTAssertEqual(winter.count, s.winterByDay.count, s.id)
+            for (jd, sd) in zip(winter, s.winterByDay) {
+                XCTAssertEqual(jd.count, sd.count, s.id)
+                for (model, w) in sd { XCTAssertEqual(jd["\(model)"] ?? -1, w, accuracy: 1e-9, "\(s.id) winter \(model)") }
+                for m in sd.keys { XCTAssertTrue(s.models.contains(m), "\(s.id) winter weights \(m) but doesn't ask for it") }
+            }
             let days = try XCTUnwrap(j["byDay"] as? [[String: Double]])
             XCTAssertEqual(days.count, s.byDay.count, s.id)
             for (jd, sd) in zip(days, s.byDay) {

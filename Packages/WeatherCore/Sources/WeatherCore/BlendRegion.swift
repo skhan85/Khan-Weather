@@ -35,10 +35,25 @@ public struct BlendRegion: Equatable, Sendable {
     /// Empty where they didn't beat `byDay[0]`; the curve then uses `byDay` alone.
     public var shortRange: [[WeatherModel: Double]] = []
     public static let shortRangeCentres: [Double] = [1, 4, 8.5]
+    /// Weights by forecast day fitted on winter runs only (tools/score_regions.py, target
+    /// regions-winter), used in `winterMonths` where they beat the year-round weights on later days
+    /// they never saw. Empty elsewhere.
+    public var winterByDay: [[WeatherModel: Double]] = []
+    /// December to February (UTC). Only northern regions carry winter weights.
+    public static let winterMonths: Set<Int> = [12, 1, 2]
 
-    /// The region for a spot: the first whose box holds it, else the worldwide weights.
-    public static func at(_ coordinate: Coordinate) -> BlendRegion {
-        regions.first { $0.boxes.contains { $0.contains(coordinate) } } ?? fallback
+    /// The region for a spot: the first whose box holds it, else the worldwide weights; in winter,
+    /// with its winter weights where it has them.
+    public static func at(_ coordinate: Coordinate, on date: Date = Date()) -> BlendRegion {
+        var r = regions.first { $0.boxes.contains { $0.contains(coordinate) } } ?? fallback
+        if !r.winterByDay.isEmpty, isWinter(date) { r.byDay = r.winterByDay }
+        return r
+    }
+
+    static func isWinter(_ date: Date) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return winterMonths.contains(calendar.component(.month, from: date))
     }
 
     /// The region of the app's default spot (Toronto); used when a caller names none.
