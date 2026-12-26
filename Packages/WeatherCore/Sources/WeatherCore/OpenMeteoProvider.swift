@@ -13,9 +13,12 @@ public struct OpenMeteoProvider: ForecastProvider {
 
     private let baseURL: URL
     private let forecastDays: Int
-    /// Days of the multi-model blend. Several of the blend's models stop around day 10, so days
-    /// 11 to 14 are Open-Meteo's own forecast, shown as less certain.
-    public static let blendDays = 10
+    /// Days of the multi-model blend. Days 11 to 14 use the day-6 weights over the models still
+    /// running (renormalised): at ~70 airports, Apr–Dec 2026, that beat every single model by 4–15%
+    /// from day 12 and the US/European global models by 7–26% on every day 11–14, in every region.
+    public static let blendDays = 14
+    /// Days after which the forecast is shown as less certain (and has no model comparison).
+    public static let lessCertainFrom = 10
     private let loader: DataLoader
 
     public init(

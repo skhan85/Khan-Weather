@@ -471,7 +471,7 @@ def main():
                 if len(rest) >= MIN_STATIONS - 1:
                     loso["region"].append((len(test), mae(test, fit(pooled_stats(rest, n)))))
                 loso["global"].append((len(test), mae(test, global_wo[(s, n)])))
-                loso["milton"].append((len(test), mae(test, MILTON[n])))
+                loso["milton"].append((len(test), mae(test, MILTON[min(n, len(MILTON) - 1)])))
                 loso["equal"].append((len(test), mae(test, {m: 1 for m in mem})))
                 cur = current_weights(rid, n)
                 if cur:
