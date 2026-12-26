@@ -640,7 +640,7 @@ private struct ForecastList: View {
                 .padding(.vertical, 2)
             }
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                if index == OpenMeteoProvider.blendDays {
+                if index == OpenMeteoProvider.lessCertainFrom {
                     Label("Further out, so less certain", systemImage: "binoculars")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.7))
@@ -654,7 +654,7 @@ private struct ForecastList: View {
                              current: index == 0 ? forecast.current.temperature : nil,
                              snowRange: forecast.likelySnow(for: day),
                              normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
-                        .opacity(index >= OpenMeteoProvider.blendDays ? 0.75 : 1)
+                        .opacity(index >= OpenMeteoProvider.lessCertainFrom ? 0.75 : 1)
                 }
             }
             NavigationLink {
@@ -1446,8 +1446,8 @@ private struct DayDetailDestination: View {
     var body: some View {
         DayDetailView(day: day, hours: forecast.displayHours(on: day), timeZone: forecast.timeZone,
                       parts: forecast.dayParts(on: day),
-                      // The model comparison covers the blend's days only.
-                      location: index < OpenMeteoProvider.blendDays ? forecast.location : nil,
+                      // The model comparison covers the first 10 days only.
+                      location: index < OpenMeteoProvider.lessCertainFrom ? forecast.location : nil,
                       appDays: forecast.daily,
                       normal: normals?.normal(for: day.date, timeZone: forecast.timeZone),
                       snowRange: forecast.likelySnow(for: day))

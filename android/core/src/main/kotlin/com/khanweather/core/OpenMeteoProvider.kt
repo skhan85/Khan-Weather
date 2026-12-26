@@ -198,8 +198,12 @@ class OpenMeteoProvider(
             }
             return out.ifEmpty { null }
         }
-        /** Days of the multi-model blend. Several of its models stop around day 10, so days 11 to 14 are Open-Meteo's own forecast, shown as less certain. */
-        const val BLEND_DAYS = 10
+        /** Days of the multi-model blend. Days 11 to 14 use the day-6 weights over the models still running
+         *  (renormalised): at ~70 airports, Apr–Dec 2026, that beat every single model by 4–15% from day 12 and
+         *  the US/European global models by 7–26% on every day 11–14, in every region. */
+        const val BLEND_DAYS = 14
+        /** Days after which the forecast is shown as less certain (and has no model comparison). */
+        const val LESS_CERTAIN_FROM = 10
         /** North America, where the high-resolution Canadian and US models cover the spot. */
         /** Whether the spot's region uses the blend (it scored better than best match there). */
         fun usesBlend(c: Coordinate): Boolean = BlendRegion.at(c).useBlend

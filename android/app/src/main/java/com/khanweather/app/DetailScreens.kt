@@ -117,7 +117,7 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             }
             // Tapping the confidence row opens the model comparison behind it (the blend's days only).
             val dayIndex = forecast.daily.indexOfFirst { forecast.cal.isSameDay(it.date, day.date) }
-            if (dayIndex < OpenMeteoProvider.BLEND_DAYS) {
+            if (dayIndex < OpenMeteoProvider.LESS_CERTAIN_FROM) {
                 LinkRow({ nav(Screen.Models(day)) }) { DetailRow("Forecast confidence", confidence ?: "Compare models", Icons.Filled.Verified, vertical = 0.dp) }
             } else {
                 DetailRow("Forecast confidence", confidence, Icons.Filled.Verified)

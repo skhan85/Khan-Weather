@@ -204,7 +204,7 @@ fun ForecastList(
                         RowDivider()
                     }
                     days.forEachIndexed { i, day ->
-                        if (i == OpenMeteoProvider.BLEND_DAYS) {
+                        if (i == OpenMeteoProvider.LESS_CERTAIN_FROM) {
                             Row(Modifier.padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Visibility, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -212,7 +212,7 @@ fun ForecastList(
                             }
                         }
                         LinkRow({ nav(Screen.Day(day, i)) }) {
-                            Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.BLEND_DAYS) 0.75f else 1f)) {
+                            Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.LESS_CERTAIN_FROM) 0.75f else 1f)) {
                                 DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
                                     normalHigh(day)?.let { NormalComparison.trend(day.high, it) }, forecast.likelySnow(day))
                             }
