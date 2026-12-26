@@ -348,6 +348,8 @@ def mae(rows, weights):
 
 
 ROWS = defaultdict(list)
+TEST_ROWS = defaultdict(list)
+TEST_FROM = date.fromisoformat(os.environ["REGION_TEST_FROM"]) if os.environ.get("REGION_TEST_FROM") else None
 
 # REGION_CURRENT=path/to/blend-regions.json: also score the app's live table on the same hours
 # (e.g. a winter-only period against the weights fitted on the whole year), as "held_out_current".
@@ -415,7 +417,10 @@ def main():
                     if na and day <= 1:
                         e.pop("gfs_seamless", None)
                     if len(e) >= 4:
-                        rows[(icao, day)].append(e)
+                        if TEST_FROM and run.date() >= TEST_FROM:
+                            TEST_ROWS[(icao, day)].append(e)
+                        else:
+                            rows[(icao, day)].append(e)
         print(f"  {icao}: {sum(len(rows[(icao, n)]) for n in range(DAYS))} scored hours", file=sys.stderr, flush=True)
 
     by_region = defaultdict(list)
@@ -486,6 +491,19 @@ def main():
             day["own"] = won
             wins += won
             own.append(w_all if won else global_w[n])
+            # Split in time (REGION_TEST_FROM): weights fitted on the earlier runs, scored on later
+            # ones they never saw, against the app's live table on the same later hours.
+            if TEST_FROM:
+                test = [e for s2 in icaos for e in TEST_ROWS[(s2, n)]]
+                cur = current_weights(rid, n)
+                if test:
+                    day["later_fitted"] = round(mae(test, w_all), 3)
+                    day["later_global"] = round(mae(test, global_w[n]), 3)
+                    if cur:
+                        day["later_app"] = round(mae(test, cur), 3)
+                    day["later_hours"] = len(test)
+                    print(f"TIME-SPLIT {rid} day{n} later hours={len(test)} fitted={day['later_fitted']} "
+                          f"global={day['later_global']} app-table={day.get('later_app')}", flush=True)
         res["own_weights"] = wins > 0
         res["days_won"] = wins
         if rid != "global":
