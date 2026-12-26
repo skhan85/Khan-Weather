@@ -329,7 +329,8 @@ enum AlertNotifier {
             .calibratingEnsemblePop()
             .agreeingNowWithNowcast()
             .applyingReports(bundle?.reports ?? [])
-        WeatherViewModel.saveBackgroundForecast(forecast)
+        // Note a wet Now card here even while the app is closed, for today's row (`FellToday`).
+        WeatherViewModel.saveBackgroundForecast(FellTodayStore.remember(forecast))
         await planHeadsUps(using: forecast, foreground: foreground)
     }
 

@@ -64,15 +64,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** `f` with what fell here earlier today (`FellToday`), after noting whether its Now card is wet. */
-    private fun remembered(f: Forecast): Forecast {
-        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val ser = kotlinx.serialization.builtins.ListSerializer(FellToday.serializer())
-        val saved = runCatching { Prefs.prefs.getString("fellToday", null)?.let { json.decodeFromString(ser, it) } }
-            .getOrNull() ?: emptyList()
-        val list = FellToday.updated(saved, f)
-        if (list != saved) Prefs.prefs.edit().putString("fellToday", json.encodeToString(ser, list)).apply()
-        return f.noting(list)
-    }
+    private fun remembered(f: Forecast): Forecast = FellTodayStore.remember(f)
 
     /** This phone's report the Now card is showing, if any. */
     val activeOwnReport: ConditionReport?
