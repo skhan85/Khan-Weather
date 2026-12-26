@@ -33,6 +33,7 @@ on:
           - probe-compare
           - probe-day
           - probe-rain
+          - today-wet
       args:
         description: Optional extra arguments (e.g. date for probe-day)
         type: string
@@ -103,6 +104,7 @@ jobs:
             probe-compare)    python3 probe_compare.py | tee probe-compare-report.txt ;;
             probe-day)        python3 probe_day.py ${EXTRA_ARGS:-2026-12-03} | tee probe-day-report.txt ;;
             probe-rain)       python3 -u probe_rain.py | tee probe-rain-report.txt ;;
+            today-wet)        python3 -u score_today_wet.py | tee today-wet-report.txt ;;
           esac
 
       - uses: actions/cache/save@v4

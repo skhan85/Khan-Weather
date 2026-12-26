@@ -142,7 +142,9 @@ def metars(icao):
         k = hour.strftime("%Y-%m-%dT%H:00")
         if k not in best or off < best[k][0]:
             best[k] = (off, {"t": t, "rh": rh, "cloudy": cloudy, "wet": wet,
-                             "drizzle": "DZ" in wx and "TS" not in wx})
+                             "drizzle": "DZ" in wx and "TS" not in wx,
+                             "snow": wet and any(c in wx for c in ("SN", "SG", "PL"))
+                             and not any(c in wx for c in ("RA", "DZ"))})
     return {k: v for k, (_, v) in best.items()}, lat, lon
 
 
