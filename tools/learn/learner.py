@@ -59,6 +59,7 @@ REGIONS_URL = ("https://raw.githubusercontent.com/skhan85/Khan-Weather/main/"
 UA = {"User-Agent": "KhanWeather-learner/1 (github.com/skhan85/Khan-Weather)"}
 
 ACTIVE_DAYS = 30          # a place not opened for this long stops being learned
+MAX_PLACES = 30           # KHAN_LEARNER_PWS_V1: pinned + most recently opened; each costs ~1 Netatmo call/h of 60
 KEEP_DAYS = 45            # history used
 CHECK_DAYS = 14           # held-out window that must show a gain
 MIN_DAYS = 10             # history needed before anything is switched on
@@ -341,7 +342,36 @@ def pws_stations(lat, lon):
         if s.get("lat") is None:
             continue
         out.append({"km": km(lat, lon, s["lat"], s["lon"]), "t": s.get("observed") or 0,
+                    "lat": float(s["lat"]), "lon": float(s["lon"]), "src": s.get("source") or "pws",
                     "temp": s.get("temperature"), "rain1h": s.get("rain_60min")})
+    return merge_same_point(out)
+
+
+def merge_same_point(stations):
+    """KHAN_LEARNER_PWS_V1: stations at an identical spot (e.g. two WeatherXM devices on one hex point)
+    are one witness, not two: average their temperature (and rain), keep the newest time."""
+    groups, order = {}, []
+    for s in stations:
+        if s.get("lat") is None or s.get("lon") is None:
+            order.append([s])
+            continue
+        k = (round(s["lat"], 4), round(s["lon"], 4))
+        if k not in groups:
+            groups[k] = []
+            order.append(groups[k])
+        groups[k].append(s)
+    out = []
+    for g in order:
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        m = dict(g[0])
+        temps = [x["temp"] for x in g if x.get("temp") is not None]
+        rains = [x["rain1h"] for x in g if x.get("rain1h") is not None]
+        m["temp"] = round(sum(temps) / len(temps), 2) if temps else None
+        m["rain1h"] = round(sum(rains) / len(rains), 2) if rains else None
+        m["t"] = max(x.get("t") or 0 for x in g)
+        out.append(m)
     return out
 
 
@@ -381,14 +411,27 @@ def radar_mean_rate(lat, lon, hour_end):
 WET_CODES = ("DZ", "RA", "SN", "SG", "PL", "UP")
 
 
-def _pws_cluster(nets, max_km, near_top):
-    homes = [x["temp"] for x in nets if x["temp"] is not None and x["km"] <= max_km and near_top(x)]
+def _pws_cluster(nets, max_km, near_top, members=None):
+    """Temperatures of >=3 agreeing home stations within max_km (any network). KHAN_LEARNER_PWS_V1:
+    `members`, if given, is filled with the stations used (for the per-network count in the log)."""
+    homes = [x for x in nets if x["temp"] is not None and x["km"] <= max_km and near_top(x)]
     if len(homes) >= 4:
-        mid = statistics.median(homes)
-        agreeing = [t for t in homes if abs(t - mid) <= 2.5]
+        mid = statistics.median(x["temp"] for x in homes)
+        agreeing = [x for x in homes if abs(x["temp"] - mid) <= 2.5]
         if len(agreeing) >= 3:
             homes = agreeing
-    return homes if len(homes) >= 3 else []
+    if len(homes) < 3:
+        return []
+    if members is not None:
+        members[:] = homes
+    return [x["temp"] for x in homes]
+
+
+def _net_counts(members):
+    c = {}
+    for x in members:
+        c[x.get("src", "pws")] = c.get(x.get("src", "pws"), 0) + 1
+    return dict(sorted(c.items()))
 
 
 def _neighbour_temp_shift(lat, lon, slat, slon):
@@ -450,15 +493,18 @@ def observe(lat, lon, hour_start, now):
 
     official = [x for x in sws + ext + mets if x["temp"] is not None and x["km"] <= LOCAL_KM and near_top(x)]
     best_official = min(official, key=lambda x: x["km"]) if official else None
-    tight_homes = _pws_cluster(nets, NETATMO_TIGHT_KM, near_top)
+    used = []    # KHAN_LEARNER_PWS_V1
+    tight_homes = _pws_cluster(nets, NETATMO_TIGHT_KM, near_top, used)
     if best_official and (best_official["km"] <= NETATMO_TIGHT_KM or not tight_homes):
         row["temp"], row["temp_src"] = round(best_official["temp"], 1), f"station {best_official['name']} {best_official['km']:.0f} km"
     elif tight_homes:
         row["temp"], row["temp_src"] = round(statistics.median(tight_homes), 1), f"{len(tight_homes)} PWS stations"
+        row["temp_nets"] = _net_counts(used)
     else:
-        homes = _pws_cluster(nets, NETATMO_KM, near_top) or _pws_cluster(nets, NETATMO_WIDE_KM, near_top)
+        homes = _pws_cluster(nets, NETATMO_KM, near_top, used) or _pws_cluster(nets, NETATMO_WIDE_KM, near_top, used)
         if homes:
             row["temp"], row["temp_src"] = round(statistics.median(homes), 1), f"{len(homes)} PWS stations"
+            row["temp_nets"] = _net_counts(used)
         else:
             far = [
                 x for x in sws + ext + mets
@@ -1160,6 +1206,10 @@ def run(now=None):
     active = [c for c, p in places.items()
               if p.get("pinned") or now - p.get("last_seen", 0) <= ACTIVE_DAYS * 86400]
     log(f"run: {len(active)} active places")
+    if len(active) > MAX_PLACES:    # KHAN_LEARNER_PWS_V1: bounded, pinned first, then most recently opened
+        active.sort(key=lambda c: (not places[c].get("pinned"), -places[c].get("last_seen", 0)))
+        log(f"run: {len(active)} active places, learning the {MAX_PLACES} most recent")
+        active = active[:MAX_PLACES]
     for cell in sorted(active):
         lat, lon = cell_centre(cell)
         key = cell.replace(",", "_")
@@ -1169,7 +1219,8 @@ def run(now=None):
             if (hour_start // 3600) % FC_EVERY_H == 0:
                 append_jsonl(path("fc", key + ".jsonl"), forecast(lat, lon, now))
             res = learn(cell, now)
-            log(f"  {cell}: temp {row['temp']} ({row['temp_src']}), wet {row['wet']} ({row['wet_src']}); "
+            nets_note = f" {row['temp_nets']}" if row.get("temp_nets") else ""   # KHAN_LEARNER_PWS_V1
+            log(f"  {cell}: temp {row['temp']} ({row['temp_src']}{nets_note}), wet {row['wet']} ({row['wet_src']}); "
                 f"{res['status']}, {res['days']} days")
         except Exception as e:
             log(f"  {cell}: failed {e!r}")
