@@ -29,6 +29,9 @@ def region(r, indent):
     if r.get("shortRange"):
         bands = "".join(f"{indent}        {day(d)},\n" for d in r["shortRange"])
         short = f",\n{indent}    shortRange: [\n{bands}{indent}    ]"
+    if r.get("winterByDay"):
+        bands = "".join(f"{indent}        {day(d)},\n" for d in r["winterByDay"])
+        short += f",\n{indent}    winterByDay: [\n{bands}{indent}    ]"
     return (f'BlendRegion(\n{indent}    id: "{r["id"]}", name: "{r["name"]}",\n'
             f'{indent}    boxes: [{boxes}],\n'
             f'{indent}    useBlend: {"true" if r["useBlend"] else "false"},\n'
@@ -56,7 +59,7 @@ def main():
                 ms = {NAMES[m] for d in rep.get(r["id"], {}).get("days", []) for m in d.get("members", [])}
                 r["models"] = [m for m in ORDER if m in ms] or CORE
         src["global"].setdefault("models", CORE)
-    keys = ("id", "name", "boxes", "useBlend", "models", "byDay", "shortRange")
+    keys = ("id", "name", "boxes", "useBlend", "models", "byDay", "shortRange", "winterByDay")
     table = {"regions": [{k: r[k] for k in keys if k in r} for r in src["regions"]],
              "global": {"id": "global", "name": "Elsewhere", "boxes": [],
                         "useBlend": src["global"]["useBlend"], "models": src["global"]["models"], "byDay": src["global"]["byDay"]}}

@@ -22,6 +22,9 @@ data class BlendRegion(
     /** Weights for lead hours 0-2, 3-5 and 6-11 (centred at SHORT_RANGE_CENTRES), from each model's
      *  newest run (tools/score_short_range.py). Empty where they didn't beat byDay[0]. */
     val shortRange: List<Map<WeatherModel, Double>> = emptyList(),
+    /** Weights by forecast day fitted on winter runs only, used in WINTER_MONTHS where they beat the
+     *  year-round weights on later days they never saw. Empty elsewhere. */
+    val winterByDay: List<Map<WeatherModel, Double>> = emptyList(),
 ) {
     /** latitude latMin..latMax, longitude lonMin..lonMax (degrees east). */
     data class Box(val latMin: Double, val latMax: Double, val lonMin: Double, val lonMax: Double) {
@@ -30,6 +33,11 @@ data class BlendRegion(
 
     companion object {
         val SHORT_RANGE_CENTRES = listOf(1.0, 4.0, 8.5)
+        /** December to February (UTC). Only northern regions carry winter weights. */
+        val WINTER_MONTHS = setOf(12, 1, 2)
+
+        fun isWinter(t: Epoch): Boolean =
+            java.time.Instant.ofEpochSecond(t.toLong()).atZone(java.time.ZoneOffset.UTC).monthValue in WINTER_MONTHS
 
         private fun parse(o: JsonObject): BlendRegion {
             fun model(name: String): WeatherModel =
@@ -45,6 +53,7 @@ data class BlendRegion(
                 models = o["models"].arr!!.map { model(it.str!!) },
                 byDay = o["byDay"].arr!!.map { day -> day.obj!!.entries.associate { (k, v) -> model(k) to v.numOnly!! } },
                 shortRange = o["shortRange"].arr.orEmpty().map { b -> b.obj!!.entries.associate { (k, v) -> model(k) to v.numOnly!! } },
+                winterByDay = o["winterByDay"].arr.orEmpty().map { b -> b.obj!!.entries.associate { (k, v) -> model(k) to v.numOnly!! } },
             )
         }
 
@@ -60,7 +69,10 @@ data class BlendRegion(
         val fallback: BlendRegion get() = table.second
 
         /** The region for a spot: the first whose box holds it, else the worldwide weights. */
-        fun at(c: Coordinate): BlendRegion = regions.firstOrNull { r -> r.boxes.any { it.contains(c) } } ?: fallback
+        fun at(c: Coordinate, date: Epoch = nowEpoch()): BlendRegion {
+            val r = regions.firstOrNull { r -> r.boxes.any { it.contains(c) } } ?: fallback
+            return if (r.winterByDay.isNotEmpty() && isWinter(date)) r.copy(byDay = r.winterByDay) else r
+        }
 
         /** The region of the app's default spot (Toronto); used when a caller names none. */
         val home: BlendRegion get() = at(Coordinate.fallback)

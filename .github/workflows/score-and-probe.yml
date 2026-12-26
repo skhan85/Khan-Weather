@@ -27,6 +27,7 @@ on:
           - ptype
           - regions
           - regions-winter
+          - regions-long
           - satellite
           - short-range
           - sky
@@ -95,8 +96,10 @@ jobs:
             precip-type)      python3 score_precip_type.py | tee precip-type-report.txt ;;
             precip)           python3 score_precip.py | tee precip-report.txt ;;
             ptype)            python3 score_ptype.py | tee ptype-report.txt ;;
-            regions-winter)   export REGION_START=2026-11-20 REGION_END=2026-12-23 REGION_EVERY=1 REGION_SKIP_BM=1 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
+            regions-winter)   export REGION_START=2026-11-20 REGION_END=2026-12-23 REGION_EVERY=1 REGION_SKIP_BM=1 REGION_TEST_FROM=2026-12-08 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
                               REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-winter-report.txt ;;
+            regions-long)     export REGION_DAYS=14 REGION_START=2026-04-04 REGION_END=2026-12-10 REGION_EVERY=6 REGION_SKIP_BM=1 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
+                              REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-long-report.txt ;;
             regions)          REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-report.txt ;;
             satellite)        SAT_STAGE=obs python3 score_satellite.py && python3 score_satellite.py | tee satellite-report.txt ;;
             short-range)      SHORT_STAGE=obs python3 score_short_range.py && SHORT_STRIDE=2 python3 score_short_range.py | tee short-range-report.txt ;;

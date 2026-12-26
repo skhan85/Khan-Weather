@@ -625,7 +625,11 @@ def forecast(lat, lon, now):
             wv = (h.get(f"wind_speed_10m_{mid}") or [None] * len(times))[k]
             w = None
             if tv is not None:
-                prior = weight(reg["byDay"], name, lead, reg.get("shortRange"))
+                # KHAN_LEARN_WINTER_V1: the app swaps in a region's winter weights Dec-Feb (BlendRegion.at).
+                by_day = reg["byDay"]
+                if reg.get("winterByDay") and time.gmtime(now).tm_mon in (12, 1, 2):
+                    by_day = reg["winterByDay"]
+                prior = weight(by_day, name, lead, reg.get("shortRange"))
                 if reg_tot > 0:
                     if name in eligible and reg_map.get(name, 0.0) > 0:
                         w = 0.5 * prior + 0.5 * (reg_map[name] / reg_tot)
