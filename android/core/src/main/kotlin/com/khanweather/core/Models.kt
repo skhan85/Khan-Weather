@@ -279,6 +279,8 @@ data class Forecast(
     var nowcastEvidence: NowcastEvidence? = null,
     /** Rain or snow the Now card showed here earlier today (`FellToday`), for today's row. */
     var fellToday: FellToday? = null,
+    /** Rain or snow two or more airports nearby reported earlier today (`TodayReports`). */
+    var reportedToday: ReportedToday? = null,
 ) {
     /** A copy whose lists and nested values can be changed without touching this one. */
     fun deepCopy(): Forecast = copy(
@@ -528,6 +530,7 @@ data class Forecast(
         val fallingNow = if (kotlin.math.abs(current.time - date) < 7200 && current.condition.isPrecipitation)
             current.condition else null
         val wet = fallingNow ?: fellToday?.takeIf { it.covers(this, date) }?.condition
+            ?: reportedToday?.takeIf { it.day == FellToday.dayKey(date, cal) }?.condition
         if (wet != null && !rows[todayIndex].condition.isPrecipitation) {
             rows[todayIndex].condition = when (wet) {
                 WeatherCondition.snow, WeatherCondition.snowGrains -> WeatherCondition.snowShowers

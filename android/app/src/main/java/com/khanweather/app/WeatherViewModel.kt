@@ -232,6 +232,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val bundleTask = async { WeatherLoader.bundle(target, cold = likelyCold, cacheDir = context.cacheDir) }
         val noaaMosTask = async { WeatherLoader.noaaMos(target) }
         val observedHighTask = async { WeatherLoader.observedHigh(target) }
+        val reportedTodayTask = async { WeatherLoader.todayMetars(target) }
         val satelliteTask = async { WeatherLoader.satellite(target) }
         val alertsTask = async { WeatherLoader.alerts(target) }
         val normalsTask = async { WeatherLoader.normals(context, target) }
@@ -287,6 +288,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         var currentRadar: RadarNow? = null
         var currentNoaaMos: NoaaMosForecast? = null
         var currentObservedHigh: ObservedHighCorrection? = null
+        var currentReportedToday: ReportedToday? = null
         var currentSatellite: SatelliteSky? = null
         // The radar waits for the station reading: whether a light echo is rain reaching the ground
         // depends on the humidity and nearby rain reports that come with it (applyingRadar). 4 Dec,
@@ -314,6 +316,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                     .agreeingNowWithNowcast()
                     .applyingSatelliteSky(if (observationSettled) currentSatellite else null)
                     .applyingObservedHigh(currentObservedHigh)
+                    .applyingReportedToday(currentReportedToday)
             }
             show(composed)
         }
@@ -356,6 +359,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 val m = noaaMosTask.await()
                 if (gen == generation && m != null) {
                     currentNoaaMos = m
+                    recomputeAndShow()
+                }
+            }
+            launch {
+                val text = reportedTodayTask.await()
+                val r = text?.let { TodayReports.evaluate(it, target, currentBase.cal, nowEpoch()) }
+                if (gen == generation && r != null) {
+                    currentReportedToday = r
                     recomputeAndShow()
                 }
             }
