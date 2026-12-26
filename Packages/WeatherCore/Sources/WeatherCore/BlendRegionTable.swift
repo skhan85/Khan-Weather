@@ -22,6 +22,14 @@ extension BlendRegion {
                 [.usHighRes: 0.377, .uk: 0.34, .canadaHighRes: 0.125, .germany: 0.106, .usBlend: 0.052],
                 [.canadaHighRes: 0.194, .germany: 0.185, .uk: 0.179, .europeAI: 0.175, .usHighRes: 0.119, .usBlend: 0.098, .europeHighRes: 0.05],
                 [.canadaHighRes: 0.194, .germany: 0.185, .uk: 0.179, .europeAI: 0.175, .usHighRes: 0.119, .usBlend: 0.098, .europeHighRes: 0.05],
+            ],
+            winterByDay: [
+                [.canadaHighRes: 0.194, .germany: 0.185, .uk: 0.179, .europeAI: 0.175, .usHighRes: 0.119, .usBlend: 0.098, .europeHighRes: 0.05],
+                [.usBlend: 0.311, .europeAI: 0.296, .uk: 0.203, .germany: 0.19],
+                [.europeAI: 0.383, .usBlend: 0.211, .us: 0.209, .germany: 0.141, .uk: 0.056],
+                [.europeAI: 0.369, .us: 0.265, .germany: 0.153, .usBlend: 0.152, .europeHighRes: 0.034, .uk: 0.027],
+                [.europeAI: 0.443, .europeHighRes: 0.163, .germany: 0.151, .uk: 0.145, .us: 0.098],
+                [.europeAI: 0.44, .germany: 0.184, .europeHighRes: 0.146, .us: 0.117, .uk: 0.113],
             ]),
         BlendRegion(
             id: "na_west", name: "Western North America",
