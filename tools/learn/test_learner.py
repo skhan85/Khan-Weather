@@ -247,6 +247,64 @@ def test_quiet_cell_borrows_neighbours_only_when_its_own_hours_back_it():
     t = L.learn("455,-779", NOW)["temperature"]
     assert not t["enabled"] and t["borrowed_from"] == [], t
 
+# KHAN_LEARNER_PWS_V1
+def test_all_networks_count_and_same_point_is_one_witness():
+    from unittest import mock
+    hr = int(NOW // 3600) * 3600
+    relay = {"stations": [
+        {"source": "netatmo", "lat": 43.500, "lon": -79.880, "temperature": 5.0, "observed": hr},
+        {"source": "ambient", "lat": 43.505, "lon": -79.875, "temperature": 5.4, "observed": hr},
+        {"source": "weatherxm", "lat": 43.510, "lon": -79.890, "temperature": 9.0, "observed": hr - 60, "rain_60min": 0.0},
+        {"source": "weatherxm", "lat": 43.510, "lon": -79.890, "temperature": 3.0, "observed": hr, "rain_60min": 0.4},
+        {"source": "netatmo", "lat": 43.495, "lon": -79.885, "rain_60min": 0.0, "temp_vetoed": True, "observed": hr},
+    ]}
+    with mock.patch.object(L, "get_json", return_value=relay):
+        nets = L.pws_stations(43.5, -79.88)
+    assert len(nets) == 4, nets                       # the two WeatherXM devices on one point became one
+    wxm = [x for x in nets if x["src"] == "weatherxm"]
+    assert len(wxm) == 1 and wxm[0]["temp"] == 6.0 and wxm[0]["t"] == hr and wxm[0]["rain1h"] == 0.2, wxm
+    with mock.patch.object(L, "metars", return_value=[]), \
+         mock.patch.object(L, "swob", return_value=[]), \
+         mock.patch.object(L, "relay_official", return_value=[]), \
+         mock.patch.object(L, "netatmo", return_value=nets), \
+         mock.patch.object(L, "radar_mean_rate", return_value=0.0):
+        row = L.observe(43.5, -79.88, hr, NOW)
+    assert row["temp"] == 5.4 and row["temp_src"] == "3 PWS stations", row   # median of 5.0, 5.4, 6.0
+    assert row["temp_nets"] == {"ambient": 1, "netatmo": 1, "weatherxm": 1}, row
+    # Two home stations are still not enough, whatever the network.
+    with mock.patch.object(L, "metars", return_value=[]), \
+         mock.patch.object(L, "swob", return_value=[]), \
+         mock.patch.object(L, "relay_official", return_value=[]), \
+         mock.patch.object(L, "netatmo", return_value=nets[:2]), \
+         mock.patch.object(L, "radar_mean_rate", return_value=0.0):
+        row = L.observe(43.5, -79.88, hr, NOW)
+    assert row["temp"] is None and "temp_nets" not in row, row
+
+
+def test_run_is_bounded_pinned_first_then_most_recent():
+    from unittest import mock
+    p_file = L.path("places.json")
+    saved = L.load(p_file, {})
+    places = {f"{100 + i},{200 + i}": {"first_seen": NOW - 86400, "last_seen": NOW - i * 60} for i in range(L.MAX_PLACES + 10)}
+    places["10,20"] = {"first_seen": NOW - 99 * 86400, "last_seen": NOW - 99 * 86400, "pinned": True}
+    places["11,21"] = {"first_seen": NOW - 40 * 86400, "last_seen": NOW - 40 * 86400}   # not opened for 40 days
+    L.save(p_file, places)
+    seen = []
+    row = {"t": 0, "temp": None, "temp_src": None, "wet": None, "wet_src": None}
+    try:
+        with mock.patch.object(L, "observe", side_effect=lambda la, lo, h, n: seen.append(L.cell_of(la, lo)) or dict(row)), \
+             mock.patch.object(L, "forecast", return_value={"t": NOW, "hours": {}}), \
+             mock.patch.object(L, "learn", return_value={"status": "learning", "days": 0}), \
+             mock.patch.object(L, "append_jsonl"), mock.patch.object(L, "trim_jsonl"), \
+             mock.patch.object(L.time, "sleep"):
+            L.run(now=NOW + 3600 * 5 + 60)
+    finally:
+        L.save(p_file, saved)
+    assert len(seen) == L.MAX_PLACES, len(seen)
+    assert "10,20" in seen and "11,21" not in seen, seen
+    assert "100,200" in seen and f"{100 + L.MAX_PLACES + 9},{200 + L.MAX_PLACES + 9}" not in seen
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
