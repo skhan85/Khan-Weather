@@ -136,7 +136,9 @@ object Notifier {
         val radar = async { WeatherLoader.radar(target) }
         val alertsHere = async { WeatherLoader.alerts(target) }
         val name = async { if (here != null) PlaceNames.name(context, target) else "Toronto" }
+        // A wet Now card here is noted even while the app is closed, for today's row (`FellToday`).
         val forecast = runCatching { WeatherLoader.full(target, obs.await(), radar.await(), cacheDir = context.cacheDir) }.getOrNull()
+            ?.let { FellTodayStore.remember(it) }
         if (forecast != null) {
             val old = SnapshotStore.load(context, null, 48 * 3600.0)
             SnapshotStore.save(context, null, Snapshot(forecast, name.await() ?: old?.placeName, alertsHere.await() ?: old?.alerts ?: emptyList(),

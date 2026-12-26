@@ -60,14 +60,7 @@ final class WeatherViewModel: ObservableObject {
 
     /// `f` with what fell here earlier today (`FellToday`), after noting whether its Now card is wet,
     /// so today's row in the daily list keeps flurries that have stopped.
-    private func remembered(_ f: Forecast) -> Forecast {
-        let key = "fellToday"
-        let saved = UserDefaults.standard.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode([FellToday].self, from: $0) } ?? []
-        let list = FellToday.updated(saved, with: f)
-        if list != saved, let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: key) }
-        return f.noting(fellToday: list)
-    }
+    private func remembered(_ f: Forecast) -> Forecast { FellTodayStore.remember(f) }
 
     /// This phone's report that the Now card is showing, if any.
     var activeOwnReport: ConditionReport? {
