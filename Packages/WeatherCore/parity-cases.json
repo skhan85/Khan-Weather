@@ -867,6 +867,24 @@
       "end": "2 am",
       "title": "About 2.4 in of snow tonight",
       "body": "Snow from about 8 pm to 2 am. Leave time to clear the driveway in the morning."
+    },
+    {
+      "kind": "refreeze",
+      "start": "5 pm",
+      "end": "8 pm",
+      "coldest": "-4°",
+      "startsNow": false,
+      "title": "Icy roads possible",
+      "body": "Rain until about 5 pm, then the temperature drops below freezing by about 8 pm, down to -4°. Wet roads, sidewalks and driveways can freeze."
+    },
+    {
+      "kind": "refreeze",
+      "start": "5 pm",
+      "end": "8 pm",
+      "coldest": "-2°",
+      "startsNow": true,
+      "title": "Icy roads possible",
+      "body": "After the rain, the temperature drops below freezing by about 8 pm, down to -2°. Wet roads, sidewalks and driveways can freeze."
     }
   ],
   "activityScore": [

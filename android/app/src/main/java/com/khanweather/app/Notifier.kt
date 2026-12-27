@@ -55,7 +55,7 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(ALERTS, "Weather alerts", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(RAIN, "Rain and snow starting", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(FROST, "Frost tonight", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(WINTER, "Freezing rain and snow tonight", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(WINTER, "Freezing rain, icy roads and snow tonight", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(MORNING, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(STORM, "Storm heading your way", NotificationManager.IMPORTANCE_HIGH))
         // Silent, and shown in full on the lock screen, like the iPhone's Live Activity.
@@ -236,6 +236,7 @@ object Notifier {
         if (Prefs.morningBriefing) checkMorningBriefing(context, forecast, now) else wm.cancelAllWorkByTag(MORNING_AHEAD)
         if (Prefs.winterNotifications) {
             checkIce(context, forecast, now)
+            checkRefreeze(context, forecast, now)
             checkSnowTonight(context, forecast, now)
         } else wm.cancelAllWorkByTag(WINTER_AHEAD)
         checkThresholds(context, forecast, now = now)
@@ -490,6 +491,18 @@ object Notifier {
             planAt(context, "$WINTER_AHEAD-ice", WINTER_AHEAD, at, WINTER, 7, title, body,
                 "lastIceNotificationEnd", ice.end.toString(), now)
         }
+    }
+
+    /** "Icy roads possible": rain, then a freeze within 8 hours. Once per freeze, as on iPhone. */
+    private fun checkRefreeze(context: Context, forecast: Forecast, now: Epoch) {
+        val r = WinterHeadsUp.refreeze(forecast, now) ?: return
+        val last = epochPref("lastRefreezeNotification")
+        if (last != null && kotlin.math.abs(r.freezeAt - last) < 12 * 3600) return
+        setEpochPref("lastRefreezeNotification", r.freezeAt)
+        val zone = forecast.timeZoneIdentifier
+        val body = WinterHeadsUp.refreezeBody(TimeText.hour(r.wetUntil, zone), TimeText.hour(r.freezeAt, zone),
+            WeatherFormat.temperature(r.coldest), rainOver = r.wetUntil <= now)
+        post(context, WINTER, 10, WinterHeadsUp.refreezeTitle, body)
     }
 
     /** "About 6 cm of snow tonight", once a night: at 6 PM, or when found later in the evening. */

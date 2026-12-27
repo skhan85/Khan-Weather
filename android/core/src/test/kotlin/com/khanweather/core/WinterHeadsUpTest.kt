@@ -101,4 +101,30 @@ class WinterHeadsUpTest {
         val late = forecast(hours(elevenPM) { i, t -> if (i in 1..6) hour(t, -3.0, snow = 2.0, pop = 80.0) else null }, elevenPM)
         assertNull(WinterHeadsUp.snowTonight(late, elevenPM))
     }
+
+    /** Rain 3-5 PM at 2°, then -1.5° from 8 PM falling to -4.5° by 2 AM. */
+    private fun refreezeHours(freezing: Int, freezeFrom: Int = 6): List<HourlyForecast> = hours(twoPM) { i, t ->
+        when (i) {
+            in 1..3 -> hour(t, 2.0, rain = 1.0, pop = 80.0)
+            in freezeFrom..(freezeFrom + 6) -> hour(t, -1.5 - (i - freezeFrom) * 0.5, models = 8, freezing = freezing)
+            else -> hour(t, 0.5)
+        }
+    }
+
+    @Test fun rainThenFreezeIsIcyRoads() {
+        val r = assertNotNull(WinterHeadsUp.refreeze(forecast(refreezeHours(7), twoPM), twoPM))
+        assertEquals(twoPM + 4 * 3600, r.wetUntil)
+        assertEquals(twoPM + 6 * 3600, r.freezeAt)
+        assertEquals(-4.5, r.coldest, 0.001)
+    }
+
+    @Test fun noIcyRoadsWhenFewModelsFreezeOrTheFreezeIsLate() {
+        assertNull(WinterHeadsUp.refreeze(forecast(refreezeHours(2), twoPM), twoPM))
+        assertNull(WinterHeadsUp.refreeze(forecast(refreezeHours(7, freezeFrom = 13), twoPM), twoPM))
+    }
+
+    @Test fun noIcyRoadsWithoutRain() {
+        val f = forecast(hours(twoPM) { i, t -> if (i >= 6) hour(t, -3.0, models = 8, freezing = 8) else null }, twoPM)
+        assertNull(WinterHeadsUp.refreeze(f, twoPM))
+    }
 }

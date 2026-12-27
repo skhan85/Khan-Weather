@@ -22,10 +22,20 @@ object WinterHeadsUp {
     /** Snow tonight (cm) from the evening to 8 AM; [dayKey] is the evening's day; [fireAt] null = now. */
     data class SnowTonight(val centimetres: Double, val start: Epoch, val end: Epoch, val dayKey: String, val fireAt: Epoch?)
 
+    /**
+     * Rain on the roads, then a freeze: end of the last rainy hour, first hour at or below
+     * [refreezeTemperature] after it, and the coldest temperature (°C) in the 8 hours from then.
+     */
+    data class Refreeze(val wetUntil: Epoch, val freezeAt: Epoch, val coldest: Double)
+
     /** Below this much snow overnight there's nothing to clear. */
     const val snowTonightMinimum = 2.0
     private const val namedIceChance = 40.0
     private const val rainBelowZeroChance = 50.0
+    private const val refreezeRain = 0.2
+    private const val refreezeChance = 50.0
+    private const val refreezeTemperature = -1.0
+    private const val refreezeWithinHours = 8.0
 
     /**
      * Whether an hour has freezing rain or drizzle: the forecast names it, or rain (not snow) is
@@ -67,6 +77,40 @@ object WinterHeadsUp {
     }
 
     /**
+     * Rain (from up to 6 hours ago) followed within 8 hours by the temperature dropping to -1 °C or
+     * lower, with at least half the models at or below 0 °C, in the next [hours]. Nothing when
+     * freezing rain is due in between. Late at night (11 PM to 6 AM) only a freeze within 3 hours
+     * counts. Same as iPhone.
+     */
+    fun refreeze(forecast: Forecast, now: Epoch = nowEpoch(), hours: Int = 18): Refreeze? {
+        val window = forecast.hourly.filter { it.time >= now - 6 * 3600 && it.time <= now + hours * 3600.0 }
+        fun wet(h: HourlyForecast) =
+            (h.rain ?: 0.0) >= refreezeRain && h.temperature > 0 && (h.precipitationProbability ?: 0.0) >= refreezeChance
+        fun freezing(h: HourlyForecast): Boolean {
+            if (h.temperature > refreezeTemperature) return false
+            val n = h.modelCount
+            val cold = h.modelsFreezing
+            if (n != null && n >= 3 && cold != null) return cold >= ceil(n * 0.5)
+            return true
+        }
+        var lastWet: HourlyForecast? = null
+        for (h in window) {
+            if (wet(h)) { lastWet = h; continue }
+            val w = lastWet ?: continue
+            if (h.time <= w.time || h.time < now - 3600) continue
+            if (h.time - w.time > refreezeWithinHours * 3600) { lastWet = null; continue }
+            if (!freezing(h)) continue
+            if (window.any { it.time > w.time && it.time <= h.time && isIcy(it) }) return null
+            val hour = forecast.cal.hour(now)
+            if ((hour >= 23 || hour < 6) && h.time - now > 3 * 3600) return null
+            val coldest = window.filter { it.time >= h.time && it.time < h.time + 8 * 3600 }
+                .minOfOrNull { it.temperature } ?: h.temperature
+            return Refreeze(wetUntil = w.time + 3600, freezeAt = maxOf(h.time, now), coldest = coldest)
+        }
+        return null
+    }
+
+    /**
      * Snow tonight (6 PM, or now if later, to 8 AM) of at least [snowTonightMinimum] cm, in hours
      * with at least a 40% chance. Nothing after 10 PM: by then it's no longer a heads-up.
      */
@@ -102,6 +146,14 @@ object WinterHeadsUp {
     fun iceBody(start: String, end: String, coldest: String, startsNow: Boolean): String {
         val whenText = if (startsNow) "Now until about $end" else "From about $start to $end"
         return "$whenText, with the temperature at $coldest. Roads, sidewalks and steps can turn to ice."
+    }
+
+    const val refreezeTitle = "Icy roads possible"
+
+    /** [wetUntil] and [freezeAt] are clock times as the app shows them, [coldest] a temperature. */
+    fun refreezeBody(wetUntil: String, freezeAt: String, coldest: String, rainOver: Boolean): String {
+        val lead = if (rainOver) "After the rain, the temperature drops" else "Rain until about $wetUntil, then the temperature drops"
+        return "$lead below freezing by about $freezeAt, down to $coldest. Wet roads, sidewalks and driveways can freeze."
     }
 
     fun snowTitle(snow: SnowTonight, unit: PrecipitationUnit = UnitSettings.current.precipitation): String =

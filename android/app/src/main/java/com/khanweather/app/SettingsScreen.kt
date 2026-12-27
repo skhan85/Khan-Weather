@@ -82,7 +82,7 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 RowDivider()
                 SettingSwitch("Frost tonight", Prefs.frostNotifications) { Prefs.frostNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
-                SettingSwitch("Freezing rain and snow tonight", Prefs.winterNotifications) { Prefs.winterNotifications = it; if (it) ensureNotificationPermission(); changed() }
+                SettingSwitch("Freezing rain, icy roads and snow tonight", Prefs.winterNotifications) { Prefs.winterNotifications = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()
                 SettingSwitch("Morning briefing (7:30 AM)", Prefs.morningBriefing) { Prefs.morningBriefing = it; if (it) ensureNotificationPermission(); changed() }
                 RowDivider()

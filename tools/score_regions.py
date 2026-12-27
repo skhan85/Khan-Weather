@@ -68,6 +68,13 @@ REGIONS = [
     ("east_asia", "East Asia", [[18, 55, 92, 150]]),
     ("oceania", "Australia and New Zealand", [[-50, -8, 110, 180]]),
 ]
+# REGION_SOUTHEAST=1: try the US Southeast and Gulf coast (Florida to Texas) as a region of its
+# own, cut out of Eastern North America, with more airports there. Its "app-table" column is
+# Eastern North America's live weights, what the app uses there today.
+SOUTHEAST = ("na_southeast", "US Southeast and Gulf Coast", [[24, 33.5, -100, -75]])
+SOUTHEAST_STATIONS = ["KMCO", "KSFB", "KTPA", "KJAX", "KRSW", "KTLH", "KSAV", "KMSY", "KIAH", "KSAT", "KMOB"]
+if os.environ.get("REGION_SOUTHEAST"):
+    REGIONS.insert(0, SOUTHEAST)
 STATIONS = [
     # Eastern North America
     "CYYZ", "CYOW", "CYUL", "CYHZ", "CYWG", "KORD", "KBOS", "KATL", "KDCA", "KMSP", "KDFW", "KMIA",
@@ -86,6 +93,8 @@ STATIONS = [
     # Elsewhere (global weights only)
     "SBGR", "SAEZ", "SCEL", "MMMX", "FAOR", "HECA", "HKJK", "WSSS", "VTBS",
 ]
+if os.environ.get("REGION_SOUTHEAST"):
+    STATIONS += SOUTHEAST_STATIONS
 MIN_STATIONS = 5        # fewer scored airports than this: the region uses the global weights
 # The app's weights fitted at Pearson and Hamilton (ModelBlend.byDay before regions).
 MILTON = [
@@ -366,12 +375,17 @@ def current_weights(rid, day):
             t = json.load(f)
         _CURRENT = {r["id"]: r["byDay"] for r in t["regions"]}
         _CURRENT["global"] = t["global"]["byDay"]
-    rows = _CURRENT.get(rid) or _CURRENT.get("global")
+    rows = _CURRENT.get(rid) or _CURRENT.get({"na_southeast": "na_east"}.get(rid, "")) or _CURRENT.get("global")
     if not rows:
         return None
     d = rows[min(day, len(rows) - 1)]
     back = {v: k for k, v in NAMES.items()}
     return {back[m]: w for m, w in d.items() if m in back and w > 0}
+
+
+# REGION_ONLY=na_east,na_southeast: score only those regions' airports (the worldwide weights
+# are then fitted on them alone, so read only the region and app-table columns).
+ONLY = set(filter(None, os.environ.get("REGION_ONLY", "").split(",")))
 
 
 def main():
@@ -380,6 +394,8 @@ def main():
         obs, lat, lon = metars(icao)
         if len(obs) < 1500 or lat is None:
             print(f"{icao}: only {len(obs)} hourly reports, skipped", file=sys.stderr, flush=True)
+            continue
+        if ONLY and region_of(lat, lon) not in ONLY:
             continue
         stations.append((icao, lat, lon, region_of(lat, lon), obs))
         print(f"{icao} {region_of(lat, lon)} {lat:.2f},{lon:.2f} {len(obs)} hours", file=sys.stderr, flush=True)
@@ -519,6 +535,20 @@ def main():
             if v:
                 day["held_out_europe"] = round(sum(a * b for a, b in v) / sum(a for a, _ in v), 3)
 
+    # The Southeast: Eastern North America's weights (fitted without any Southeast airport)
+    # scored at the Southeast airports, as for the Alps.
+    if "na_southeast" in report["regions"] and "na_east" in table:
+        for n, day in enumerate(report["regions"]["na_southeast"]["days"]):
+            v = [(len(rows[(s, n)]), mae(rows[(s, n)], table["na_east"][n]))
+                 for s in by_region.get("na_southeast", []) if rows[(s, n)]]
+            if v:
+                day["held_out_na_east"] = round(sum(a * b for a, b in v) / sum(a for a, _ in v), 3)
+            if TEST_FROM:
+                test = [e for s2 in by_region.get("na_southeast", []) for e in TEST_ROWS[(s2, n)]]
+                if test:
+                    day["later_na_east"] = round(mae(test, table["na_east"][n]), 3)
+                    print(f"TIME-SPLIT na_southeast day{n} na_east-fitted={day['later_na_east']}", flush=True)
+
     # Against best_match (Previous Runs archive: each model's latest run as "day 0").
     if os.environ.get("REGION_SKIP_BM"):
         BM_MONTHS.clear()
@@ -582,6 +612,8 @@ def main():
             print(f"  day{n} hours={day['hours']} held-out MAE region={day.get('held_out_region')} "
                   f"global={day.get('held_out_global')} milton={day.get('held_out_milton')} "
                   f"equal={day.get('held_out_equal')} app-table={day.get('held_out_current')}")
+            if "held_out_na_east" in day:
+                print(f"        Eastern North America's weights here: {day['held_out_na_east']}")
             if "held_out_europe" in day:
                 print(f"        Europe's weights here: {day['held_out_europe']}")
             print(f"        weights={day['weights']}")
