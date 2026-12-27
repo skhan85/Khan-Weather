@@ -870,7 +870,13 @@ public extension Forecast {
         // A low chance only means a dry day when the models also expect little: 2 mm over
         // 7 hours is a wet day whatever the probability says.
         let wetHours = hours.filter { ($0.precipitation ?? 0) >= 0.1 }.count
-        let total = (d.rainSum ?? 0) + (d.snowfallSum ?? 0) * 0.7
+        // The amounts come from the hours themselves where they carry them: on 27 Dec today's row
+        // showed snow at 21% while Afternoon and Evening were dry clouds at 15% and 11%, because
+        // the day's snow total, less what the past hours had, left more than the hours to come held.
+        let dayTotal = (d.rainSum ?? 0) + (d.snowfallSum ?? 0) * 0.7
+        let total = hours.contains(where: { $0.rain != nil || $0.snowfall != nil })
+            ? min(dayTotal, hours.reduce(0) { $0 + ($1.rain ?? 0) + ($1.snowfall ?? 0) * 0.7 })
+            : dayTotal
         let substantial = total >= 1 || wetHours >= 3
         if (d.precipitationProbability ?? 100) < Self.headlineChance, !substantial {
             d.condition = Self.dryHeadline(hours)

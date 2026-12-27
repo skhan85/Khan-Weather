@@ -76,4 +76,17 @@ class RestOfTodayTest {
         assertEquals(WeatherCondition.rain, today.condition)
         assertNull(today.summary)
     }
+
+    /**
+     * 27 Dec, 3:10 pm in Milton: today's row showed snow at 21% while Afternoon and Evening were
+     * dry clouds and the week line said dry. The day's snow total, less what the past hours had,
+     * left more than the hours to come held.
+     */
+    @Test fun daySnowTotalAboveTheHoursLeftDoesNotMakeTodaySnow() {
+        val f = forecast { h -> if (h in 3..8) Wet(40.0, 0.3, true) else if (h == 20) Wet(15.0, 0.1, true) else null }
+        f.daily[0].snowfallSum = 3.0
+        val afternoon = midnight + 15 * 3600 + 10 * 60
+        val today = f.displayDay(afternoon)!!
+        assertFalse(today.condition.isPrecipitation)
+    }
 }
