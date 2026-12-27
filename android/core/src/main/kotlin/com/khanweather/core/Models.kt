@@ -650,7 +650,13 @@ data class Forecast(
         val d = day.copy(summary = null)
         if (!d.condition.isWetOrStorm || hours.isEmpty()) return d
         val wetHours = hours.count { (it.precipitation ?: 0.0) >= 0.1 }
-        val total = (d.rainSum ?: 0.0) + (d.snowfallSum ?: 0.0) * 0.7
+        // The amounts come from the hours themselves where they carry them: on 27 Dec today's row
+        // showed snow at 21% while Afternoon and Evening were dry clouds at 15% and 11%, because
+        // the day's snow total, less what the past hours had, left more than the hours to come held.
+        val dayTotal = (d.rainSum ?: 0.0) + (d.snowfallSum ?: 0.0) * 0.7
+        val total = if (hours.any { it.rain != null || it.snowfall != null })
+            minOf(dayTotal, hours.sumOf { (it.rain ?: 0.0) + (it.snowfall ?: 0.0) * 0.7 })
+        else dayTotal
         val substantial = total >= 1 || wetHours >= 3
         if ((d.precipitationProbability ?: 100.0) < headlineChance && !substantial) {
             d.condition = dryHeadline(hours)

@@ -64,12 +64,19 @@ final class RestOfTodayTests: XCTestCase {
         let morning = midnight.addingTimeInterval(10 * 3600 + 50 * 60)
         f.current.time = morning
         f.current.condition = .snow
+        // A Now card that only the forecast made snowy isn't remembered (27 Dec in Milton).
+        XCTAssertTrue(FellToday.updated([], with: f, at: morning).isEmpty)
+        f.skySource = "snow reported at Toronto Pearson, with snow showers about (radar can't see light flurries)"
         let list = FellToday.updated([], with: f, at: morning)
         XCTAssertEqual(list.count, 1)
+        // Entries saved before this rule carry no source and don't count.
+        let old = FellToday(day: list[0].day, latitude: list[0].latitude, longitude: list[0].longitude, condition: .snow)
+        XCTAssertNil(f.noting(fellToday: [old], at: morning).fellToday)
         // Evening: dry Now card, models dry all day.
         let evening = midnight.addingTimeInterval(18 * 3600 + 9 * 60)
         f.current.time = evening
         f.current.condition = .overcast
+        f.skySource = nil
         let kept = FellToday.updated(list, with: f, at: evening)
         XCTAssertEqual(kept, list)
         XCTAssertEqual(f.noting(fellToday: kept, at: evening).displayDay(at: evening)?.condition, .snowShowers)
@@ -130,5 +137,23 @@ final class RestOfTodayTests: XCTestCase {
         XCTAssertEqual(today.snowfallSum ?? -1, 0, accuracy: 1e-9)
         XCTAssertEqual(today.condition, .rain)
         XCTAssertNil(today.summary)
+    }
+
+    /// 27 Dec, 3:10 pm in Milton: today's row showed snow at 21% while Afternoon and Evening were
+    /// dry clouds and the week line said dry. The day's snow total, less what the past hours had,
+    /// left more than the hours to come held.
+    func testDaySnowTotalAboveTheHoursLeftDoesNotMakeTodaySnow() throws {
+        var f = forecast { h -> Wet? in
+            if (3...8).contains(h) { return Wet(chance: 40, mm: 0.3, snow: true) }
+            if h == 20 { return Wet(chance: 15, mm: 0.1, snow: true) }
+            return nil
+        }
+        // The day's total from another source: 3 cm, more than the hours add up to.
+        f.daily[0].snowfallSum = 3
+        let afternoon = midnight.addingTimeInterval(15 * 3600 + 10 * 60)
+        let today = try XCTUnwrap(f.displayDay(at: afternoon))
+        XCTAssertFalse(today.condition.isPrecipitation)
+        XCTAssertTrue(f.dayParts(at: afternoon).filter { $0.start < midnight.addingTimeInterval(86400) }
+            .allSatisfy { !$0.condition.isPrecipitation })
     }
 }
