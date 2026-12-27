@@ -45,7 +45,9 @@ final class BlendRegionTests: XCTestCase {
 
     func testEveryRegionsWeightsAddUpAndAreAskedFor() {
         for r in BlendRegion.regions + [BlendRegion.fallback] {
-            XCTAssertEqual(r.byDay.count, 6, r.id)
+            // Six day rows, or up to 14 where days 9-14 have weights of their own (2026-12-27).
+            XCTAssertTrue((6...14).contains(r.byDay.count), r.id)
+            if !r.winterByDay.isEmpty { XCTAssertEqual(r.winterByDay.count, r.byDay.count, r.id) }
             for day in r.byDay {
                 XCTAssertEqual(day.values.reduce(0, +), 1, accuracy: 0.01, r.id)
                 for m in day.keys { XCTAssertTrue(r.models.contains(m), "\(r.id) weights \(m) but doesn't ask for it") }
@@ -72,7 +74,8 @@ final class BlendRegionTests: XCTestCase {
         XCTAssertEqual(BlendRegion.home.id, "na_east")
         XCTAssertTrue(BlendRegion.at(Coordinate(latitude: 43.52, longitude: -79.88)).models.contains(.uk))
         let europe = BlendRegion.at(Coordinate(latitude: 51.5, longitude: -0.12))
-        XCTAssertFalse(europe.models.contains(.us))
+        // GFS since days 9-14 got their own weights (2026-12-27).
+        XCTAssertTrue(europe.models.contains(.us))
         XCTAssertTrue(europe.models.contains(.norway))
         XCTAssertTrue(BlendRegion.at(Coordinate(latitude: 35.68, longitude: 139.7)).models.contains(.japan))
     }
