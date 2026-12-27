@@ -31,7 +31,8 @@ class BlendRegionTest {
         assertEquals("na_east", BlendRegion.home.id)
         assertTrue(WeatherModel.uk in BlendRegion.at(Coordinate(43.52, -79.88)).models)
         val europe = BlendRegion.at(Coordinate(51.5, -0.12))
-        assertTrue(WeatherModel.us !in europe.models && WeatherModel.norway in europe.models)
+        // GFS since days 9-14 got their own weights (2026-12-27).
+        assertTrue(WeatherModel.us in europe.models && WeatherModel.norway in europe.models)
         assertTrue(WeatherModel.japan in BlendRegion.at(Coordinate(35.68, 139.7)).models)
     }
 
