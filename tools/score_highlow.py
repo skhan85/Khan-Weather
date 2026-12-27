@@ -33,15 +33,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import score_regions as sr  # noqa: E402
 
-MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-03,2026-05,2026-07,2026-09,2026-10").split(",")
+MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-02,2026-03,2026-05,2026-07,2026-09,2026-10,2026-11,2026-12").split(",")
 LEADS = [1, 2]
-HIGH, LOW = 0.4, 0.5          # ModelBlend.highAllowance / lowAllowance today
+HIGH, LOW = 0.3, 0.5          # ModelBlend.highAllowance / lowAllowance today
 EXTRA = ["KHIO", "KORL", "KSFB", "EGLC", "CYHM", "KPDX"]
 TABLE = json.load(open(os.path.join(HERE, "..", "Packages", "WeatherCore", "blend-regions.json")))
 IDS = {v: k for k, v in sr.NAMES.items()}
 GHCN = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt"
 GHCN_DATA = ("https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries&stations={}"
-             "&startDate=2026-01-01&endDate=2026-11-20&dataTypes=TMAX,TMIN&format=csv&units=metric")
+             "&startDate=2026-01-01&endDate=2026-12-26&dataTypes=TMAX,TMIN&format=csv&units=metric")
 
 
 def km(a, b, c, d):
@@ -66,7 +66,7 @@ def ghcn_list():
 
 
 def ghcn_daily(sid):
-    body = sr.fetch(GHCN_DATA.format(sid), f"ghcn-{sid}.csv", kind="text")
+    body = sr.fetch(GHCN_DATA.format(sid), f"ghcn-{sid}-1226.csv", kind="text")
     out = {}
     if not body:
         return out
@@ -91,6 +91,7 @@ def region_table(rid):
 def prev_runs(lat, lon, models, month, tag):
     a = date.fromisoformat(month + "-01")
     b = (a.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    b = min(b, date.today() - timedelta(days=1))
     vars_ = [f"temperature_2m_previous_day{n}" for n in LEADS]
     q = {"latitude": round(lat, 4), "longitude": round(lon, 4), "hourly": ",".join(vars_),
          "models": ",".join(models), "timezone": "auto", "timeformat": "unixtime",
@@ -181,7 +182,7 @@ def station(icao):
                     gx.append(tx - max(temps))
                 if tn is not None:
                     gn.append(min(temps) - tn)
-    return icao, {"region": rid, "ghcn": sid, "rows": rows,
+    return icao, {"region": rid, "ghcn": sid, "rows": rows, "lat": lat,
                   "gap_high": statistics.median(gx) if len(gx) > 30 else None,
                   "gap_low": statistics.median(gn) if len(gn) > 30 else None}
 
@@ -258,8 +259,86 @@ def main():
                       "  ".join(f"{k} {byreg[r][k]/m:.3f}" for k in ("none", "today", "world", "region")))
                 report[f"{kind}-d{lead}"]["regions"][r] = {"n": m, "needed": byreg[r]["needed"] / m,
                                                          **{k: byreg[r][k] / m for k in ("none", "today", "world", "region")}}
+    report["shapes"] = shapes(res, keep)
     with open("highlow-report.json", "w") as f:
         json.dump(report, f, indent=1)
+
+
+def winter(day, lat):
+    m = int(day[5:7])
+    return m in (12, 1, 2) if lat >= 0 else m in (6, 7, 8)
+
+
+def lsq(pts):
+    """Least-squares a + b*x through (x, y) points."""
+    n = len(pts)
+    mx = sum(x for x, _ in pts) / n
+    my = sum(y for _, y in pts) / n
+    vx = sum((x - mx) ** 2 for x, _ in pts)
+    b = sum((x - mx) * (y - my) for x, y in pts) / vx if vx else 0.0
+    return my - b * mx, b
+
+
+def shapes(res, keep):
+    """Other shapes for the allowance, each fitted on the other airports and scored on the one
+    left out: a constant, a winter/other constant, a straight line in the forecast day's range
+    (warmest blended hour minus coldest), and the line fitted separately for winter. Winter is
+    Dec-Feb north of the equator, Jun-Aug south. Printed for all days and for winter days alone."""
+    out = {}
+    lat = {k: v.get("lat", 0) for k, v in res.items()}
+    for kind, now_c in (("high", HIGH), ("low", -LOW)):
+        pts = {}
+        for k in keep[kind]:
+            p = []
+            for lead, day, tx, tn, hi, lo in res[k]["rows"]:
+                o = tx if kind == "high" else tn
+                f = hi if kind == "high" else lo
+                if o is not None:
+                    p.append((lead, winter(day, lat[k]), hi - lo, o - f))
+            if len(p) >= 60:
+                pts[k] = p
+        print(f"\n=== {kind}s: allowance shapes, airport held out (MAE °C)")
+        for lead in LEADS:
+            tot = defaultdict(float); n = 0
+            wtot = defaultdict(float); wn = 0
+            for k, p in pts.items():
+                mine = [x for x in p if x[0] == lead]
+                others = [x for j, pp in pts.items() if j != k for x in pp if x[0] == lead]
+                if not mine or len(others) < 300:
+                    continue
+                c = statistics.median([x[3] for x in others])
+                cw = statistics.median([x[3] for x in others if x[1]] or [c])
+                co = statistics.median([x[3] for x in others if not x[1]] or [c])
+                line = lsq([(x[2], x[3]) for x in others])
+                wl = [(x[2], x[3]) for x in others if x[1]]
+                linew = lsq(wl) if len(wl) > 100 else line
+                lineo = lsq([(x[2], x[3]) for x in others if not x[1]])
+                for _, w, rng, need in mine:
+                    preds = {"today": now_c, "constant": c, "season": cw if w else co,
+                             "range": line[0] + line[1] * rng,
+                             "range+season": (linew if w else lineo)[0] + (linew if w else lineo)[1] * rng}
+                    for name, v in preds.items():
+                        tot[name] += abs(need - v)
+                        if w:
+                            wtot[name] += abs(need - v)
+                    n += 1
+                    wn += 1 if w else 0
+            if not n:
+                continue
+            allp = [x for p in pts.values() for x in p if x[0] == lead]
+            a, b = lsq([(x[2], x[3]) for x in allp])
+            wp = [x for x in allp if x[1]]
+            aw, bw = lsq([(x[2], x[3]) for x in wp]) if len(wp) > 100 else (a, b)
+            print(f"  lead {lead}: n={n} (winter {wn})  needed all {statistics.mean(x[3] for x in allp):+.2f}"
+                  f"  winter {statistics.mean(x[3] for x in wp) if wp else float('nan'):+.2f}")
+            print("    all days:   " + "  ".join(f"{k} {v/n:.3f}" for k, v in tot.items()))
+            if wn:
+                print("    winter:     " + "  ".join(f"{k} {v/wn:.3f}" for k, v in wtot.items()))
+            print(f"    fit on all: line {a:+.2f} {b:+.3f}*range   winter line {aw:+.2f} {bw:+.3f}*range")
+            out[f"{kind}-d{lead}"] = {"n": n, "winter_n": wn, "all": {k: v / n for k, v in tot.items()},
+                                     "winter": {k: v / wn for k, v in wtot.items()} if wn else {},
+                                     "line": [a, b], "winter_line": [aw, bw]}
+    return out
 
 
 if __name__ == "__main__":

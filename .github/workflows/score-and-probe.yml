@@ -28,6 +28,8 @@ on:
           - regions
           - regions-winter
           - regions-long
+          - regions-long-split
+          - regions-southeast
           - satellite
           - short-range
           - sky
@@ -100,6 +102,10 @@ jobs:
                               REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-winter-report.txt ;;
             regions-long)     export REGION_DAYS=14 REGION_START=2026-04-04 REGION_END=2026-12-10 REGION_EVERY=6 REGION_SKIP_BM=1 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
                               REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-long-report.txt ;;
+            regions-long-split) export REGION_DAYS=14 REGION_START=2026-04-04 REGION_END=2026-12-20 REGION_EVERY=6 REGION_SKIP_BM=1 REGION_TEST_FROM=2026-10-15 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
+                              REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-long-split-report.txt ;;
+            regions-southeast) export REGION_SOUTHEAST=1 REGION_ONLY=na_east,na_southeast REGION_START=2026-04-04 REGION_END=2026-12-22 REGION_EVERY=3 REGION_SKIP_BM=1 REGION_TEST_FROM=2026-10-15 REGION_CURRENT=../Packages/WeatherCore/blend-regions.json
+                              REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-southeast-report.txt ;;
             regions)          REGION_STAGE=obs python3 score_regions.py && python3 score_regions.py | tee region-report.txt ;;
             satellite)        SAT_STAGE=obs python3 score_satellite.py && python3 score_satellite.py | tee satellite-report.txt ;;
             short-range)      SHORT_STAGE=obs python3 score_short_range.py && SHORT_STRIDE=2 python3 score_short_range.py | tee short-range-report.txt ;;
