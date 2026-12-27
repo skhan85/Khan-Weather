@@ -89,4 +89,24 @@ class RestOfTodayTest {
         val today = f.displayDay(afternoon)!!
         assertFalse(today.condition.isPrecipitation)
     }
+
+    /** 27 Dec in Milton: a Now card that only the forecast made snowy left snow on today's row all day. */
+    @Test fun onlySnowSomethingSawIsRememberedForToday() {
+        val f = forecast { null }
+        val morning = midnight + 10 * 3600
+        f.current.time = morning
+        f.current.condition = WeatherCondition.snow
+        assertTrue(FellToday.updated(emptyList(), f, morning).isEmpty())
+        f.skySource = "radar over this spot"
+        val list = FellToday.updated(emptyList(), f, morning)
+        assertEquals(1, list.size)
+        val evening = midnight + 18 * 3600
+        f.current.time = evening
+        f.current.condition = WeatherCondition.overcast
+        f.skySource = null
+        assertEquals(WeatherCondition.snowShowers, f.noting(list, evening).displayDay(evening)!!.condition)
+        // Entries saved before this rule carry no source and don't count.
+        val old = list[0].copy(sky = null)
+        assertNull(f.noting(listOf(old), evening).fellToday)
+    }
 }

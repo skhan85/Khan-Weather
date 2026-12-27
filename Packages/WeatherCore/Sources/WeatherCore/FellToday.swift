@@ -9,12 +9,16 @@ public struct FellToday: Codable, Equatable, Sendable {
     public var latitude: Double
     public var longitude: Double
     public var condition: WeatherCondition
+    /// What showed it falling: the Now card's sky source (radar, a station, a report). nil on
+    /// entries saved before 27 Dec, which don't count: they may be the forecast alone.
+    public var sky: String?
 
-    public init(day: String, latitude: Double, longitude: Double, condition: WeatherCondition) {
+    public init(day: String, latitude: Double, longitude: Double, condition: WeatherCondition, sky: String? = nil) {
         self.day = day
         self.latitude = latitude
         self.longitude = longitude
         self.condition = condition
+        self.sky = sky
     }
 
     /// A wet Now card counts this close (km).
@@ -36,15 +40,18 @@ public struct FellToday: Codable, Equatable, Sendable {
     }
 
     /// The list after `f` is shown at `date`: today's entries only, with this place's updated when
-    /// its Now card shows rain or snow falling (a fresh reading).
+    /// its Now card shows rain or snow falling (a fresh reading) that something saw: radar, a
+    /// station or a report. 27 Dec in Milton: no airport, radar or station had snow all day, yet
+    /// today's row kept a snow icon from a Now card that only the forecast had made snowy.
     public static func updated(_ list: [FellToday], with f: Forecast, at date: Date = Date()) -> [FellToday] {
         let today = dayKey(date, f.timeZone)
-        var out = list.filter { $0.day == today }
+        var out = list.filter { $0.day == today && $0.sky != nil }
         let fresh = abs(f.current.time.timeIntervalSince(date)) < 7200
-        guard fresh, f.current.condition.isPrecipitation else { return out }
+        guard fresh, f.current.condition.isPrecipitation, let sky = f.skySource ?? (f.radar != nil ? "radar over this spot" : nil)
+        else { return out }
         out.removeAll { $0.covers(f, at: date) }
         out.append(FellToday(day: today, latitude: f.location.latitude, longitude: f.location.longitude,
-                             condition: f.current.condition))
+                             condition: f.current.condition, sky: sky))
         return Array(out.suffix(maxPlaces))
     }
 }
@@ -53,7 +60,7 @@ public extension Forecast {
     /// This forecast with what fell here earlier today, from the list `FellToday.updated` keeps.
     func noting(fellToday list: [FellToday], at date: Date = Date()) -> Forecast {
         var copy = self
-        copy.fellToday = list.last { $0.covers(self, at: date) }
+        copy.fellToday = list.last { $0.sky != nil && $0.covers(self, at: date) }
         return copy
     }
 }

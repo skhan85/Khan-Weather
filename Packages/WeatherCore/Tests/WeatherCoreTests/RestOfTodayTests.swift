@@ -64,12 +64,19 @@ final class RestOfTodayTests: XCTestCase {
         let morning = midnight.addingTimeInterval(10 * 3600 + 50 * 60)
         f.current.time = morning
         f.current.condition = .snow
+        // A Now card that only the forecast made snowy isn't remembered (27 Dec in Milton).
+        XCTAssertTrue(FellToday.updated([], with: f, at: morning).isEmpty)
+        f.skySource = "snow reported at Toronto Pearson, with snow showers about (radar can't see light flurries)"
         let list = FellToday.updated([], with: f, at: morning)
         XCTAssertEqual(list.count, 1)
+        // Entries saved before this rule carry no source and don't count.
+        let old = FellToday(day: list[0].day, latitude: list[0].latitude, longitude: list[0].longitude, condition: .snow)
+        XCTAssertNil(f.noting(fellToday: [old], at: morning).fellToday)
         // Evening: dry Now card, models dry all day.
         let evening = midnight.addingTimeInterval(18 * 3600 + 9 * 60)
         f.current.time = evening
         f.current.condition = .overcast
+        f.skySource = nil
         let kept = FellToday.updated(list, with: f, at: evening)
         XCTAssertEqual(kept, list)
         XCTAssertEqual(f.noting(fellToday: kept, at: evening).displayDay(at: evening)?.condition, .snowShowers)
