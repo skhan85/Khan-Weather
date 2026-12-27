@@ -25,6 +25,7 @@ enum AlertNotifier {
     private static let lastFrostDayKey = "lastFrostNotificationDay"
     private static let lastSnowTonightDayKey = "lastSnowTonightDay"
     private static let lastIceEndKey = "lastIceNotificationEnd"
+    private static let lastRefreezeKey = "lastRefreezeNotification"
     private static let lastMorningDayKey = "lastMorningBriefingDay"
     private static let lastRainKey = "lastRainNotification"
     private static let lastLocationKey = "lastCurrentLocation"
@@ -348,6 +349,7 @@ enum AlertNotifier {
         else { center.removePendingNotificationRequests(withIdentifiers: [morningID]) }
         if winterEnabled {
             await checkIce(forecast, now: now)
+            await checkRefreeze(forecast, now: now)
             await checkSnowTonight(forecast, now: now)
         } else { center.removePendingNotificationRequests(withIdentifiers: winterAheadIDs) }
         await checkThresholds(forecast, now: now)
@@ -563,6 +565,24 @@ enum AlertNotifier {
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "ice-\(Int(ice.start.timeIntervalSince1970))", content: content, trigger: nil))
         }
+    }
+
+    /// "Icy roads possible": rain, then a freeze within 8 hours. Once per freeze: a freeze within
+    /// 12 hours of the last one notified is the same one.
+    private static func checkRefreeze(_ forecast: Forecast, now: Date = Date()) async {
+        guard let r = WinterHeadsUp.refreeze(forecast, now: now) else { return }
+        if let last = defaults.object(forKey: lastRefreezeKey) as? Date,
+           abs(r.freezeAt.timeIntervalSince(last)) < 12 * 3600 { return }
+        defaults.set(r.freezeAt, forKey: lastRefreezeKey)
+        let tz = forecast.timeZone
+        let content = UNMutableNotificationContent()
+        content.title = WinterHeadsUp.refreezeTitle
+        content.body = WinterHeadsUp.refreezeBody(wetUntil: TimeText.hour(r.wetUntil, tz), freezeAt: TimeText.hour(r.freezeAt, tz),
+                                                  coldest: WeatherFormat.temperature(r.coldest), rainOver: r.wetUntil <= now)
+        content.sound = .default
+        content.threadIdentifier = "winter"
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "refreeze-\(Int(r.freezeAt.timeIntervalSince1970))", content: content, trigger: nil))
     }
 
     /// "About 6 cm of snow tonight", once a night: at 6 PM, or when found later in the evening.

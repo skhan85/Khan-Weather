@@ -348,7 +348,65 @@ struct NextTwoHoursView: View {
         }
     }
 
+    @State private var expanded = false
+
+    /// Dry, and every source that has a say agrees: one tappable line instead of the boxes, so the
+    /// card doesn't fill the first screen just to say "Dry" (Saad, 2026-12-27).
+    private var compact: Bool { nowcast == nil && chips.allSatisfy(\.agrees) && !expanded }
+
+    private var agreeText: String {
+        switch chips.count {
+        case 0: return ""
+        case 1: return "\(chips[0].source.rawValue) agrees"
+        case 2: return "\(chips[0].source.rawValue) and \(chips[1].source.rawValue.lowercased()) agree"
+        default: return "All \(chips.count) sources agree"
+        }
+    }
+
     var body: some View {
+        if compact {
+            compactLine
+        } else {
+            fullCard
+        }
+    }
+
+    private var compactLine: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Brand.gold)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headline)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                    if !agreeText.isEmpty {
+                        Text(agreeText)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                Spacer(minLength: 4)
+                if !chips.isEmpty {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(chips.isEmpty)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([headline, agreeText] + chips.map { "\($0.source.rawValue): \($0.value)" }).joined(separator: ". "))
+        .accessibilityHint(chips.isEmpty ? "" : "Shows what each source says")
+    }
+
+    private var fullCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {

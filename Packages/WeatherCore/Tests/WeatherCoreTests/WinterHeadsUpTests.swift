@@ -109,4 +109,32 @@ final class WinterHeadsUpTests: XCTestCase {
         }, now: elevenPM)
         XCTAssertNil(WinterHeadsUp.snowTonight(late, now: elevenPM))
     }
+
+    /// Rain 3-5 PM at 2°, then -1.5° from 8 PM falling to -4.5° by 2 AM.
+    private func refreezeHours(freezing: Int, freezeFrom: Int = 6) -> [HourlyForecast] {
+        hours(from: twoPM) { i, t in
+            if (1...3).contains(i) { return hour(t, temp: 2, rain: 1, pop: 80) }
+            if (freezeFrom...(freezeFrom + 6)).contains(i) {
+                return hour(t, temp: -1.5 - Double(i - freezeFrom) * 0.5, models: 8, freezing: freezing)
+            }
+            return hour(t, temp: 0.5)
+        }
+    }
+
+    func testRainThenFreezeIsIcyRoads() throws {
+        let r = try XCTUnwrap(WinterHeadsUp.refreeze(forecast(refreezeHours(freezing: 7), now: twoPM), now: twoPM))
+        XCTAssertEqual(r.wetUntil, twoPM.addingTimeInterval(4 * 3600))
+        XCTAssertEqual(r.freezeAt, twoPM.addingTimeInterval(6 * 3600))
+        XCTAssertEqual(r.coldest, -4.5, accuracy: 0.001)
+    }
+
+    func testNoIcyRoadsWhenFewModelsFreezeOrTheFreezeIsLate() {
+        XCTAssertNil(WinterHeadsUp.refreeze(forecast(refreezeHours(freezing: 2), now: twoPM), now: twoPM))
+        XCTAssertNil(WinterHeadsUp.refreeze(forecast(refreezeHours(freezing: 7, freezeFrom: 13), now: twoPM), now: twoPM))
+    }
+
+    func testNoIcyRoadsWithoutRain() {
+        let f = forecast(hours(from: twoPM) { i, t in i >= 6 ? hour(t, temp: -3, models: 8, freezing: 8) : nil }, now: twoPM)
+        XCTAssertNil(WinterHeadsUp.refreeze(f, now: twoPM))
+    }
 }

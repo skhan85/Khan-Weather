@@ -32,12 +32,30 @@ public enum WinterHeadsUp {
         public let fireAt: Date?
     }
 
+    /// Rain on the roads, then a freeze: wet roads, sidewalks and driveways can turn to ice even
+    /// though no freezing rain falls (Saad, 2026-12-27).
+    public struct Refreeze: Equatable, Sendable {
+        /// End of the last rainy hour before the freeze.
+        public let wetUntil: Date
+        /// First hour at or below `refreezeTemperature` after the rain.
+        public let freezeAt: Date
+        /// Coldest temperature in the 8 hours from `freezeAt`, °C.
+        public let coldest: Double
+    }
+
     /// Below this much snow overnight there's nothing to clear.
     public static let snowTonightMinimum = 2.0
     /// An icy hour needs at least this chance (freezing rain the models name) ...
     static let namedIceChance = 40.0
     /// ... or this chance for rain falling at or below 0 °C.
     static let rainBelowZeroChance = 50.0
+
+    /// A wet hour for the refreeze: at least this much rain above 0 °C, at this chance or more.
+    static let refreezeRain = 0.2
+    static let refreezeChance = 50.0
+    /// The freeze: this cold, and at most this long after the rain ends.
+    static let refreezeTemperature = -1.0
+    static let refreezeWithinHours = 8.0
 
     /// Whether an hour has freezing rain or drizzle: the forecast names it, or rain (not snow) is
     /// due with the temperature at or below 0 °C and at least half the models agree it's freezing.
@@ -77,6 +95,42 @@ public enum WinterHeadsUp {
                    fireAt: fireAt)
     }
 
+    /// Rain (from up to 6 hours ago) followed within 8 hours by the temperature dropping to -1 °C or
+    /// lower, with at least half the models at or below 0 °C, in the next `hours`. Nothing when
+    /// freezing rain is due in between (the freezing rain heads-up covers that). Late at night (11 PM
+    /// to 6 AM) only a freeze within 3 hours counts, so nobody is woken for the morning.
+    public static func refreeze(_ forecast: Forecast, now: Date = Date(), hours: Int = 18) -> Refreeze? {
+        let window = forecast.hourly.filter {
+            $0.time >= now.addingTimeInterval(-6 * 3600) && $0.time <= now.addingTimeInterval(Double(hours) * 3600)
+        }
+        func wet(_ h: HourlyForecast) -> Bool {
+            (h.rain ?? 0) >= refreezeRain && h.temperature > 0 && (h.precipitationProbability ?? 0) >= refreezeChance
+        }
+        func freezing(_ h: HourlyForecast) -> Bool {
+            guard h.temperature <= refreezeTemperature else { return false }
+            if let n = h.modelCount, n >= 3, let cold = h.modelsFreezing {
+                return Double(cold) >= (Double(n) * 0.5).rounded(.up)
+            }
+            return true
+        }
+        var lastWet: HourlyForecast?
+        for h in window {
+            if wet(h) { lastWet = h; continue }
+            guard let w = lastWet, h.time > w.time, h.time >= now.addingTimeInterval(-3600) else { continue }
+            if h.time.timeIntervalSince(w.time) > refreezeWithinHours * 3600 { lastWet = nil; continue }
+            guard freezing(h) else { continue }
+            if window.contains(where: { $0.time > w.time && $0.time <= h.time && isIcy($0) }) { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = forecast.timeZone
+            let hour = calendar.component(.hour, from: now)
+            if hour >= 23 || hour < 6, h.time.timeIntervalSince(now) > 3 * 3600 { return nil }
+            let coldest = window.filter { $0.time >= h.time && $0.time < h.time.addingTimeInterval(8 * 3600) }
+                .map(\.temperature).min() ?? h.temperature
+            return Refreeze(wetUntil: w.time.addingTimeInterval(3600), freezeAt: max(h.time, now), coldest: coldest)
+        }
+        return nil
+    }
+
     /// Snow tonight (6 PM, or now if later, to 8 AM) of at least `snowTonightMinimum` cm, in hours
     /// with at least a 40% chance. Nothing after 10 PM: by then it's no longer a heads-up.
     public static func snowTonight(_ forecast: Forecast, now: Date = Date()) -> SnowTonight? {
@@ -113,6 +167,15 @@ public enum WinterHeadsUp {
     public static func iceBody(start: String, end: String, coldest: String, startsNow: Bool) -> String {
         let when = startsNow ? "Now until about \(end)" : "From about \(start) to \(end)"
         return "\(when), with the temperature at \(coldest). Roads, sidewalks and steps can turn to ice."
+    }
+
+    public static let refreezeTitle = "Icy roads possible"
+
+    /// `wetUntil` and `freezeAt` are clock times as the app shows them, `coldest` a temperature.
+    /// `rainOver`: the rain has already ended.
+    public static func refreezeBody(wetUntil: String, freezeAt: String, coldest: String, rainOver: Bool) -> String {
+        let lead = rainOver ? "After the rain, the temperature drops" : "Rain until about \(wetUntil), then the temperature drops"
+        return "\(lead) below freezing by about \(freezeAt), down to \(coldest). Wet roads, sidewalks and driveways can freeze."
     }
 
     public static func snowTitle(_ snow: SnowTonight, unit: PrecipitationUnit = UnitSettings.current.precipitation) -> String {

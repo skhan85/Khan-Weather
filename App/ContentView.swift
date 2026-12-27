@@ -6,7 +6,7 @@ struct ContentView: View {
     @StateObject private var places = SavedPlacesStore()
     @State private var showingPlaces = false
     @State private var showingSettings = false
-    @State private var selectedTab = 0
+    @State private var showingTravel = false
     @State private var pendingTravelRoute: SavedTravelRoute?
     @State private var lastReload: Date = .distantPast
     // Watched so the forecast redraws when units change in Settings.
@@ -27,28 +27,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            weatherTab
-                .skyTabBar(sky.condition, isDay: sky.isDay)
-                .tabItem {
-                    Label("Weather", systemImage: "sun.max.fill")
-                }
-                .tag(0)
-
-            NavigationStack {
-                TravelWeatherView(
-                    currentLocation: deviceCoord,
-                    currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
-                    places: places,
-                    pendingRoute: $pendingTravelRoute
-                )
-            }
-            .skyTabBar(.partlyCloudy, isDay: true)
-            .tabItem {
-                Label("Travel", systemImage: "car.fill")
-            }
-            .tag(1)
-        }
+        // Travel opens from a car button at the top instead of a tab bar, so the forecast gets the
+        // whole screen (Saad, 2026-12-27).
+        weatherTab
         .tint(.white)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
         .task { await reload() }
@@ -86,7 +67,7 @@ struct ContentView: View {
                             let cached = TravelWeatherView.loadCachedReport(id: pinned.id)
                             Button {
                                 pendingTravelRoute = pinned
-                                selectedTab = 1
+                                showingTravel = true
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "car.fill")
@@ -168,6 +149,12 @@ struct ContentView: View {
                     .tint(.white)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingTravel = true } label: {
+                        Label("Travel", systemImage: "car.fill")
+                    }
+                    .tint(.white)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Place", selection: $places.selectedID) {
                             Label("Current location", systemImage: "location.fill").tag(UUID?.none)
@@ -184,6 +171,14 @@ struct ContentView: View {
                     }
                     .tint(.white)
                 }
+            }
+            .navigationDestination(isPresented: $showingTravel) {
+                TravelWeatherView(
+                    currentLocation: deviceCoord,
+                    currentPlaceName: places.selected == nil ? model.placeName : "Current Location",
+                    places: places,
+                    pendingRoute: $pendingTravelRoute
+                )
             }
             .sheet(isPresented: $showingPlaces) {
                 PlacesView(store: places) { model.cachedPreview(for: $0) }

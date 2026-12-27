@@ -147,7 +147,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
             return@Box
         }
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            TopBar(screen, forecast, onBack = ::back, onSettings = { nav(Screen.Settings) }, onPlaces = { nav(Screen.Places) },
+            TopBar(screen, forecast, onBack = ::back, onSettings = { nav(Screen.Settings) }, onPlaces = { nav(Screen.Places) }, onTravel = { nav(Screen.Travel) },
                 onRefreshRadar = { radarRefreshKey++ }, isSavedPlace = selectedId != null)
             Box(Modifier.weight(1f)) {
                 key(settingsVersion) {
@@ -197,7 +197,7 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                                                         .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                                                         .clickable {
                                                             pendingTravelRoute = pinnedRoute
-                                                            stack = listOf(Screen.Travel)
+                                                            nav(Screen.Travel)
                                                         }
                                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -273,39 +273,6 @@ fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
                     }
                 }
             }
-            if (screen is Screen.Main || screen is Screen.Travel) {
-                NavigationBar(
-                    containerColor = Color.Black.copy(alpha = 0.28f),
-                    contentColor = Color.White,
-                ) {
-                    NavigationBarItem(
-                        selected = screen is Screen.Main,
-                        onClick = { stack = listOf(Screen.Main) },
-                        icon = { Icon(Icons.Filled.WbSunny, "Weather") },
-                        label = { Text("Weather") },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = Color.White,
-                            unselectedIconColor = White82,
-                            unselectedTextColor = White82,
-                            indicatorColor = Color.White.copy(alpha = 0.18f),
-                        ),
-                    )
-                    NavigationBarItem(
-                        selected = screen is Screen.Travel,
-                        onClick = { stack = listOf(Screen.Travel) },
-                        icon = { Icon(Icons.Filled.DirectionsCar, "Travel") },
-                        label = { Text("Travel") },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = Color.White,
-                            unselectedIconColor = White82,
-                            unselectedTextColor = White82,
-                            indicatorColor = Color.White.copy(alpha = 0.18f),
-                        ),
-                    )
-                }
-            }
         }
     }
 }
@@ -317,7 +284,7 @@ private fun Centered(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSettings: () -> Unit, onPlaces: () -> Unit, onRefreshRadar: () -> Unit = {}, isSavedPlace: Boolean) {
+private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSettings: () -> Unit, onPlaces: () -> Unit, onRefreshRadar: () -> Unit = {}, isSavedPlace: Boolean, onTravel: () -> Unit = {}) {
     val zone = forecast?.timeZoneIdentifier ?: java.time.ZoneId.systemDefault().id
     val title = when (screen) {
         is Screen.Hour -> TimeText.weekdayHour(screen.hour.time, screen.zone)
@@ -341,6 +308,8 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
                 Image(painterResource(R.drawable.logo), "Khan Weather",
                     Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).border(0.5.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(7.dp)))
             }
+            // Travel opens from here instead of a bottom bar, so the forecast gets the whole screen.
+            IconButton(onClick = onTravel) { Icon(Icons.Filled.DirectionsCar, "Travel", tint = Color.White) }
             IconButton(onClick = onPlaces) {
                 Icon(if (isSavedPlace) Icons.Filled.PinDrop else Icons.Filled.MyLocation, "Places", tint = Color.White)
             }

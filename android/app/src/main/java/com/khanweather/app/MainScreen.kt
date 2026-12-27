@@ -724,6 +724,32 @@ fun NextTwoHours(nowcast: Nowcast?, slots: List<PrecipitationSlot>, dryText: Str
         else -> null
     }
     openList?.let { list -> NowcastSourceDialog(list) { openList = null } }
+    // Dry, and every source agrees: one tappable line instead of the boxes (same as iOS).
+    var expanded by remember { mutableStateOf(false) }
+    if (nowcast == null && chips.all { it.agrees } && !expanded) {
+        val agree = when (chips.size) {
+            0 -> null
+            1 -> "${chips[0].source} agrees"
+            2 -> "${chips[0].source} and ${chips[1].source.lowercase()} agree"
+            else -> "All ${chips.size} sources agree"
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (chips.isNotEmpty()) Modifier.clickable(onClickLabel = "Show what each source says") { expanded = true } else Modifier)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.CheckCircle, null, tint = Gold, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(dryText ?: "Dry for at least the next 2 hours", style = style(14.sp, FontWeight.SemiBold), maxLines = 2)
+                agree?.let { Text(it, style = style(12.sp, color = Color.White.copy(alpha = 0.7f))) }
+            }
+            if (chips.isNotEmpty()) Icon(Icons.Filled.KeyboardArrowDown, null,
+                tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(18.dp))
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val nowcastIcon = when (nowcast?.kind) {
             null -> Icons.Filled.CheckCircle

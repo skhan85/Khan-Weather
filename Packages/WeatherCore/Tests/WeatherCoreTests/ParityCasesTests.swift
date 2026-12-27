@@ -163,7 +163,12 @@ final class ParityCasesTests: XCTestCase {
         XCTAssertFalse(cases.isEmpty)
         let t0 = Date(timeIntervalSince1970: 1_795_000_000)
         for c in cases {
-            if c.kind == "ice" {
+            if c.kind == "refreeze" {
+                // start = when the rain ends, end = when it freezes, startsNow = the rain is over.
+                XCTAssertEqual(WinterHeadsUp.refreezeTitle, c.title)
+                XCTAssertEqual(WinterHeadsUp.refreezeBody(wetUntil: c.start, freezeAt: c.end, coldest: c.coldest ?? "",
+                                                          rainOver: c.startsNow ?? false), c.body)
+            } else if c.kind == "ice" {
                 let ice = WinterHeadsUp.Ice(start: t0, end: t0, drizzleOnly: c.drizzleOnly ?? false, coldest: 0,
                                             chance: c.chance ?? 0, fireAt: nil)
                 XCTAssertEqual(WinterHeadsUp.iceTitle(ice), c.title)

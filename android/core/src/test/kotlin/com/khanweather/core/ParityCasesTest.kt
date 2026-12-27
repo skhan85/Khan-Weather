@@ -119,7 +119,11 @@ class ParityCasesTest {
         val list = rows("winterHeadsUp")
         check(list.isNotEmpty())
         for (row in list) {
-            if (row.str("kind") == "ice") {
+            if (row.str("kind") == "refreeze") {
+                assertEquals(row.str("title"), WinterHeadsUp.refreezeTitle)
+                assertEquals(row.str("body"), WinterHeadsUp.refreezeBody(row.str("start")!!, row.str("end")!!,
+                    row.str("coldest")!!, row.str("startsNow") == "true"))
+            } else if (row.str("kind") == "ice") {
                 val ice = WinterHeadsUp.Ice(0.0, 0.0, row.str("drizzleOnly") == "true", 0.0, row.num("chance") ?: 0.0, null)
                 assertEquals(row.str("title"), WinterHeadsUp.iceTitle(ice))
                 assertEquals(row.str("body"), WinterHeadsUp.iceBody(row.str("start")!!, row.str("end")!!,
