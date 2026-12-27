@@ -70,6 +70,32 @@
      "germany": 0.184,
      "uk": 0.113,
      "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.09,
+     "europeAI": 0.424,
+     "usBlend": 0.388,
+     "europeHighRes": 0.098
+    },
+    {
+     "europe": 0.139,
+     "europeAI": 0.317,
+     "usBlend": 0.512,
+     "europeHighRes": 0.032
     }
    ],
    "shortRange": [
@@ -143,6 +169,32 @@
      "germany": 0.184,
      "uk": 0.113,
      "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.09,
+     "europeAI": 0.424,
+     "usBlend": 0.388,
+     "europeHighRes": 0.098
+    },
+    {
+     "europe": 0.139,
+     "europeAI": 0.317,
+     "usBlend": 0.512,
+     "europeHighRes": 0.032
     }
    ]
   },
@@ -212,6 +264,53 @@
      "germany": 0.184,
      "uk": 0.113,
      "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.117,
+     "europeAI": 0.44,
+     "germany": 0.184,
+     "uk": 0.113,
+     "europeHighRes": 0.146
+    },
+    {
+     "us": 0.089,
+     "europeAI": 0.321,
+     "usBlend": 0.379,
+     "europeHighRes": 0.21
+    },
+    {
+     "us": 0.048,
+     "europeAI": 0.266,
+     "usBlend": 0.493,
+     "europeHighRes": 0.193
+    },
+    {
+     "us": 0.122,
+     "europeAI": 0.212,
+     "usBlend": 0.444,
+     "europeHighRes": 0.221
+    },
+    {
+     "us": 0.24,
+     "europeAI": 0.335,
+     "europeHighRes": 0.426
+    },
+    {
+     "us": 0.205,
+     "europeAI": 0.384,
+     "europeHighRes": 0.411
+    },
+    {
+     "us": 0.242,
+     "europeAI": 0.379,
+     "europeHighRes": 0.379
     }
    ]
   },
@@ -308,7 +407,8 @@
     "france",
     "netherlands",
     "denmark",
-    "norway"
+    "norway",
+    "us"
    ],
    "byDay": [
     {
@@ -350,6 +450,51 @@
      "germany": 0.21,
      "europeHighRes": 0.18,
      "uk": 0.13
+    },
+    {
+     "europeAI": 0.48,
+     "germany": 0.21,
+     "europeHighRes": 0.18,
+     "uk": 0.13
+    },
+    {
+     "europeAI": 0.48,
+     "germany": 0.21,
+     "europeHighRes": 0.18,
+     "uk": 0.13
+    },
+    {
+     "us": 0.142,
+     "europe": 0.388,
+     "europeAI": 0.47
+    },
+    {
+     "us": 0.24,
+     "europe": 0.338,
+     "europeAI": 0.422
+    },
+    {
+     "us": 0.235,
+     "europe": 0.243,
+     "europeAI": 0.522
+    },
+    {
+     "us": 0.167,
+     "europe": 0.297,
+     "europeAI": 0.442,
+     "europeHighRes": 0.031,
+     "netherlands": 0.031,
+     "denmark": 0.031
+    },
+    {
+     "us": 0.236,
+     "europe": 0.394,
+     "europeAI": 0.37
+    },
+    {
+     "us": 0.283,
+     "europe": 0.376,
+     "europeAI": 0.342
     }
    ]
   },

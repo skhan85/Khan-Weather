@@ -8,7 +8,9 @@ import kotlin.test.assertTrue
 class BlendRegionTest {
     @Test fun everyRegionsWeightsAddUpAndAreAskedFor() {
         for (r in BlendRegion.regions + BlendRegion.fallback) {
-            assertEquals(6, r.byDay.size, r.id)
+            // Six day rows, or up to 14 where days 9-14 have weights of their own (2026-12-27).
+            assertTrue(r.byDay.size in 6..14, r.id)
+            if (r.winterByDay.isNotEmpty()) assertEquals(r.byDay.size, r.winterByDay.size, r.id)
             for (day in r.byDay) {
                 assertEquals(1.0, day.values.sum(), 0.01, r.id)
                 for (m in day.keys) assertTrue(m in r.models, "${r.id} weights $m but doesn't ask for it")
