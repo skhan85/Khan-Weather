@@ -217,12 +217,14 @@ struct DesignPreview: View {
                                                         risk: .unknown, text: "Strong winds this afternoon.",
                                                         area: "Halton Hills - Milton", issuedAt: now)],
                                   onReportTap: {}, forceExpanded: false)
+                .padding(.horizontal, 16)
             CurrentConditionsView(current: current, placeName: "Milton", today: today,
                                   outlook: "Warming to 16° by 2 PM.",
                                   wear: "Light jacket this morning.",
                                   vsNormal: (NormalComparison.shortText(high: 16, normalHigh: 7), 1),
                                   vsYesterday: (YesterdayComparison.shortText(-5), -1),
                                   forceExpanded: true)
+                .padding(.horizontal, 16)
             VStack(spacing: 10) {
                 DayPartsView(parts: parts)
                 ForEach(rows.indices, id: \.self) { i in
