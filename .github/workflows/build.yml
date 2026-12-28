@@ -206,15 +206,18 @@ jobs:
           mkdir -p shots
           xcrun simctl list devices available
           shoot() {
+            # $1 is a list of simulator names separated by "|", first match wins: the macos-26
+            # image has only the newest models, so "iPhone 16 Pro" alone shot nothing (PRs 186-189).
             local name="$1" label="$2"
             local udid
-            udid=$(xcrun simctl list devices available -j | python3 -c "
-          import json,sys
+            udid=$(xcrun simctl list devices available -j | NAMES="$name" python3 -c "
+          import json,os,sys
           d=json.load(sys.stdin)['devices']
-          for rt,devs in sorted(d.items(), reverse=True):
-              if 'iOS' not in rt: continue
-              for x in devs:
-                  if x['name']=='$name': print(x['udid']); sys.exit()
+          for want in os.environ['NAMES'].split('|'):
+              for rt,devs in sorted(d.items(), reverse=True):
+                  if 'iOS' not in rt: continue
+                  for x in devs:
+                      if x['name']==want: print(x['udid']); sys.exit()
           ")
             [ -n "$udid" ] || { echo "No simulator named $name"; return 0; }
             xcrun simctl boot "$udid" || true
@@ -281,10 +284,13 @@ jobs:
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 2
             # Settings, scrolled to Notification status (rows once grew huge on iOS 26).
+            # Larger text, like Saad's phone, where the gaps showed.
+            xcrun simctl ui "$udid" content_size extra-large || true
             xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -settingsScreen YES
             sleep 15
             xcrun simctl io "$udid" screenshot "shots/${label}-settings-status.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
+            xcrun simctl ui "$udid" content_size large || true
             sleep 2
             xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES -radarScreen
             sleep 25
@@ -293,8 +299,8 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-radar-map.png"
             xcrun simctl shutdown "$udid" || true
           }
-          shoot "iPhone 16 Pro" iphone
-          shoot "iPad Pro 13-inch (M4)" ipad
+          shoot "iPhone 17 Pro|iPhone 16 Pro" iphone
+          shoot "iPad Pro 13-inch (M5)|iPad Pro 13-inch (M4)" ipad
           ls -l shots
 
       # Also put them on the ci-screenshots branch, so they can be viewed on GitHub
