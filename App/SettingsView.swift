@@ -85,9 +85,9 @@ struct SettingsView: View {
                         ForEach(DistanceUnit.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
                 } header: {
-                    Text("Units")
+                    header("Units", "ruler")
                 } footer: {
-                    Text("Pick Canadian, US or UK, then change any single unit if you like. Home screen widgets have their own Units setting: touch and hold the widget, then Edit Widget.")
+                    Text("Pick Canadian, US or UK, then change any single unit. Widgets have their own Units: touch and hold a widget, then Edit Widget.")
                 }
                 Section {
                     Toggle("Severe weather alerts", isOn: $alertNotifications)
@@ -175,22 +175,23 @@ struct SettingsView: View {
                         Text("9+ (Very High)").tag(9.0)
                     }
                 } header: {
-                    Text("Notifications")
+                    header("Notifications", "bell.fill")
                 } footer: {
                     if notificationsDenied {
                         Text("Notifications are turned off for Khan Weather. Turn them on in the iPhone Settings app, under Notifications.")
                     } else {
-                        Text("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm, frost, freezing rain, icy roads and snow tonight heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or widget runs. Without true push (not available on a free Apple ID), live checks depend on iOS waking the app or home screen widget.")
+                        Text("Alerts come from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Heads-ups are for where you are, planned up to 24 hours ahead each time the app or widget runs.")
                     }
                 }
                 Section {
+                    statusSummary
                     statusRow("Notifications allowed", permissionText, ok: permissionOK)
                     statusRow("Background App Refresh", backgroundRefreshText, ok: UIApplication.shared.backgroundRefreshStatus == .available)
                     if ProcessInfo.processInfo.isLowPowerModeEnabled {
                         statusRow("Low Power Mode", "On (pauses checks)", ok: false)
                     }
                     statusRow("Location access", locationText, ok: locationAlways)
-                    statusRow("Last background check", lastCheckText, ok: AlertNotifier.lastBackgroundCheck.map { -$0.timeIntervalSinceNow < 6 * 3600 } ?? false)
+                    statusRow("Last background check", lastCheckText, ok: backgroundChecksOK)
                     Button(testSending ? "Sending…" : "Send a test notification") {
                         testSending = true
                         testMessage = "Sent. It arrives in \(Int(AlertNotifier.testDelay)) seconds; you can lock the phone to watch for it."
@@ -221,10 +222,10 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Notification status")
+                    header("Notification status", "bell.badge.fill")
                         .id("notificationStatus")
                 } footer: {
-                    Text("Khan Weather checks when iOS wakes it: Background App Refresh, and with location set to Always, whenever you move about 500 m or arrive somewhere. The home screen widget also checks for alerts each time it refreshes. Rain and frost heads-ups are scheduled ahead whenever the app runs. Swiping the app away in the app switcher stops all of this until you open it again.")
+                    Text("A free Apple ID has no push, so checks run when iOS wakes the app: Background App Refresh, moving about 500 m with location on Always, and each widget refresh. Swiping the app away stops checks until you open it again.")
                 }
                 Section {
                     Picker("Big number shows", selection: $mainTemperature) {
@@ -237,29 +238,31 @@ struct SettingsView: View {
                     Toggle("Today's details", isOn: $showDetails)
                     Toggle("Outdoor wellbeing (air, pollen and UV)", isOn: $showAirQuality)
                 } header: {
-                    Text("Main screen")
+                    header("Main screen", "house.fill")
                 } footer: {
                     Text("Today's details shows pressure, UV, visibility, dew point, gusts, sunrise and sunset under the current conditions.")
                 }
             Section {
                 Toggle("Home weather stations", isOn: $useHyperlocalPWS)
             } header: {
-                Text("Observations")
+                header("Observations", "sensor.fill")
             } footer: {
-                Text("Uses nearby personal weather stations when available, falling back to official stations. On by default. Widgets have their own switch, also on by default: if you turn this off, touch and hold a widget, choose Edit Widget, and turn off Home weather stations there too.")
+                Text("Uses nearby personal weather stations when there are some, otherwise official stations. Widgets have their own switch under Edit Widget.")
             }
-                Section("Display") {
+                Section {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
                     Picker("Time format", selection: $clock) {
                         ForEach(ClockStyle.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
+                } header: {
+                    header("Display", "paintpalette.fill")
                 }
                 Section {
                     Button("Reset to defaults", role: .destructive, action: reset)
                 }
-                Section("About") {
+                Section {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
                     Link("Forecast and air quality: Open-Meteo.com (CC BY 4.0)", destination: URL(string: "https://open-meteo.com/")!)
@@ -269,8 +272,12 @@ struct SettingsView: View {
                     Link("Germany: Deutscher Wetterdienst via Bright Sky", destination: URL(string: "https://brightsky.dev/")!)
                     Link("Airports: NOAA Aviation Weather Center", destination: URL(string: "https://aviationweather.gov/")!)
                     Link("Personal weather stations: Netatmo", destination: URL(string: "https://weathermap.netatmo.com/")!)
+                } header: {
+                    header("About", "info.circle.fill")
                 }
             }
+            .toggleStyle(SwitchToggleStyle(tint: Brand.gold))
+            .fontDesign(.rounded)
             .task {
                 // CI screenshots: "-settingsScreen YES" opens Settings at Notification status.
                 if UserDefaults.standard.bool(forKey: "settingsScreen") {
@@ -294,6 +301,40 @@ struct SettingsView: View {
           }
         }
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
+    }
+
+    /// Section header with a gold icon, like the Customize screen and the Android app.
+    private func header(_ title: String, _ systemImage: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(Brand.gold)
+        }
+    }
+
+    private var backgroundChecksOK: Bool {
+        AlertNotifier.lastBackgroundCheck.map { -$0.timeIntervalSinceNow < 6 * 3600 } ?? false
+    }
+
+    /// One line on top of Notification status: all good, or how many things need a look.
+    private var statusSummary: some View {
+        let problems = [permissionOK, UIApplication.shared.backgroundRefreshStatus == .available, locationAlways,
+                        backgroundChecksOK, !ProcessInfo.processInfo.isLowPowerModeEnabled].filter { !$0 }.count
+        return HStack(spacing: 12) {
+            Image(systemName: problems == 0 ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+                .font(.title2)
+                .foregroundStyle(problems == 0 ? .green : .orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(problems == 0 ? "All set" : (problems == 1 ? "1 thing needs a look" : "\(problems) things need a look"))
+                    .font(.headline)
+                Text(problems == 0 ? "Alerts and heads-ups can reach you." : "Notifications may arrive late or not at all.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 
     /// Label on the left, tick or warning and the value on the right. Built by hand: a Label inside
