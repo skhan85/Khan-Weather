@@ -36,7 +36,17 @@ jobs:
           LAST_ATTEMPT: "6"
         run: |
           set -euo pipefail
-          api() { gh api "repos/${GITHUB_REPOSITORY}/$1" "${@:2}"; }
+          # GitHub's API sometimes answers 502 for a moment (Dec 27); try a few times so a passing
+          # hiccup doesn't fail this job, and with it the whole run and a failure email.
+          api() {
+            local out t
+            for t in 1 2 3 4; do
+              if out="$(gh api "repos/${GITHUB_REPOSITORY}/$1" "${@:2}")"; then printf '%s' "${out}"; return 0; fi
+              echo "GitHub API error on $1 (try ${t} of 4); trying again in 15 seconds." >&2
+              sleep 15
+            done
+            return 1
+          }
           if (( GITHUB_RUN_ATTEMPT >= LAST_ATTEMPT )); then
             echo "Attempt ${GITHUB_RUN_ATTEMPT} is the last one runner-retry.yml makes; leaving it to GitHub."
             exit 0
@@ -47,7 +57,7 @@ jobs:
           jq_wait='[.jobs[] | select(any(.labels[]; test("^(macos|xcode)-"))) | select(.status == "queued" or .status == "waiting" or .status == "pending") | (now - (.created_at | fromdateiso8601))] | max // -1 | floor'
           jq_count='[.jobs[] | select(any(.labels[]; test("^(macos|xcode)-")))] | length'
           for (( i = 0; i < 36; i++ )); do
-            jobs="$(api "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100")"
+            jobs="$(api "actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100")" || { sleep 30; continue; }
             waited="$(jq "${jq_wait}" <<<"${jobs}")"
             count="$(jq "${jq_count}" <<<"${jobs}")"
             if (( count > 0 && waited < 0 )); then
