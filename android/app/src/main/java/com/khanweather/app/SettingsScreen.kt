@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khanweather.app.widget.Widgets
@@ -209,10 +210,12 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
 @Composable
 private fun StatusRow(label: String, value: String, ok: Boolean) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = style(16.sp), modifier = Modifier.weight(1f))
+        Text(label, style = style(16.sp), modifier = Modifier.weight(1f).padding(end = 12.dp))
         val tint = if (ok) Color(0xFF4CD964) else Color(0xFFFF9F0A)
         Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = tint, modifier = Modifier.size(16.dp))
-        Text(value, style = style(15.sp, color = tint), modifier = Modifier.padding(start = 4.dp))
+        // Long values ("3 minutes ago, location change") wrap on the right instead of squeezing the label.
+        Text(value, style = style(15.sp, color = tint), textAlign = TextAlign.End,
+            modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false))
     }
 }
 

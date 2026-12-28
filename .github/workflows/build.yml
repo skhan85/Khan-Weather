@@ -280,6 +280,12 @@ jobs:
             xcrun simctl io "$udid" screenshot "shots/${label}-hourly-wind.png"
             xcrun simctl terminate "$udid" "$BUNDLE" || true
             sleep 2
+            # Settings, scrolled to Notification status (rows once grew huge on iOS 26).
+            xcrun simctl launch "$udid" "$BUNDLE" -unitsChosen YES -skipNotificationPrompt YES -settingsScreen YES
+            sleep 15
+            xcrun simctl io "$udid" screenshot "shots/${label}-settings-status.png"
+            xcrun simctl terminate "$udid" "$BUNDLE" || true
+            sleep 2
             xcrun simctl launch "$udid" "$BUNDLE" -skipNotificationPrompt YES -radarScreen
             sleep 25
             xcrun simctl io "$udid" screenshot "shots/${label}-radar-card.png"
