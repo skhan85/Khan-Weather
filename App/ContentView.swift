@@ -362,6 +362,8 @@ private struct ForecastList: View {
     private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         List { content() }
             .listSectionSpacing(14)
+            // Less empty sky between the top buttons and the Now card.
+            .contentMargins(.top, 6, for: .scrollContent)
     }
 
     /// Live radar loop, with any storm heading this way.
@@ -895,7 +897,8 @@ struct CurrentConditionsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
             .stroke(.white.opacity(0.3), lineWidth: 1))
-        .padding(.horizontal, 16)
+        // No extra side padding: the list's own margin already insets it, so the Now card lines up
+        // with the cards under it (it used to sit 16 pt narrower on each side).
         .sheet(isPresented: $showingAlerts) {
             AlertsSheet(alerts: alerts, timeZone: timeZone)
         }

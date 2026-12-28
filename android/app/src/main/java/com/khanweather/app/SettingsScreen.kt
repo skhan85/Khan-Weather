@@ -99,24 +99,28 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 Choice("AQHI alert", listOf(0.0, 5.0, 7.0, 9.0), Prefs.thresholdAqhi,
                     { if (it <= 0) "Off" else "${it.toInt()}+" }) { Prefs.thresholdAqhi = it; changed() }
             }
-            Note("Warnings and watches from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Rain, storm, frost, freezing rain and snow tonight heads-ups are for your location and schedule upcoming wet spells up to 24 hours ahead whenever the app or a background check runs.")
+            Note("Alerts come from Environment Canada, the US National Weather Service and Germany's DWD, for your location and saved places. Heads-ups are for where you are, planned up to 24 hours ahead each time the app or a background check runs.")
             Section("Notification status", Icons.Filled.NotificationsActive, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                 fun granted(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(context, p) ==
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 val notifGranted = (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) &&
                     androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-                StatusRow("Notifications allowed", if (notifGranted) "Yes" else "No", notifGranted)
-                RowDivider()
                 val power = context.getSystemService(android.os.PowerManager::class.java)
                 val unrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true
+                val anyLocation = LocationHelper.hasPermission(context)
+                val always = anyLocation && (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                val checksOK = Prefs.lastBackgroundCheck?.let { nowEpoch() - it < 6 * 3600 } ?: false
+                val problems = listOf(notifGranted, unrestricted, always, checksOK, power?.isPowerSaveMode != true).count { !it }
+                StatusSummary(problems)
+                RowDivider()
+                StatusRow("Notifications allowed", if (notifGranted) "Yes" else "No", notifGranted)
+                RowDivider()
                 StatusRow("Battery use", if (unrestricted) "Unrestricted" else "Optimized (checks may run late)", unrestricted)
                 if (power?.isPowerSaveMode == true) {
                     RowDivider()
                     StatusRow("Battery Saver", "On (pauses checks)", false)
                 }
                 RowDivider()
-                val anyLocation = LocationHelper.hasPermission(context)
-                val always = anyLocation && (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 StatusRow("Location access", when { always -> "All the time"; anyLocation -> "While using the app"; else -> "Off" }, always)
                 RowDivider()
                 val lastCheck = Prefs.lastBackgroundCheck?.let { ts ->
@@ -124,7 +128,7 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                     val age = if (mins < 2) "just now" else if (mins < 60) "$mins min ago" else "${mins / 60} hr ago"
                     "${TimeText.weekdayTime(ts, java.time.ZoneId.systemDefault().id)} ($age)"
                 } ?: "Not yet"
-                StatusRow("Last background check", lastCheck, Prefs.lastBackgroundCheck?.let { nowEpoch() - it < 6 * 3600 } ?: false)
+                StatusRow("Last background check", lastCheck, checksOK)
                 RowDivider()
                 Text("Send a test notification", style = style(16.sp, FontWeight.SemiBold, ChanceBlue),
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -216,6 +220,22 @@ private fun StatusRow(label: String, value: String, ok: Boolean) {
         // Long values ("3 minutes ago, location change") wrap on the right instead of squeezing the label.
         Text(value, style = style(15.sp, color = tint), textAlign = TextAlign.End,
             modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false))
+    }
+}
+
+/** One line on top of Notification status: all good, or how many things need a look (matches iOS). */
+@Composable
+private fun StatusSummary(problems: Int) {
+    val ok = problems == 0
+    val tint = if (ok) Color(0xFF4CD964) else Color(0xFFFF9F0A)
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = tint, modifier = Modifier.size(26.dp))
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(if (ok) "All set" else if (problems == 1) "1 thing needs a look" else "$problems things need a look",
+                style = style(17.sp, FontWeight.SemiBold))
+            Text(if (ok) "Alerts and heads-ups can reach you." else "Notifications may arrive late or not at all.",
+                style = style(13.sp, color = Color.White.copy(alpha = 0.75f)))
+        }
     }
 }
 
