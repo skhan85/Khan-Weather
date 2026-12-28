@@ -33,6 +33,10 @@ struct ContentView: View {
         .tint(.white)
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
         .task { await reload() }
+        .onAppear {
+            // CI screenshots: "-settingsScreen YES" opens Settings.
+            if UserDefaults.standard.bool(forKey: "settingsScreen") { showingSettings = true }
+        }
         .onChange(of: places.selectedID) { _, _ in
             Task { await reload() }
         }

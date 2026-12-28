@@ -61,6 +61,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
+          ScrollViewReader { proxy in
             Form {
                 Section {
                     Picker("Units", selection: presetBinding) {
@@ -221,6 +222,7 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Notification status")
+                        .id("notificationStatus")
                 } footer: {
                     Text("Khan Weather checks when iOS wakes it: Background App Refresh, and with location set to Always, whenever you move about 500 m or arrive somewhere. The home screen widget also checks for alerts each time it refreshes. Rain and frost heads-ups are scheduled ahead whenever the app runs. Swiping the app away in the app switcher stops all of this until you open it again.")
                 }
@@ -269,6 +271,13 @@ struct SettingsView: View {
                     Link("Personal weather stations: Netatmo", destination: URL(string: "https://weathermap.netatmo.com/")!)
                 }
             }
+            .task {
+                // CI screenshots: "-settingsScreen YES" opens Settings at Notification status.
+                if UserDefaults.standard.bool(forKey: "settingsScreen") {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    proxy.scrollTo("notificationStatus", anchor: .top)
+                }
+            }
             .task { await refreshPermission() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await refreshPermission() } }
@@ -282,15 +291,29 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+          }
         }
         .preferredColorScheme(Appearance(rawValue: appearance)?.colorScheme)
     }
 
+    /// Label on the left, tick or warning and the value on the right. Built by hand: a Label inside
+    /// LabeledContent was measured one letter wide on iOS 26, so each row grew hundreds of points tall
+    /// with empty space under it (seen on Saad's iPhone, Dec 2026).
     private func statusRow(_ label: String, _ value: String, ok: Bool) -> some View {
-        LabeledContent(label) {
-            Label(value, systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(ok ? .green : .orange)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .imageScale(.small)
+                Text(value)
+                    .multilineTextAlignment(.trailing)
+            }
+            .foregroundStyle(ok ? .green : .orange)
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 
     private var backgroundRefreshText: String {
