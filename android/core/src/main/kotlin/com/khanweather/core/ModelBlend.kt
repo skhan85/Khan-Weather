@@ -335,6 +335,43 @@ object ModelBlend {
      * lean toward the models that match the station. `learned`: weight models by their proven track
      * record here too (temperatures).
      */
+    private const val outlierPenalty = 0.1
+
+    data class AnomalyResult(
+        val outliers: Set<WeatherModel>,
+        val median: Double,
+        val coreSpread: Double,
+    )
+
+    private fun sortedMedian(sorted: List<Double>): Double {
+        val n = sorted.size
+        if (n == 0) return 0.0
+        return if (n % 2 == 1) sorted[n / 2] else (sorted[n / 2 - 1] + sorted[n / 2]) * 0.5
+    }
+
+    /**
+     * Detects per-model temperature anomalies using median + MAD when at least 4 models are present
+     * and at least 3 core models remain outside the outlier set.
+     */
+    fun detectAnomalies(values: Map<WeatherModel, Double>): AnomalyResult {
+        if (values.isEmpty()) return AnomalyResult(emptySet(), 0.0, 0.0)
+        val sorted = values.values.sorted()
+        val median = sortedMedian(sorted)
+        val fullSpread = max(0.0, sorted.last() - sorted.first())
+        if (values.size < 4) return AnomalyResult(emptySet(), median, fullSpread)
+        val absDevs = values.mapValues { abs(it.value - median) }
+        val mad = sortedMedian(absDevs.values.sorted())
+        val scale = max(mad * 1.4826, 1.0)
+        val threshold = max(4.0, 3.0 * scale)
+        val candidates = absDevs.filterValues { it >= threshold }.keys
+        if (candidates.isEmpty() || values.size - candidates.size < 3) {
+            return AnomalyResult(emptySet(), median, fullSpread)
+        }
+        val core = values.filterKeys { it !in candidates }.values
+        val coreSpread = max(0.0, (core.maxOrNull() ?: median) - (core.minOrNull() ?: median))
+        return AnomalyResult(candidates, median, coreSpread)
+    }
+
     fun blend(values: Map<WeatherModel, Double>, leadHours: Double,
               region: BlendRegion = BlendRegion.home,
               observedTemperature: Double? = null,
@@ -343,6 +380,7 @@ object ModelBlend {
               learned: Boolean = false): Double? {
         val present = values.filterKeys { it in region.models }
         if (present.isEmpty()) return null
+        val outliers = detectAnomalies(present).outliers
 
         val liveShare = liveShare(leadHours, observedTemperature, currentModelTemps)
 
@@ -365,7 +403,8 @@ object ModelBlend {
         for ((model, value) in present) {
             val prior = weight(model, leadHours, region, coordinate, learned)
             val dyn = errorWeights[model]
-            val w = if (liveShare > 0 && dyn != null) prior * (1 - liveShare) + dyn * liveShare else prior
+            val baseW = if (liveShare > 0 && dyn != null) prior * (1 - liveShare) + dyn * liveShare else prior
+            val w = if (model in outliers) baseW * outlierPenalty else baseW
             sum += value * w
             total += w
         }

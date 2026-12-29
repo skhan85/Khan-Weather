@@ -382,6 +382,49 @@ public enum ModelBlend {
     /// zero at this range have a value (say only GEM came back today), their plain average is used.
     /// For lead hours 0...6, when a live PWS temperature and current model temperatures are supplied,
     /// combines the static `byDay` prior with an inverse-squared-error weight against the PWS.
+    /// Weight multiplier applied to a model flagged as a statistical outlier when >= 4 models are present.
+    static let outlierPenalty: Double = 0.1
+
+    public struct AnomalyResult: Equatable, Sendable {
+        public var outliers: Set<WeatherModel>
+        public var median: Double
+        public var coreSpread: Double
+        public init(outliers: Set<WeatherModel>, median: Double, coreSpread: Double) {
+            self.outliers = outliers
+            self.median = median
+            self.coreSpread = coreSpread
+        }
+    }
+
+    private static func sortedMedian(_ sorted: [Double]) -> Double {
+        let n = sorted.count
+        if n == 0 { return 0 }
+        return n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) * 0.5
+    }
+
+    /// Detects per-model temperature anomalies using median + MAD when at least 4 models are present
+    /// and at least 3 core models remain outside the outlier set.
+    public static func detectAnomalies(_ values: [WeatherModel: Double]) -> AnomalyResult {
+        guard !values.isEmpty else { return AnomalyResult(outliers: [], median: 0, coreSpread: 0) }
+        let sorted = values.values.sorted()
+        let median = sortedMedian(sorted)
+        let fullSpread = max(0, sorted.last! - sorted.first!)
+        guard values.count >= 4 else {
+            return AnomalyResult(outliers: [], median: median, coreSpread: fullSpread)
+        }
+        let absDevs = values.mapValues { abs($0 - median) }
+        let mad = sortedMedian(absDevs.values.sorted())
+        let scale = max(mad * 1.4826, 1.0)
+        let threshold = max(4.0, 3.0 * scale)
+        let candidates = Set(absDevs.filter { $0.value >= threshold }.keys)
+        guard !candidates.isEmpty, values.count - candidates.count >= 3 else {
+            return AnomalyResult(outliers: [], median: median, coreSpread: fullSpread)
+        }
+        let core = values.filter { !candidates.contains($0.key) }.values
+        let coreSpread = max(0, (core.max() ?? median) - (core.min() ?? median))
+        return AnomalyResult(outliers: candidates, median: median, coreSpread: coreSpread)
+    }
+
     /// `learned`: weight models by their proven track record here too (temperatures).
     public static func blend(_ values: [WeatherModel: Double],
                              leadHours: Double,
@@ -392,6 +435,7 @@ public enum ModelBlend {
                              learned: Bool = false) -> Double? {
         let present = values.filter { region.models.contains($0.key) }
         guard !present.isEmpty else { return nil }
+        let outliers = detectAnomalies(present).outliers
 
         let liveShare = liveShare(leadHours: leadHours,
                                   observedTemperature: observedTemperature,
@@ -418,12 +462,13 @@ public enum ModelBlend {
         var sum = 0.0, total = 0.0
         for (model, value) in present {
             let prior = weight(model, leadHours: leadHours, region: region, coordinate: coordinate, learned: learned)
-            let w: Double
+            let baseW: Double
             if liveShare > 0, let dyn = errorWeights[model] {
-                w = prior * (1 - liveShare) + dyn * liveShare
+                baseW = prior * (1 - liveShare) + dyn * liveShare
             } else {
-                w = prior
+                baseW = prior
             }
+            let w = outliers.contains(model) ? baseW * outlierPenalty : baseW
             sum += value * w
             total += w
         }

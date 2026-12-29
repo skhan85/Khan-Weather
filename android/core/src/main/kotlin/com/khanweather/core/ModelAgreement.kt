@@ -11,12 +11,22 @@ import kotlin.math.roundToInt
  */
 object ModelAgreement {
     @Serializable
+    enum class UncertaintyKind(val label: String) {
+        low("Models agree"),
+        outlier("Outlier model differs"),
+        normalSpread("Normal model spread"),
+        genuinelyUncertain("Genuinely uncertain weather"),
+    }
+
+    @Serializable
     data class ConfidenceDetail(
         val level: ForecastConfidence,
         val score: Int,
         val temperatureLevel: ForecastConfidence,
         val precipitationLevel: ForecastConfidence,
         val explanation: String,
+        val uncertaintyKind: UncertaintyKind = UncertaintyKind.low,
+        val outlierModels: List<WeatherModel> = emptyList(),
     )
 
     private fun tempConfidence(spread: Double): Pair<ForecastConfidence, Int> {
@@ -62,9 +72,13 @@ object ModelAgreement {
     }
 
     fun confidence(hour: HourlyForecast, unit: TemperatureUnit = UnitSettings.current.temperature): ConfidenceDetail? {
+        val temps = hour.modelTemperatures
+        val anomaly = if (temps != null && temps.size >= 4) ModelBlend.detectAnomalies(temps) else null
         val lo = hour.modelLow
         val hi = hour.modelHigh
-        val spread = if (lo != null && hi != null) max(0.0, hi - lo) else null
+        val rawSpread = if (lo != null && hi != null) max(0.0, hi - lo) else null
+        val outliers = anomaly?.outliers?.sortedBy { it.name } ?: emptyList()
+        val spread = anomaly?.coreSpread ?: rawSpread
         val total = hour.modelCount ?: 0
         val wet = hour.modelsWet
         val hasPrecip = total >= 2 && wet != null
@@ -79,7 +93,12 @@ object ModelAgreement {
             tScore = sc
             val shownSpread = if (unit == TemperatureUnit.fahrenheit) spread * 1.8 else spread
             val unitSym = if (unit == TemperatureUnit.fahrenheit) "°F" else "°C"
-            parts.add(fmt("temps within %.1f%s", shownSpread, unitSym))
+            if (outliers.isNotEmpty()) {
+                val noun = if (outliers.size == 1) "1 outlier model differs" else "${outliers.size} outlier models differ"
+                parts.add(fmt("%s; core temps within %.1f%s", noun, shownSpread, unitSym))
+            } else {
+                parts.add(fmt("temps within %.1f%s", shownSpread, unitSym))
+            }
         }
 
         var pLevel = ForecastConfidence.sure
@@ -91,11 +110,21 @@ object ModelAgreement {
             parts.add(desc)
         }
 
+        val uncertaintyKind = when {
+            outliers.isNotEmpty() && (spread ?: 0.0) <= 2.5 && pLevel != ForecastConfidence.unsure -> UncertaintyKind.outlier
+            (spread ?: 0.0) > 4.5 || (tLevel != ForecastConfidence.sure && pLevel == ForecastConfidence.unsure) -> UncertaintyKind.genuinelyUncertain
+            tLevel != ForecastConfidence.sure || pLevel != ForecastConfidence.sure -> UncertaintyKind.normalSpread
+            else -> UncertaintyKind.low
+        }
+
         val level = worseLevel(tLevel, pLevel)
         val score = if (spread != null && hasPrecip) (tScore + pScore) / 2 else if (spread != null) tScore else pScore
-        val text = parts.joinToString("; ")
+        var text = parts.joinToString("; ")
+        if (uncertaintyKind == UncertaintyKind.genuinelyUncertain && text.isNotEmpty()) {
+            text = "genuinely uncertain: $text"
+        }
         val explanation = if (text.isEmpty()) level.label else text.replaceFirstChar { it.uppercase() }
-        return ConfidenceDetail(level, score, tLevel, pLevel, explanation)
+        return ConfidenceDetail(level, score, tLevel, pLevel, explanation, uncertaintyKind, outliers)
     }
 
     fun confidence(
@@ -124,11 +153,20 @@ object ModelAgreement {
             parts.add(desc)
         }
 
+        val uncertaintyKind = when {
+            spread > 4.5 || (tLevel != ForecastConfidence.sure && pLevel == ForecastConfidence.unsure) -> UncertaintyKind.genuinelyUncertain
+            tLevel != ForecastConfidence.sure || pLevel != ForecastConfidence.sure -> UncertaintyKind.normalSpread
+            else -> UncertaintyKind.low
+        }
+
         val level = worseLevel(tLevel, pLevel)
         val score = if (wetHours.isEmpty()) tScore else (tScore + pScore) / 2
-        val text = parts.joinToString("; ")
+        var text = parts.joinToString("; ")
+        if (uncertaintyKind == UncertaintyKind.genuinelyUncertain) {
+            text = "genuinely uncertain: $text"
+        }
         val explanation = text.replaceFirstChar { it.uppercase() }
-        return ConfidenceDetail(level, score, tLevel, pLevel, explanation)
+        return ConfidenceDetail(level, score, tLevel, pLevel, explanation, uncertaintyKind)
     }
 
     // Heads-ups that fire only when most of the blended models agree.

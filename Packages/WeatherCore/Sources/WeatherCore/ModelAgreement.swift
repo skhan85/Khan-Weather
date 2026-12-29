@@ -36,6 +36,22 @@ public enum ModelAgreement {
         return best
     }
 
+    public enum UncertaintyKind: String, Codable, Sendable, Equatable {
+        case low
+        case outlier
+        case normalSpread
+        case genuinelyUncertain
+
+        public var label: String {
+            switch self {
+            case .low: return "Models agree"
+            case .outlier: return "Outlier model differs"
+            case .normalSpread: return "Normal model spread"
+            case .genuinelyUncertain: return "Genuinely uncertain weather"
+            }
+        }
+    }
+
     public struct ConfidenceDetail: Equatable, Codable, Sendable {
         public var level: ForecastConfidence
         /// 0...100 confidence score.
@@ -44,16 +60,22 @@ public enum ModelAgreement {
         public var precipitationLevel: ForecastConfidence
         /// Human-readable summary of model agreement for temperature and precipitation.
         public var explanation: String
+        public var uncertaintyKind: UncertaintyKind
+        public var outlierModels: [WeatherModel]
 
         public init(level: ForecastConfidence, score: Int,
                     temperatureLevel: ForecastConfidence,
                     precipitationLevel: ForecastConfidence,
-                    explanation: String) {
+                    explanation: String,
+                    uncertaintyKind: UncertaintyKind = .low,
+                    outlierModels: [WeatherModel] = []) {
             self.level = level
             self.score = score
             self.temperatureLevel = temperatureLevel
             self.precipitationLevel = precipitationLevel
             self.explanation = explanation
+            self.uncertaintyKind = uncertaintyKind
+            self.outlierModels = outlierModels
         }
     }
 
@@ -101,10 +123,18 @@ public enum ModelAgreement {
     /// Confidence and model-agreement explanation for a single hour.
     public static func confidence(for hour: HourlyForecast,
                                   unit: TemperatureUnit = UnitSettings.current.temperature) -> ConfidenceDetail? {
-        let spread: Double? = {
+        let anomaly: ModelBlend.AnomalyResult? = {
+            if let temps = hour.modelTemperatures, temps.count >= 4 {
+                return ModelBlend.detectAnomalies(temps)
+            }
+            return nil
+        }()
+        let rawSpread: Double? = {
             if let lo = hour.modelLow, let hi = hour.modelHigh { return max(0, hi - lo) }
             return nil
         }()
+        let outliers = anomaly.map { Array($0.outliers).sorted { $0.rawValue < $1.rawValue } } ?? []
+        let spread: Double? = anomaly != nil ? anomaly!.coreSpread : rawSpread
         let hasPrecip = (hour.modelCount ?? 0) >= 2 && hour.modelsWet != nil
         guard spread != nil || hasPrecip else { return nil }
 
@@ -115,7 +145,12 @@ public enum ModelAgreement {
             (tLevel, tScore) = tempConfidence(spread)
             let shownSpread = unit == .fahrenheit ? spread * 1.8 : spread
             let unitSym = unit == .fahrenheit ? "°F" : "°C"
-            parts.append(String(format: "temps within %.1f%@", shownSpread, unitSym))
+            if !outliers.isEmpty {
+                let noun = outliers.count == 1 ? "1 outlier model differs" : "\(outliers.count) outlier models differ"
+                parts.append(String(format: "%@; core temps within %.1f%@", noun, shownSpread, unitSym))
+            } else {
+                parts.append(String(format: "temps within %.1f%@", shownSpread, unitSym))
+            }
         }
 
         var pLevel: ForecastConfidence = .sure
@@ -127,11 +162,26 @@ public enum ModelAgreement {
             parts.append(desc)
         }
 
+        let uncertaintyKind: UncertaintyKind
+        if !outliers.isEmpty && (spread ?? 0) <= 2.5 && pLevel != .unsure {
+            uncertaintyKind = .outlier
+        } else if (spread ?? 0) > 4.5 || (tLevel != .sure && pLevel == .unsure) {
+            uncertaintyKind = .genuinelyUncertain
+        } else if tLevel != .sure || pLevel != .sure {
+            uncertaintyKind = .normalSpread
+        } else {
+            uncertaintyKind = .low
+        }
+
         let level = worseLevel(tLevel, pLevel)
         let score = (spread != nil && hasPrecip) ? (tScore + pScore) / 2 : (spread != nil ? tScore : pScore)
-        let text = parts.joined(separator: "; ")
+        var text = parts.joined(separator: "; ")
+        if uncertaintyKind == .genuinelyUncertain && !text.isEmpty {
+            text = "genuinely uncertain: " + text
+        }
         let explanation = text.isEmpty ? level.label : text.prefix(1).uppercased() + text.dropFirst()
-        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel, explanation: explanation)
+        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel,
+                                explanation: explanation, uncertaintyKind: uncertaintyKind, outlierModels: outliers)
     }
 
     /// Confidence and model-agreement explanation for a day, combining daily temperature spread
@@ -159,10 +209,23 @@ public enum ModelAgreement {
             parts.append(desc)
         }
 
+        let uncertaintyKind: UncertaintyKind
+        if spread > 4.5 || (tLevel != .sure && pLevel == .unsure) {
+            uncertaintyKind = .genuinelyUncertain
+        } else if tLevel != .sure || pLevel != .sure {
+            uncertaintyKind = .normalSpread
+        } else {
+            uncertaintyKind = .low
+        }
+
         let level = worseLevel(tLevel, pLevel)
         let score = wetHours.isEmpty ? tScore : (tScore + pScore) / 2
-        let text = parts.joined(separator: "; ")
+        var text = parts.joined(separator: "; ")
+        if uncertaintyKind == .genuinelyUncertain {
+            text = "genuinely uncertain: " + text
+        }
         let explanation = text.prefix(1).uppercased() + text.dropFirst()
-        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel, explanation: explanation)
+        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel,
+                                explanation: explanation, uncertaintyKind: uncertaintyKind)
     }
 }

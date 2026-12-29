@@ -31,4 +31,75 @@ class ModelAgreementTest {
         assertEquals(ForecastConfidence.sure, dayDetail.level)
         assertTrue(dayDetail.explanation.contains("7 of 8 models call it wet"))
     }
+
+    @Test fun anomalyDetectionDownweightsOutlierAndKeepsCoreConfidence() {
+        val temps = mapOf(
+            WeatherModel.europeAI to 10.0,
+            WeatherModel.europe to 10.2,
+            WeatherModel.canada to 10.4,
+            WeatherModel.us to 10.6,
+            WeatherModel.germany to 10.8,
+            WeatherModel.uk to 18.5,
+        )
+        val anomaly = ModelBlend.detectAnomalies(temps)
+        assertEquals(setOf(WeatherModel.uk), anomaly.outliers)
+        assertEquals(0.8, anomaly.coreSpread, 0.001)
+
+        val blended = assertNotNull(ModelBlend.blend(temps, 6.0))
+        assertTrue(blended < 11.5)
+
+        val h = HourlyForecast(
+            time = now + 7200,
+            temperature = blended,
+            condition = WeatherCondition.overcast,
+            modelLow = 10.0,
+            modelHigh = 18.5,
+            modelCount = 6,
+            modelsWet = 0,
+            modelTemperatures = temps,
+        )
+        val detail = assertNotNull(ModelAgreement.confidence(h, TemperatureUnit.celsius))
+        assertEquals(ModelAgreement.UncertaintyKind.outlier, detail.uncertaintyKind)
+        assertEquals(listOf(WeatherModel.uk), detail.outlierModels)
+        assertEquals(ForecastConfidence.sure, detail.temperatureLevel)
+        assertTrue(detail.explanation.contains("1 outlier model differs"))
+    }
+
+    @Test fun distinguishesNormalSpreadFromGenuinelyUncertainWeather() {
+        val broad = mapOf(
+            WeatherModel.europeAI to 8.0,
+            WeatherModel.europe to 10.0,
+            WeatherModel.canada to 12.0,
+            WeatherModel.us to 14.0,
+            WeatherModel.germany to 16.0,
+            WeatherModel.uk to 18.0,
+        )
+        assertTrue(ModelBlend.detectAnomalies(broad).outliers.isEmpty())
+
+        val uncertain = HourlyForecast(
+            time = now + 14400,
+            temperature = 13.0,
+            condition = WeatherCondition.overcast,
+            modelLow = 8.0,
+            modelHigh = 18.0,
+            modelCount = 6,
+            modelsWet = 3,
+            modelTemperatures = broad,
+        )
+        val uDetail = assertNotNull(ModelAgreement.confidence(uncertain, TemperatureUnit.celsius))
+        assertEquals(ModelAgreement.UncertaintyKind.genuinelyUncertain, uDetail.uncertaintyKind)
+        assertTrue(uDetail.explanation.startsWith("Genuinely uncertain:"))
+
+        val normal = HourlyForecast(
+            time = now + 14400,
+            temperature = 11.5,
+            condition = WeatherCondition.rain,
+            modelLow = 10.0,
+            modelHigh = 13.5,
+            modelCount = 8,
+            modelsWet = 7,
+        )
+        val nDetail = assertNotNull(ModelAgreement.confidence(normal, TemperatureUnit.celsius))
+        assertEquals(ModelAgreement.UncertaintyKind.normalSpread, nDetail.uncertaintyKind)
+    }
 }

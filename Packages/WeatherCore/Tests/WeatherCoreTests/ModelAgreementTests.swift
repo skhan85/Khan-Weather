@@ -80,4 +80,57 @@ final class ModelAgreementTests: XCTestCase {
         XCTAssertEqual(dayDetail.level, .sure)
         XCTAssertTrue(dayDetail.explanation.contains("7 of 8 models call it wet"))
     }
+
+    func testAnomalyDetectionDownweightsOutlierAndKeepsCoreConfidence() throws {
+        let temps: [WeatherModel: Double] = [
+            .europeAI: 10.0,
+            .europe: 10.2,
+            .canada: 10.4,
+            .us: 10.6,
+            .germany: 10.8,
+            .uk: 18.5,
+        ]
+        let anomaly = ModelBlend.detectAnomalies(temps)
+        XCTAssertEqual(anomaly.outliers, [.uk])
+        XCTAssertEqual(anomaly.coreSpread, 0.8, accuracy: 0.001)
+
+        let blended = try XCTUnwrap(ModelBlend.blend(temps, leadHours: 6))
+        XCTAssertLessThan(blended, 11.5)
+
+        var h = hour(2, temp: blended, count: 6, wet: 0)
+        h.modelLow = 10.0
+        h.modelHigh = 18.5
+        h.modelTemperatures = temps
+        let detail = try XCTUnwrap(ModelAgreement.confidence(for: h, unit: .celsius))
+        XCTAssertEqual(detail.uncertaintyKind, .outlier)
+        XCTAssertEqual(detail.outlierModels, [.uk])
+        XCTAssertEqual(detail.temperatureLevel, .sure)
+        XCTAssertTrue(detail.explanation.contains("1 outlier model differs"))
+    }
+
+    func testDistinguishesNormalSpreadFromGenuinelyUncertainWeather() throws {
+        let broad: [WeatherModel: Double] = [
+            .europeAI: 8.0,
+            .europe: 10.0,
+            .canada: 12.0,
+            .us: 14.0,
+            .germany: 16.0,
+            .uk: 18.0,
+        ]
+        XCTAssertTrue(ModelBlend.detectAnomalies(broad).outliers.isEmpty)
+
+        var uncertain = hour(4, temp: 13.0, count: 6, wet: 3)
+        uncertain.modelLow = 8.0
+        uncertain.modelHigh = 18.0
+        uncertain.modelTemperatures = broad
+        let uDetail = try XCTUnwrap(ModelAgreement.confidence(for: uncertain, unit: .celsius))
+        XCTAssertEqual(uDetail.uncertaintyKind, .genuinelyUncertain)
+        XCTAssertTrue(uDetail.explanation.hasPrefix("Genuinely uncertain:"))
+
+        var normal = hour(4, temp: 11.5, count: 8, wet: 7)
+        normal.modelLow = 10.0
+        normal.modelHigh = 13.5
+        let nDetail = try XCTUnwrap(ModelAgreement.confidence(for: normal, unit: .celsius))
+        XCTAssertEqual(nDetail.uncertaintyKind, .normalSpread)
+    }
 }
