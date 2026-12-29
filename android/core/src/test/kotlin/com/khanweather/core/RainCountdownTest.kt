@@ -7,28 +7,28 @@ class RainCountdownTest {
     private val now: Epoch = 1_765_000_000.0
 
     @Test fun nothingWhenDry() {
-        assertNull(RainCountdown.from(null, now))
+        assertNull(RainCountdown.from(null, now = now))
     }
 
     @Test fun rainStartingSoonCountsDown() {
-        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(25)), now))
+        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(25)), now = now))
         assertEquals(RainCountdown.Phase.starting, c.phase)
         assertEquals(now + 25 * 60, c.at)
         assertEquals("Rain starting in", c.title)
-        assertNull(c.subtitle)
+        assertEquals("±5 min (high confidence)", c.subtitle)
         assertTrue(c.startsCountdown)
         assertEquals(now + 40 * 60, c.staleAfter)
     }
 
     @Test fun rainTooFarOffShowsNothing() {
-        assertNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(90)), now))
-        assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(RainCountdown.startWithin)), now))
+        assertNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(90)), now = now))
+        assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(RainCountdown.startWithin)), now = now))
     }
 
     @Test fun drizzleThenRain() {
-        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Heavier(30)), now))
+        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Heavier(30)), now = now))
         assertEquals(RainCountdown.Phase.starting, c.phase)
-        assertEquals("Drizzle now", c.subtitle)
+        assertEquals("Drizzle now · ±5 min (high confidence)", c.subtitle)
     }
 
     @Test fun snowEndingDoesNotStartOne() {
@@ -51,7 +51,7 @@ class RainCountdownTest {
     }
 
     @Test fun rainOnAndOnHasNoTime() {
-        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.mixed, Nowcast.Change.Continuing), now))
+        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.mixed, Nowcast.Change.Continuing), now = now))
         assertEquals(RainCountdown.Phase.ongoing, c.phase)
         assertNull(c.at)
         assertEquals("Rain and snow for at least the next 2 hours", c.title)

@@ -344,7 +344,7 @@ object Notifier {
      */
     fun updateRainCountdown(context: Context, forecast: Forecast, now: Epoch = nowEpoch()) {
         val nm = NotificationManagerCompat.from(context)
-        val countdown = if (Prefs.rainCountdown) RainCountdown.from(forecast.nowcast(now), now) else null
+        val countdown = if (Prefs.rainCountdown) RainCountdown.from(forecast.nowcast(now), now = now) else null
         val showing = runCatching {
             context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == COUNTDOWN_ID }
         }.getOrDefault(false)
