@@ -517,33 +517,3 @@ object MorningBriefing {
         return Message(title, body, dayKey, fireAt)
     }
 }
-
-/** Heads-ups that fire only when most of the blended models agree. */
-object ModelAgreement {
-    fun wetAgrees(hourly: List<HourlyForecast>, now: Epoch = nowEpoch(), hours: Int = 2): Boolean {
-        val window = hourly.filter { it.time + 3600 > now && it.time < now + hours * 3600.0 }
-        val counted = window.mapNotNull { h ->
-            val n = h.modelCount
-            val wet = h.modelsWet
-            if (n != null && n > 0 && wet != null) wet.toDouble() / n else null
-        }
-        val best = counted.maxOrNull() ?: return true
-        return best >= 0.5
-    }
-
-    data class Frost(val agreeing: Int, val total: Int, val time: Epoch)
-
-    fun frost(forecast: Forecast, now: Epoch = nowEpoch(), hours: Int = 16): Frost? {
-        if (forecast.current.temperature <= 0.5) return null
-        val window = forecast.hourly.filter { it.time > now && it.time <= now + hours * 3600.0 }
-        var best: Frost? = null
-        for (h in window) {
-            val n = h.modelCount ?: continue
-            val cold = h.modelsFreezing ?: continue
-            if (n < 3 || cold < kotlin.math.ceil(n * 0.6)) continue
-            val b = best
-            if (b == null || cold.toDouble() / n > b.agreeing.toDouble() / b.total) best = Frost(cold, n, h.time)
-        }
-        return best
-    }
-}

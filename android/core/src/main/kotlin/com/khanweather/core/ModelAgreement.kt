@@ -62,7 +62,9 @@ object ModelAgreement {
     }
 
     fun confidence(hour: HourlyForecast, unit: TemperatureUnit = UnitSettings.current.temperature): ConfidenceDetail? {
-        val spread = if (hour.modelLow != null && hour.modelHigh != null) max(0.0, hour.modelHigh - hour.modelLow) else null
+        val lo = hour.modelLow
+        val hi = hour.modelHigh
+        val spread = if (lo != null && hi != null) max(0.0, hi - lo) else null
         val total = hour.modelCount ?: 0
         val wet = hour.modelsWet
         val hasPrecip = total >= 2 && wet != null
@@ -127,5 +129,33 @@ object ModelAgreement {
         val text = parts.joinToString("; ")
         val explanation = text.replaceFirstChar { it.uppercase() }
         return ConfidenceDetail(level, score, tLevel, pLevel, explanation)
+    }
+
+    // Heads-ups that fire only when most of the blended models agree.
+    fun wetAgrees(hourly: List<HourlyForecast>, now: Epoch = nowEpoch(), hours: Int = 2): Boolean {
+        val window = hourly.filter { it.time + 3600 > now && it.time < now + hours * 3600.0 }
+        val counted = window.mapNotNull { h ->
+            val n = h.modelCount
+            val wet = h.modelsWet
+            if (n != null && n > 0 && wet != null) wet.toDouble() / n else null
+        }
+        val best = counted.maxOrNull() ?: return true
+        return best >= 0.5
+    }
+
+    data class Frost(val agreeing: Int, val total: Int, val time: Epoch)
+
+    fun frost(forecast: Forecast, now: Epoch = nowEpoch(), hours: Int = 16): Frost? {
+        if (forecast.current.temperature <= 0.5) return null
+        val window = forecast.hourly.filter { it.time > now && it.time <= now + hours * 3600.0 }
+        var best: Frost? = null
+        for (h in window) {
+            val n = h.modelCount ?: continue
+            val cold = h.modelsFreezing ?: continue
+            if (n < 3 || cold < kotlin.math.ceil(n * 0.6)) continue
+            val b = best
+            if (b == null || cold.toDouble() / n > b.agreeing.toDouble() / b.total) best = Frost(cold, n, h.time)
+        }
+        return best
     }
 }
