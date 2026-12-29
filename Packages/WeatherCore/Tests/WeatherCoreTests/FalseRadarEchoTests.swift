@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import WeatherCore
 
 /// 26 Nov, 9:40 pm in Milton: radar said "Heavy snow" at 0° while it was raining (Pearson and Hamilton
