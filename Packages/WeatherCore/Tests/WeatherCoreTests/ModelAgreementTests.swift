@@ -100,10 +100,10 @@ final class ModelAgreementTests: XCTestCase {
         var h = hour(2, temp: blended, count: 6, wet: 0)
         h.modelLow = 10.0
         h.modelHigh = 18.5
-        h.modelTemperatures = temps
+        h.modelTemperatures = Dictionary(uniqueKeysWithValues: temps.map { ($0.key.rawValue, $0.value) })
         let detail = try XCTUnwrap(ModelAgreement.confidence(for: h, unit: .celsius))
         XCTAssertEqual(detail.uncertaintyKind, .outlier)
-        XCTAssertEqual(detail.outlierModels, [.uk])
+        XCTAssertEqual(detail.outlierModels, [WeatherModel.uk.rawValue])
         XCTAssertEqual(detail.temperatureLevel, .sure)
         XCTAssertTrue(detail.explanation.contains("1 outlier model differs"))
     }
@@ -122,7 +122,7 @@ final class ModelAgreementTests: XCTestCase {
         var uncertain = hour(4, temp: 13.0, count: 6, wet: 3)
         uncertain.modelLow = 8.0
         uncertain.modelHigh = 18.0
-        uncertain.modelTemperatures = broad
+        uncertain.modelTemperatures = Dictionary(uniqueKeysWithValues: broad.map { ($0.key.rawValue, $0.value) })
         let uDetail = try XCTUnwrap(ModelAgreement.confidence(for: uncertain, unit: .celsius))
         XCTAssertEqual(uDetail.uncertaintyKind, .genuinelyUncertain)
         XCTAssertTrue(uDetail.explanation.hasPrefix("Genuinely uncertain:"))

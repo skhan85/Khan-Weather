@@ -56,11 +56,11 @@ class ModelAgreementTest {
             modelHigh = 18.5,
             modelCount = 6,
             modelsWet = 0,
-            modelTemperatures = temps,
+            modelTemperatures = temps.mapKeys { it.key.raw },
         )
         val detail = assertNotNull(ModelAgreement.confidence(h, TemperatureUnit.celsius))
         assertEquals(ModelAgreement.UncertaintyKind.outlier, detail.uncertaintyKind)
-        assertEquals(listOf(WeatherModel.uk), detail.outlierModels)
+        assertEquals(listOf(WeatherModel.uk.raw), detail.outlierModels)
         assertEquals(ForecastConfidence.sure, detail.temperatureLevel)
         assertTrue(detail.explanation.contains("1 outlier model differs"))
     }
@@ -84,7 +84,7 @@ class ModelAgreementTest {
             modelHigh = 18.0,
             modelCount = 6,
             modelsWet = 3,
-            modelTemperatures = broad,
+            modelTemperatures = broad.mapKeys { it.key.raw },
         )
         val uDetail = assertNotNull(ModelAgreement.confidence(uncertain, TemperatureUnit.celsius))
         assertEquals(ModelAgreement.UncertaintyKind.genuinelyUncertain, uDetail.uncertaintyKind)

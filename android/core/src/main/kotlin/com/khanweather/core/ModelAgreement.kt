@@ -26,7 +26,7 @@ object ModelAgreement {
         val precipitationLevel: ForecastConfidence,
         val explanation: String,
         val uncertaintyKind: UncertaintyKind = UncertaintyKind.low,
-        val outlierModels: List<WeatherModel> = emptyList(),
+        val outlierModels: List<String> = emptyList(),
     )
 
     private fun tempConfidence(spread: Double): Pair<ForecastConfidence, Int> {
@@ -77,7 +77,7 @@ object ModelAgreement {
         val lo = hour.modelLow
         val hi = hour.modelHigh
         val rawSpread = if (lo != null && hi != null) max(0.0, hi - lo) else null
-        val outliers = anomaly?.outliers?.sortedBy { it.name } ?: emptyList()
+        val outliers = anomaly?.outliers?.sorted() ?: emptyList()
         val spread = anomaly?.coreSpread ?: rawSpread
         val total = hour.modelCount ?: 0
         val wet = hour.modelsWet

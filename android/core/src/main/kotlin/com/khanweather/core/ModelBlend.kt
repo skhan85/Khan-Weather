@@ -337,8 +337,8 @@ object ModelBlend {
      */
     private const val outlierPenalty = 0.1
 
-    data class AnomalyResult(
-        val outliers: Set<WeatherModel>,
+    data class AnomalyResult<K>(
+        val outliers: Set<K>,
         val median: Double,
         val coreSpread: Double,
     )
@@ -353,7 +353,7 @@ object ModelBlend {
      * Detects per-model temperature anomalies using median + MAD when at least 4 models are present
      * and at least 3 core models remain outside the outlier set.
      */
-    fun detectAnomalies(values: Map<WeatherModel, Double>): AnomalyResult {
+    fun <K> detectAnomalies(values: Map<K, Double>): AnomalyResult<K> {
         if (values.isEmpty()) return AnomalyResult(emptySet(), 0.0, 0.0)
         val sorted = values.values.sorted()
         val median = sortedMedian(sorted)

@@ -385,11 +385,11 @@ public enum ModelBlend {
     /// Weight multiplier applied to a model flagged as a statistical outlier when >= 4 models are present.
     static let outlierPenalty: Double = 0.1
 
-    public struct AnomalyResult: Equatable, Sendable {
-        public var outliers: Set<WeatherModel>
+    public struct AnomalyResult<K: Hashable & Sendable>: Equatable, Sendable {
+        public var outliers: Set<K>
         public var median: Double
         public var coreSpread: Double
-        public init(outliers: Set<WeatherModel>, median: Double, coreSpread: Double) {
+        public init(outliers: Set<K>, median: Double, coreSpread: Double) {
             self.outliers = outliers
             self.median = median
             self.coreSpread = coreSpread
@@ -404,7 +404,7 @@ public enum ModelBlend {
 
     /// Detects per-model temperature anomalies using median + MAD when at least 4 models are present
     /// and at least 3 core models remain outside the outlier set.
-    public static func detectAnomalies(_ values: [WeatherModel: Double]) -> AnomalyResult {
+    public static func detectAnomalies<K: Hashable>(_ values: [K: Double]) -> AnomalyResult<K> {
         guard !values.isEmpty else { return AnomalyResult(outliers: [], median: 0, coreSpread: 0) }
         let sorted = values.values.sorted()
         let median = sortedMedian(sorted)

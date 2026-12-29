@@ -61,14 +61,14 @@ public enum ModelAgreement {
         /// Human-readable summary of model agreement for temperature and precipitation.
         public var explanation: String
         public var uncertaintyKind: UncertaintyKind
-        public var outlierModels: [WeatherModel]
+        public var outlierModels: [String]
 
         public init(level: ForecastConfidence, score: Int,
                     temperatureLevel: ForecastConfidence,
                     precipitationLevel: ForecastConfidence,
                     explanation: String,
                     uncertaintyKind: UncertaintyKind = .low,
-                    outlierModels: [WeatherModel] = []) {
+                    outlierModels: [String] = []) {
             self.level = level
             self.score = score
             self.temperatureLevel = temperatureLevel
@@ -123,7 +123,7 @@ public enum ModelAgreement {
     /// Confidence and model-agreement explanation for a single hour.
     public static func confidence(for hour: HourlyForecast,
                                   unit: TemperatureUnit = UnitSettings.current.temperature) -> ConfidenceDetail? {
-        let anomaly: ModelBlend.AnomalyResult? = {
+        let anomaly: ModelBlend.AnomalyResult<String>? = {
             if let temps = hour.modelTemperatures, temps.count >= 4 {
                 return ModelBlend.detectAnomalies(temps)
             }
@@ -133,7 +133,7 @@ public enum ModelAgreement {
             if let lo = hour.modelLow, let hi = hour.modelHigh { return max(0, hi - lo) }
             return nil
         }()
-        let outliers = anomaly.map { Array($0.outliers).sorted { $0.rawValue < $1.rawValue } } ?? []
+        let outliers = anomaly.map { Array($0.outliers).sorted() } ?? []
         let spread: Double? = anomaly != nil ? anomaly!.coreSpread : rawSpread
         let hasPrecip = (hour.modelCount ?? 0) >= 2 && hour.modelsWet != nil
         guard spread != nil || hasPrecip else { return nil }
