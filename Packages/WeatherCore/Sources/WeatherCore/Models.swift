@@ -756,7 +756,7 @@ public protocol ForecastProvider: Sendable {
 }
 
 /// Rain, snow, or either, so a "40%" can say what it's a chance of.
-public enum ForecastConfidence: String, Sendable {
+public enum ForecastConfidence: String, Codable, Sendable {
     case sure, fair, unsure
 
     public var label: String {
