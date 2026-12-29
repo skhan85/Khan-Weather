@@ -103,7 +103,7 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
 
     /// Summary of weather hazards along the route's waypoints.
     public func routeHazardSummary() -> String? {
-        let hazardous = waypoints.filter { TravelFormat.hazardRank($0.hazard_level) > 0 }
+        let hazardous = waypoints.filter { TravelFormatting.hazardRank($0.hazard_level) > 0 }
         guard !hazardous.isEmpty else { return nil }
         let tags = Array(Set(hazardous.flatMap(\.hazard_tags))).sorted()
         let places = hazardous.prefix(3).map(\.name).joined(separator: ", ")
@@ -114,10 +114,10 @@ public struct TravelWeatherReport: Codable, Equatable, Sendable {
     /// Compares alternative departure times against leaving now, noting arrival-time deltas and hazard changes.
     public func departureComparisons() -> [(offsetHours: Int, arrivalDeltaMinutes: Int, summary: String)] {
         let baseDuration = summary.duration_s
-        let baseRank = TravelFormat.hazardRank(summary.worst_hazard_level)
+        let baseRank = TravelFormatting.hazardRank(summary.worst_hazard_level)
         return depart_options.filter { $0.offset_hours != 0 }.map { opt in
             let deltaMin = Int(((Double(opt.duration_s - baseDuration)) / 60.0).rounded())
-            let rank = TravelFormat.hazardRank(opt.hazard_level)
+            let rank = TravelFormatting.hazardRank(opt.hazard_level)
             var parts: [String] = []
             if deltaMin <= -2 { parts.append("\(-deltaMin)m faster") }
             else if deltaMin >= 2 { parts.append("+\(deltaMin)m slower") }
