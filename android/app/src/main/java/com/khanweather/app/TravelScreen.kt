@@ -456,26 +456,38 @@ fun TravelScreen(
             val activeHeadline = activeAlt?.headline ?: s.headline
             val activePoly = activeAlt?.polyline?.takeIf { it.size >= 2 } ?: r.polyline
             val activeWps = activeAlt?.waypoints?.takeIf { it.isNotEmpty() } ?: r.waypoints
+            val hazardSummary = r.routeHazardSummary()
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
                     shape = RoundedCornerShape(16.dp),
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(TravelFormatting.durationText(activeDur), style = style(26.sp, FontWeight.Bold))
-                            TravelFormatting.delayText(activeDelay)?.let { delay ->
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFFFF9800))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) {
-                                    Text(delay, style = style(11.sp, FontWeight.SemiBold, Color.Black))
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(TravelFormatting.durationText(activeDur), style = style(26.sp, FontWeight.Bold))
+                                    Text(formatDist(activeDist), style = style(14.sp, FontWeight.Medium, White82))
+                                }
+                                TravelFormatting.delayText(activeDelay)?.let { delay ->
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFFFF9800))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(delay, style = style(11.sp, FontWeight.SemiBold, Color.Black))
+                                    }
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            Text(formatDist(activeDist), style = style(14.sp, color = White82))
+                            if (refreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = White82,
+                                )
+                            }
                             val activeId = effectiveOrigin?.let { o ->
                                 destPlace?.let { d -> SavedTravelRoute.makeId(o.second.latitude, o.second.longitude, d.coordinate.latitude, d.coordinate.longitude) }
                             }
@@ -488,13 +500,13 @@ fun TravelScreen(
                                         savedRoutes = next
                                         persistSavedRoutes(next)
                                     },
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
                                 ) {
                                     Icon(
                                         if (pinned) Icons.Filled.Star else Icons.Filled.StarBorder,
                                         "Pin route",
                                         tint = if (pinned) Color(0xFFFFD54F) else White82,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(17.dp),
                                     )
                                 }
                             }
@@ -510,13 +522,13 @@ fun TravelScreen(
                                             }
                                             runCatching { context.startActivity(Intent.createChooser(sendIntent, "Share Trip Weather")) }
                                         },
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
                                     ) {
                                         Icon(
                                             Icons.Filled.Share,
                                             "Share",
                                             tint = White82,
-                                            modifier = Modifier.size(17.dp),
+                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                     IconButton(
@@ -531,27 +543,41 @@ fun TravelScreen(
                                             )
                                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                                         },
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)),
                                     ) {
                                         Icon(
                                             Icons.Filled.Navigation,
                                             "Navigate",
                                             tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(17.dp),
                                         )
                                     }
                                 }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(hazardColor(activeHazard)))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(hazardColor(activeHazard))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(activeHazard.replaceFirstChar { it.uppercase() }, style = style(11.sp, FontWeight.Bold, Color.Black))
+                            }
                             Text(activeHeadline, style = style(14.sp, FontWeight.Medium), modifier = Modifier.weight(1f))
-                            if (refreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = White82,
-                                )
+                        }
+                        if (hazardSummary != null) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(hazardColor(activeHazard).copy(alpha = 0.16f))
+                                    .border(1.dp, hazardColor(activeHazard).copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(hazardSummary, style = style(12.sp, FontWeight.Medium))
                             }
                         }
                         r.provider?.let {
@@ -594,6 +620,7 @@ fun TravelScreen(
 
             if (r.depart_options.isNotEmpty()) {
                 item {
+                    val comparisons = r.departureComparisons().associateBy { it.offsetHours }
                     val nowOpt = r.depart_options.firstOrNull { it.offset_hours == 0 }
                     val bestOpt = r.depart_options.minWithOrNull(
                         compareBy<TravelWeatherReport.DepartOption>(
@@ -604,46 +631,82 @@ fun TravelScreen(
                     )
                     val showBest = bestOpt != null && nowOpt != null && bestOpt.offset_hours > 0 &&
                         TravelFormatting.hazardRank(bestOpt.hazard_level) < TravelFormatting.hazardRank(nowOpt.hazard_level)
+                    val bestSummary = if (showBest && bestOpt != null) {
+                        comparisons[bestOpt.offset_hours]?.summary
+                    } else {
+                        r.departureComparisons().firstOrNull { it.arrivalDeltaMinutes <= -3 }?.summary
+                    }
 
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
-                        r.depart_options.forEach { opt ->
-                            val selected = customDepartEpoch == null && opt.offset_hours == selectedOffsetHours
-                            val isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
-                            Column(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = if (selected) 0.25f else 0.12f))
-                                    .then(
-                                        if (selected) Modifier.border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                        else Modifier
-                                    )
-                                    .clickable {
-                                        customDepartEpoch = null
-                                        selectedOffsetHours = opt.offset_hours
-                                        loadRoute()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Departure Timing", style = style(14.sp, FontWeight.SemiBold))
+                                Spacer(Modifier.weight(1f))
+                                Text("Compare leaving later", style = style(11.sp, color = White82))
+                            }
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(hazardColor(opt.hazard_level)))
-                                    Text(if (opt.offset_hours == 0) "Now" else "+${opt.offset_hours}h", style = style(12.sp, FontWeight.Bold))
-                                    if (isBest) {
-                                        Box(
-                                            Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xFF4CAF50))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                                        ) {
-                                            Text("Best", style = style(9.sp, FontWeight.Bold, Color.Black))
+                                r.depart_options.forEach { opt ->
+                                    val selected = customDepartEpoch == null && opt.offset_hours == selectedOffsetHours
+                                    val isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
+                                    val deltaMin = comparisons[opt.offset_hours]?.arrivalDeltaMinutes
+                                    Column(
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = if (selected) 0.22f else 0.08f))
+                                            .border(
+                                                1.dp,
+                                                Color.White.copy(alpha = if (selected) 0.72f else 0.12f),
+                                                RoundedCornerShape(12.dp),
+                                            )
+                                            .clickable {
+                                                customDepartEpoch = null
+                                                selectedOffsetHours = opt.offset_hours
+                                                loadRoute()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Box(Modifier.size(8.dp).clip(CircleShape).background(hazardColor(opt.hazard_level)))
+                                            Text(if (opt.offset_hours == 0) "Now" else "+${opt.offset_hours}h", style = style(12.sp, FontWeight.Bold))
+                                            if (isBest) {
+                                                Box(
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(Color(0xFF4CAF50))
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                ) {
+                                                    Text("Best", style = style(9.sp, FontWeight.Bold, Color.Black))
+                                                }
+                                            }
+                                        }
+                                        Text(TravelFormatting.durationText(opt.duration_s), style = style(14.sp, FontWeight.SemiBold))
+                                        if (deltaMin != null && opt.offset_hours != 0) {
+                                            val deltaText = when {
+                                                deltaMin <= -2 -> "${-deltaMin}m faster"
+                                                deltaMin >= 2 -> "+${deltaMin}m slower"
+                                                else -> "Same time"
+                                            }
+                                            val deltaColor = when {
+                                                deltaMin <= -2 -> Color(0xFF81C784)
+                                                deltaMin >= 2 -> Color(0xFFFFB74D)
+                                                else -> White82
+                                            }
+                                            Text(deltaText, style = style(11.sp, FontWeight.Medium, deltaColor))
+                                        } else {
+                                            Text(opt.hazard_tags.firstOrNull() ?: "Clear", style = style(11.sp, color = White82))
                                         }
                                     }
                                 }
-                                Text(TravelFormatting.durationText(opt.duration_s), style = style(14.sp, FontWeight.SemiBold))
-                                Text(opt.hazard_tags.firstOrNull() ?: "Clear", style = style(11.sp, color = White82))
+                            }
+                            if (bestSummary != null) {
+                                Text(bestSummary, style = style(12.sp, color = White82))
                             }
                         }
                     }

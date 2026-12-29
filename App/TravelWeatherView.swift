@@ -136,7 +136,7 @@ struct TravelWeatherView: View {
                         alternativesStrip(alts)
                     }
                     if !report.depart_options.isEmpty {
-                        departOptionsStrip(report.depart_options)
+                        departOptionsStrip(report)
                     }
                     routeMapCard(report)
                     previewScrubberCard(report)
@@ -574,20 +574,28 @@ struct TravelWeatherView: View {
         let distKm = alt?.distance_km ?? r.summary.distance_km
         let worstLvl = alt?.worst_hazard_level ?? r.summary.worst_hazard_level
         let headline = alt?.headline ?? r.summary.headline
+        let hazardSummary = r.routeHazardSummary()
         let currentRouteId = activeRouteId()
         let isPinned = currentRouteId.flatMap { id in savedRoutes.first(where: { $0.id == id })?.pinned } ?? false
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(TravelFormatting.durationText(durS))
-                    .font(.title.bold())
-                    .foregroundStyle(.white)
-                if let delay = TravelFormatting.delayText(delayS) {
-                    Text(delay)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.orange, in: Capsule())
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(TravelFormatting.durationText(durS))
+                            .font(.title.bold())
+                            .foregroundStyle(.white)
+                        Text(distanceString(distKm))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    if let delay = TravelFormatting.delayText(delayS) {
+                        Text(delay)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange, in: Capsule())
+                    }
                 }
                 Spacer()
                 if refreshing {
@@ -595,65 +603,86 @@ struct TravelWeatherView: View {
                         .controlSize(.mini)
                         .tint(.white.opacity(0.8))
                 }
-                Text(distanceString(distKm))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                if let id = currentRouteId {
-                    Button {
-                        togglePin(id)
-                    } label: {
-                        Image(systemName: isPinned ? "star.fill" : "star")
-                            .font(.subheadline)
-                            .foregroundStyle(isPinned ? .yellow : .white.opacity(0.8))
-                            .frame(width: 28, height: 28)
+                HStack(spacing: 6) {
+                    if let id = currentRouteId {
+                        Button {
+                            togglePin(id)
+                        } label: {
+                            Image(systemName: isPinned ? "star.fill" : "star")
+                                .font(.subheadline)
+                                .foregroundStyle(isPinned ? .yellow : .white.opacity(0.88))
+                                .frame(width: 32, height: 32)
+                                .background(.white.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                }
-                if let o = effectiveOrigin, let d = destPlace {
-                    ShareLink(item: shareSummaryText(origin: o.name, dest: d.name, report: r)) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
+                    if let o = effectiveOrigin, let d = destPlace {
+                        ShareLink(item: shareSummaryText(origin: o.name, dest: d.name, report: r)) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .frame(width: 32, height: 32)
+                                .background(.white.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
 
-                    Menu {
-                        Button {
-                            let u = "https://maps.apple.com/?saddr=\(o.coord.latitude),\(o.coord.longitude)&daddr=\(d.coordinate.latitude),\(d.coordinate.longitude)&dirflg=d"
-                            if let url = URL(string: u) { openURL(url) }
+                        Menu {
+                            Button {
+                                let u = "https://maps.apple.com/?saddr=\(o.coord.latitude),\(o.coord.longitude)&daddr=\(d.coordinate.latitude),\(d.coordinate.longitude)&dirflg=d"
+                                if let url = URL(string: u) { openURL(url) }
+                            } label: {
+                                Label("Open in Apple Maps", systemImage: "map.fill")
+                            }
+                            Button {
+                                let u = "https://www.google.com/maps/dir/?api=1&origin=\(o.coord.latitude),\(o.coord.longitude)&destination=\(d.coordinate.latitude),\(d.coordinate.longitude)&travelmode=driving"
+                                if let url = URL(string: u) { openURL(url) }
+                            } label: {
+                                Label("Open in Google Maps", systemImage: "location.north.line.fill")
+                            }
                         } label: {
-                            Label("Open in Apple Maps", systemImage: "map.fill")
+                            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(.white.opacity(0.18), in: Circle())
                         }
-                        Button {
-                            let u = "https://www.google.com/maps/dir/?api=1&origin=\(o.coord.latitude),\(o.coord.longitude)&destination=\(d.coordinate.latitude),\(d.coordinate.longitude)&travelmode=driving"
-                            if let url = URL(string: u) { openURL(url) }
-                        } label: {
-                            Label("Open in Google Maps", systemImage: "location.north.line.fill")
-                        }
-                    } label: {
-                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
             HStack(spacing: 8) {
-                Circle()
-                    .fill(hazardColor(worstLvl))
-                    .frame(width: 10, height: 10)
+                Text(worstLvl.capitalized)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(hazardColor(worstLvl), in: Capsule())
                 Text(headline)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
             }
 
+            if let hazardSummary {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(hazardColor(worstLvl))
+                    Text(hazardSummary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(hazardColor(worstLvl).opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(hazardColor(worstLvl).opacity(0.35), lineWidth: 1))
+            }
+
             if let provider = r.provider {
                 Text("Routing: \(provider) · Incidents: \(r.incidents_source ?? "HERE") · Towns: GeoNames")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.white.opacity(0.6))
             }
         }
         .padding(14)
@@ -661,7 +690,9 @@ struct TravelWeatherView: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
-    private func departOptionsStrip(_ options: [TravelWeatherReport.DepartOption]) -> some View {
+    private func departOptionsStrip(_ r: TravelWeatherReport) -> some View {
+        let options = r.depart_options
+        let comparisons = Dictionary(uniqueKeysWithValues: r.departureComparisons().map { ($0.offsetHours, $0) })
         let nowOpt = options.first(where: { $0.offset_hours == 0 })
         let bestOpt = options.min(by: {
             let r0 = TravelFormatting.hazardRank($0.hazard_level)
@@ -672,57 +703,92 @@ struct TravelWeatherView: View {
         })
         let showBest = bestOpt != nil && nowOpt != nil && bestOpt!.offset_hours > 0 &&
             TravelFormatting.hazardRank(bestOpt!.hazard_level) < TravelFormatting.hazardRank(nowOpt!.hazard_level)
+        let bestSummary: String? = {
+            if let bestOpt, showBest, let c = comparisons[bestOpt.offset_hours] { return c.summary }
+            return r.departureComparisons().first(where: { $0.arrivalDeltaMinutes <= -3 })?.summary
+        }()
 
-        return HStack(spacing: 8) {
-            ForEach(options) { opt in
-                let isSelected = customDepartDate == nil && opt.offset_hours == selectedOffsetHours
-                let isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
-                Button {
-                    customDepartDate = nil
-                    selectedOffsetHours = opt.offset_hours
-                    Task { await loadRoute() }
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(hazardColor(opt.hazard_level))
-                                .frame(width: 8, height: 8)
-                            Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
-                                .font(.caption.weight(.bold))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Departure Timing", systemImage: "clock.arrow.2.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("Compare leaving later")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+
+            HStack(spacing: 8) {
+                ForEach(options) { opt in
+                    let isSelected = customDepartDate == nil && opt.offset_hours == selectedOffsetHours
+                    let isBest = showBest && opt.offset_hours == bestOpt?.offset_hours
+                    let deltaMin = comparisons[opt.offset_hours]?.arrivalDeltaMinutes
+                    Button {
+                        customDepartDate = nil
+                        selectedOffsetHours = opt.offset_hours
+                        Task { await loadRoute() }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(hazardColor(opt.hazard_level))
+                                    .frame(width: 8, height: 8)
+                                Text(opt.offset_hours == 0 ? "Now" : "+\(opt.offset_hours)h")
+                                    .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                                if isBest {
+                                    Text("Best")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.green, in: Capsule())
+                                }
+                            }
+                            Text(TravelFormatting.durationText(opt.duration_s))
+                                .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
-                            if isBest {
-                                Text("Best")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.green, in: Capsule())
+                            if let deltaMin, opt.offset_hours != 0 {
+                                let deltaText = deltaMin <= -2 ? "\(-deltaMin)m faster" : (deltaMin >= 2 ? "+\(deltaMin)m slower" : "Same time")
+                                let deltaColor: Color = deltaMin <= -2 ? .green : (deltaMin >= 2 ? .orange : .white.opacity(0.65))
+                                Text(deltaText)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(deltaColor)
+                                    .lineLimit(1)
+                            } else {
+                                Text(opt.hazard_tags.first ?? "Clear")
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .opacity(0.75)
                             }
                         }
-                        Text(TravelFormatting.durationText(opt.duration_s))
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(opt.hazard_tags.first ?? "Clear")
-                            .font(.caption2)
-                            .lineLimit(1)
-                            .opacity(0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
+                        .background(
+                            Color.white.opacity(isSelected ? 0.2 : 0.08),
+                            in: RoundedRectangle(cornerRadius: 12)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(isSelected ? .white.opacity(0.75) : .white.opacity(0.12), lineWidth: 1)
+                        )
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .background(
-                        Color.black.opacity(isSelected ? 0.36 : 0.22),
-                        in: RoundedRectangle(cornerRadius: 12)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(isSelected ? .white.opacity(0.75) : .white.opacity(0.14), lineWidth: 1)
-                    )
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+            }
+
+            if let bestSummary {
+                Text(bestSummary)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
             }
         }
+        .padding(14)
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private func routeMapCard(_ r: TravelWeatherReport) -> some View {
