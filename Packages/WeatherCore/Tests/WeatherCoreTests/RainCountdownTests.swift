@@ -13,7 +13,7 @@ final class RainCountdownTests: XCTestCase {
         XCTAssertEqual(c.phase, .starting)
         XCTAssertEqual(c.at, now.addingTimeInterval(25 * 60))
         XCTAssertEqual(c.title, "Rain starting in")
-        XCTAssertNil(c.subtitle)
+        XCTAssertEqual(c.subtitle, "±5 min (high confidence)")
         XCTAssertTrue(c.startsCountdown)
         XCTAssertEqual(c.staleAfter, now.addingTimeInterval(40 * 60))
     }
@@ -26,7 +26,7 @@ final class RainCountdownTests: XCTestCase {
     func testDrizzleThenRain() throws {
         let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .rain, change: .heavier(minutes: 30)), now: now))
         XCTAssertEqual(c.phase, .starting)
-        XCTAssertEqual(c.subtitle, "Drizzle now")
+        XCTAssertEqual(c.subtitle, "Drizzle now · ±5 min (high confidence)")
         XCTAssertEqual(c.symbol, "cloud.drizzle.fill")
     }
 
