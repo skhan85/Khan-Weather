@@ -35,4 +35,134 @@ public enum ModelAgreement {
         }
         return best
     }
+
+    public struct ConfidenceDetail: Equatable, Codable, Sendable {
+        public var level: ForecastConfidence
+        /// 0...100 confidence score.
+        public var score: Int
+        public var temperatureLevel: ForecastConfidence
+        public var precipitationLevel: ForecastConfidence
+        /// Human-readable summary of model agreement for temperature and precipitation.
+        public var explanation: String
+
+        public init(level: ForecastConfidence, score: Int,
+                    temperatureLevel: ForecastConfidence,
+                    precipitationLevel: ForecastConfidence,
+                    explanation: String) {
+            self.level = level
+            self.score = score
+            self.temperatureLevel = temperatureLevel
+            self.precipitationLevel = precipitationLevel
+            self.explanation = explanation
+        }
+    }
+
+    private static func tempConfidence(_ spread: Double) -> (ForecastConfidence, Int) {
+        if spread <= 2.5 {
+            let s = max(75, min(98, Int((98 - spread * 8).rounded())))
+            return (.sure, s)
+        }
+        if spread <= 4.5 {
+            let s = max(50, min(74, Int((74 - (spread - 2.5) * 12).rounded())))
+            return (.fair, s)
+        }
+        let s = max(20, min(49, Int((49 - (spread - 4.5) * 6).rounded())))
+        return (.unsure, s)
+    }
+
+    private static func precipConfidence(wet: Int, total: Int) -> (ForecastConfidence, Int, String) {
+        let consensus = max(wet, total - wet)
+        let ratio = Double(consensus) / Double(total)
+        let wetMajority = wet > total - wet
+        let call = wet == 0 ? "dry" : (wet == total ? "rain/snow" : (wetMajority ? "wet" : "dry"))
+        let desc: String
+        if wet == 0 {
+            desc = "all \(total) models dry"
+        } else if wet == total {
+            desc = "all \(total) models wet"
+        } else if ratio >= 0.75 {
+            desc = "\(consensus) of \(total) models call it \(call)"
+        } else {
+            desc = "models split on rain (\(wet) of \(total) wet)"
+        }
+        if ratio >= 0.75 { return (.sure, Int((ratio * 95).rounded()), desc) }
+        if ratio >= 0.6 { return (.fair, Int((ratio * 85).rounded()), desc) }
+        return (.unsure, max(25, Int((ratio * 80).rounded())), desc)
+    }
+
+    private static func worseLevel(_ a: ForecastConfidence, _ b: ForecastConfidence) -> ForecastConfidence {
+        switch (a, b) {
+        case (.unsure, _), (_, .unsure): return .unsure
+        case (.fair, _), (_, .fair): return .fair
+        default: return .sure
+        }
+    }
+
+    /// Confidence and model-agreement explanation for a single hour.
+    public static func confidence(for hour: HourlyForecast,
+                                  unit: TemperatureUnit = UnitSettings.current.temperature) -> ConfidenceDetail? {
+        let spread: Double? = {
+            if let lo = hour.modelLow, let hi = hour.modelHigh { return max(0, hi - lo) }
+            return nil
+        }()
+        let hasPrecip = (hour.modelCount ?? 0) >= 2 && hour.modelsWet != nil
+        guard spread != nil || hasPrecip else { return nil }
+
+        var parts: [String] = []
+        var tLevel: ForecastConfidence = .sure
+        var tScore = 85
+        if let spread {
+            (tLevel, tScore) = tempConfidence(spread)
+            let shownSpread = unit == .fahrenheit ? spread * 1.8 : spread
+            let unitSym = unit == .fahrenheit ? "°F" : "°C"
+            parts.append(String(format: "temps within %.1f%@", shownSpread, unitSym))
+        }
+
+        var pLevel: ForecastConfidence = .sure
+        var pScore = 85
+        if hasPrecip, let total = hour.modelCount, let wet = hour.modelsWet {
+            let (lvl, sc, desc) = precipConfidence(wet: wet, total: total)
+            pLevel = lvl
+            pScore = sc
+            parts.append(desc)
+        }
+
+        let level = worseLevel(tLevel, pLevel)
+        let score = (spread != nil && hasPrecip) ? (tScore + pScore) / 2 : (spread != nil ? tScore : pScore)
+        let text = parts.joined(separator: "; ")
+        let explanation = text.isEmpty ? level.label : text.prefix(1).uppercased() + text.dropFirst()
+        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel, explanation: explanation)
+    }
+
+    /// Confidence and model-agreement explanation for a day, combining daily temperature spread
+    /// with hourly precipitation model agreement.
+    public static func confidence(for day: DailyForecast, hours: [HourlyForecast] = [],
+                                  unit: TemperatureUnit = UnitSettings.current.temperature) -> ConfidenceDetail? {
+        guard let spread = day.modelSpread else { return nil }
+        let (tLevel, tScore) = tempConfidence(spread)
+        let shownSpread = unit == .fahrenheit ? spread * 1.8 : spread
+        let unitSym = unit == .fahrenheit ? "°F" : "°C"
+        var parts = [String(format: "temps within %.1f%@", shownSpread, unitSym)]
+
+        var pLevel: ForecastConfidence = .sure
+        var pScore = tScore
+        let wetHours = hours.filter { ($0.modelCount ?? 0) >= 2 && $0.modelsWet != nil }
+        if !wetHours.isEmpty {
+            let worst = wetHours.min { a, b in
+                let ra = Double(max(a.modelsWet!, a.modelCount! - a.modelsWet!)) / Double(a.modelCount!)
+                let rb = Double(max(b.modelsWet!, b.modelCount! - b.modelsWet!)) / Double(b.modelCount!)
+                return ra < rb
+            }!
+            let (lvl, sc, desc) = precipConfidence(wet: worst.modelsWet!, total: worst.modelCount!)
+            pLevel = lvl
+            pScore = sc
+            parts.append(desc)
+        }
+
+        let level = worseLevel(tLevel, pLevel)
+        let score = wetHours.isEmpty ? tScore : (tScore + pScore) / 2
+        let text = parts.joined(separator: "; ")
+        let explanation = text.prefix(1).uppercased() + text.dropFirst()
+        return ConfidenceDetail(level: level, score: score, temperatureLevel: tLevel, precipitationLevel: pLevel, explanation: explanation)
+    }
 }

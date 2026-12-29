@@ -129,16 +129,24 @@ public enum RadarMotion {
     /// How far the rain moved from `old` to `new`, in pixels per minute; zero when there's too
     /// little rain near the spot to tell, or when no shift lines the frames up better than none.
     static func motion(old: Grid, new: Grid, x cx: Double, y cy: Double, minutes: Double, km: Double) -> (dx: Double, dy: Double) {
-        guard minutes > 0, km > 0 else { return (0, 0) }
+        let q = motionWithQuality(old: old, new: new, x: cx, y: cy, minutes: minutes, km: km)
+        return (q.dx, q.dy)
+    }
+
+    /// Storm motion vector plus a 0...1 track quality score measuring how clearly the best
+    /// shift beats zero-motion and how well-defined the echo is.
+    static func motionWithQuality(old: Grid, new: Grid, x cx: Double, y cy: Double,
+                                  minutes: Double, km: Double) -> (dx: Double, dy: Double, quality: Double) {
+        guard minutes > 0, km > 0 else { return (0, 0, 0) }
         let reach = Int((maxSpeedKmh * minutes / 60 / km).rounded(.up))
         let x0 = max(Int(cx) - window, reach), x1 = min(Int(cx) + window, new.width - reach - 1)
         let y0 = max(Int(cy) - window, reach), y1 = min(Int(cy) + window, new.height - reach - 1)
-        guard x1 > x0, y1 > y0 else { return (0, 0) }
+        guard x1 > x0, y1 > y0 else { return (0, 0, 0) }
         let a = new.rain.map { Float(log1p(Double($0))) }
         let b = old.rain.map { Float(log1p(Double($0))) }
         var echo = 0
         for y in y0..<y1 { for x in x0..<x1 where a[new.index(x, y)] > 0 { echo += 1 } }
-        guard echo >= minEchoPixels else { return (0, 0) }
+        guard echo >= minEchoPixels else { return (0, 0, 0) }
         var best = Double.infinity, bx = 0, by = 0
         var zero: Double?
         for dy in -reach...reach {
@@ -157,9 +165,19 @@ public enum RadarMotion {
                 if c < best { best = c; bx = dx; by = dy }
             }
         }
-        guard best.isFinite else { return (0, 0) }
-        if let zero, best > zero * 0.98 { return (0, 0) }
-        return (Double(bx) / minutes, Double(by) / minutes)
+        guard best.isFinite else { return (0, 0, 0) }
+        if let zero, best > zero * 0.98 { return (0, 0, 0) }
+        let gain = (zero != nil && zero! > 0) ? max(0.0, min(1.0, (zero! - best) / zero!)) : 0.2
+        let coverage = min(1.0, Double(echo) / Double(minEchoPixels * 4))
+        let quality = min(1.0, gain * 0.7 + coverage * 0.3)
+        return (Double(bx) / minutes, Double(by) / minutes, quality)
+    }
+
+    /// Estimated arrival/ending uncertainty in minutes from track quality and lead time.
+    public static func arrivalWindowMinutes(quality: Double, leadMinutes: Int) -> Int {
+        if quality >= 0.35 && leadMinutes <= 45 { return 5 }
+        if quality >= 0.15 && leadMinutes <= 60 { return 10 }
+        return 15
     }
 
     /// The 3x3 mean around a point, nil off the edge.

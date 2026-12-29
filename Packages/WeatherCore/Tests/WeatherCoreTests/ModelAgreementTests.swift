@@ -59,4 +59,25 @@ final class ModelAgreementTests: XCTestCase {
         let found = try XCTUnwrap(RainHeadsUp.upcomingWetHour([wetHour(3, mm: 0.5, count: 7, wet: 6, snow: 0.8)], now: now))
         XCTAssertTrue(found.snow)
     }
+
+    func testConfidenceDetailExplainsTempAndPrecipAgreement() throws {
+        var h = hour(1, temp: 5, count: 8, wet: 4)
+        h.modelLow = 4.0
+        h.modelHigh = 5.5
+        let detail = try XCTUnwrap(ModelAgreement.confidence(for: h, unit: .celsius))
+        XCTAssertEqual(detail.temperatureLevel, .sure)
+        XCTAssertEqual(detail.precipitationLevel, .unsure)
+        XCTAssertEqual(detail.level, .unsure)
+        XCTAssertTrue(detail.explanation.contains("1.5°C"))
+        XCTAssertTrue(detail.explanation.contains("4 of 8 wet"))
+
+        var day = DailyForecast(date: now, high: 8, low: 2, condition: .rain)
+        day.modelSpread = 1.8
+        var agreeHour = hour(2, temp: 6, count: 8, wet: 7)
+        agreeHour.modelLow = 5.0
+        agreeHour.modelHigh = 6.8
+        let dayDetail = try XCTUnwrap(ModelAgreement.confidence(for: day, hours: [agreeHour], unit: .celsius))
+        XCTAssertEqual(dayDetail.level, .sure)
+        XCTAssertTrue(dayDetail.explanation.contains("7 of 8 models call it wet"))
+    }
 }

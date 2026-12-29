@@ -34,8 +34,19 @@ final class RainCountdownTests: XCTestCase {
         let c = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .snow, change: .stopping(minutes: 45)), now: now))
         XCTAssertEqual(c.phase, .ending)
         XCTAssertEqual(c.title, "Snow ending in")
-        XCTAssertEqual(c.subtitle, "Snow now")
+        XCTAssertEqual(c.subtitle, "Snow now · ±10 min (moderate confidence)")
         XCTAssertFalse(c.startsCountdown)
+    }
+
+    func testConfidenceReflectsMotionQuality() throws {
+        let high = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .rain, change: .starting(minutes: 20)), motionQuality: 0.6, now: now))
+        XCTAssertEqual(high.confidence, .sure)
+        XCTAssertEqual(high.uncertaintyMinutes, 5)
+        XCTAssertEqual(high.subtitle, "±5 min (high confidence)")
+
+        let low = try XCTUnwrap(RainCountdown.from(Nowcast(kind: .rain, change: .starting(minutes: 55)), motionQuality: 0.1, now: now))
+        XCTAssertEqual(low.confidence, .unsure)
+        XCTAssertEqual(low.uncertaintyMinutes, 15)
     }
 
     func testRainOnAndOnHasNoTime() throws {

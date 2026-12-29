@@ -32,11 +32,22 @@ class RainCountdownTest {
     }
 
     @Test fun snowEndingDoesNotStartOne() {
-        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.snow, Nowcast.Change.Stopping(45)), now))
+        val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.snow, Nowcast.Change.Stopping(45)), now = now))
         assertEquals(RainCountdown.Phase.ending, c.phase)
         assertEquals("Snow ending in", c.title)
-        assertEquals("Snow now", c.subtitle)
+        assertEquals("Snow now · ±10 min (moderate confidence)", c.subtitle)
         assertFalse(c.startsCountdown)
+    }
+
+    @Test fun confidenceReflectsMotionQuality() {
+        val high = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(20)), motionQuality = 0.6, now = now))
+        assertEquals(ForecastConfidence.sure, high.confidence)
+        assertEquals(5, high.uncertaintyMinutes)
+        assertEquals("±5 min (high confidence)", high.subtitle)
+
+        val low = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Starting(55)), motionQuality = 0.1, now = now))
+        assertEquals(ForecastConfidence.unsure, low.confidence)
+        assertEquals(15, low.uncertaintyMinutes)
     }
 
     @Test fun rainOnAndOnHasNoTime() {

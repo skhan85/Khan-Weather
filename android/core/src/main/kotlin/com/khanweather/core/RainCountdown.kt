@@ -15,6 +15,9 @@ data class RainCountdown(
     val updated: Epoch,
     /** Drizzle now, heavier rain at [at]. */
     val drizzleNow: Boolean = false,
+    /** Confidence in the arrival/ending time and ±minutes uncertainty window. */
+    val confidence: ForecastConfidence? = null,
+    val uncertaintyMinutes: Int? = null,
 ) {
     enum class Phase {
         /** Dry now, wet at [at]. */
@@ -38,10 +41,21 @@ data class RainCountdown(
 
     /** A line under the title, when there's something to add. */
     val subtitle: String?
-        get() = when {
-            drizzleNow -> "Drizzle now"
-            phase == Phase.ending -> "${kind.noun} now"
-            else -> null
+        get() {
+            val parts = mutableListOf<String>()
+            if (drizzleNow) parts.add("Drizzle now")
+            else if (phase == Phase.ending) parts.add("${kind.noun} now")
+            val w = uncertaintyMinutes
+            val c = confidence
+            if (w != null && c != null && phase != Phase.ongoing) {
+                val label = when (c) {
+                    ForecastConfidence.sure -> "high confidence"
+                    ForecastConfidence.fair -> "moderate confidence"
+                    ForecastConfidence.unsure -> "low confidence"
+                }
+                parts.add("±$w min ($label)")
+            }
+            return if (parts.isEmpty()) null else parts.joinToString(" · ")
         }
 
     /** After this the countdown is out of date: a quarter hour past the change, or past the window while it rains on. */
@@ -53,15 +67,34 @@ data class RainCountdown(
         const val startWithin = RainHeadsUp.lookAhead
 
         /** The countdown for a nowcast, or null when there's nothing to show (dry, or rain too far off). */
-        fun from(nowcast: Nowcast?, now: Epoch = nowEpoch()): RainCountdown? {
+        fun from(nowcast: Nowcast?, motionQuality: Double? = null, now: Epoch = nowEpoch()): RainCountdown? {
             nowcast ?: return null
+            fun assess(minutes: Int): Pair<ForecastConfidence, Int> {
+                val q = motionQuality ?: if (minutes <= 30) 0.35 else 0.2
+                val w = RadarMotion.arrivalWindowMinutes(q, minutes)
+                val c = when {
+                    w <= 5 -> ForecastConfidence.sure
+                    w <= 10 -> ForecastConfidence.fair
+                    else -> ForecastConfidence.unsure
+                }
+                return c to w
+            }
             return when (val c = nowcast.change) {
                 is Nowcast.Change.Starting ->
-                    if (c.minutes <= startWithin) RainCountdown(nowcast.kind, Phase.starting, now + c.minutes * 60.0, now) else null
+                    if (c.minutes <= startWithin) {
+                        val (conf, w) = assess(c.minutes)
+                        RainCountdown(nowcast.kind, Phase.starting, now + c.minutes * 60.0, now, confidence = conf, uncertaintyMinutes = w)
+                    } else null
                 is Nowcast.Change.Heavier ->
-                    if (c.minutes <= startWithin) RainCountdown(Nowcast.Kind.rain, Phase.starting, now + c.minutes * 60.0, now, drizzleNow = true) else null
-                is Nowcast.Change.Stopping -> RainCountdown(nowcast.kind, Phase.ending, now + c.minutes * 60.0, now)
-                Nowcast.Change.Continuing -> RainCountdown(nowcast.kind, Phase.ongoing, null, now)
+                    if (c.minutes <= startWithin) {
+                        val (conf, w) = assess(c.minutes)
+                        RainCountdown(Nowcast.Kind.rain, Phase.starting, now + c.minutes * 60.0, now, drizzleNow = true, confidence = conf, uncertaintyMinutes = w)
+                    } else null
+                is Nowcast.Change.Stopping -> {
+                    val (conf, w) = assess(c.minutes)
+                    RainCountdown(nowcast.kind, Phase.ending, now + c.minutes * 60.0, now, confidence = conf, uncertaintyMinutes = w)
+                }
+                Nowcast.Change.Continuing -> RainCountdown(nowcast.kind, Phase.ongoing, null, now, confidence = ForecastConfidence.sure)
                 Nowcast.Change.Now -> null
             }
         }

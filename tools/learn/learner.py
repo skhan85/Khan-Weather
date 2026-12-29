@@ -64,6 +64,8 @@ KEEP_DAYS = 45            # history used
 CHECK_DAYS = 14           # held-out window that must show a gain
 MIN_DAYS = 10             # history needed before anything is switched on
 GAIN = 0.97               # learned error must be at most this share of the raw error
+ROLLBACK_RATIO = 1.02     # roll back an active correction if held-out error exceeds raw by >=2%
+ROLLBACK_COOLDOWN_S = 48 * 3600  # keep rolled-back correction off for 48h to avoid flapping
 HALF_LIFE_DAYS = 7
 TEMP_SHRINK_HOURS = 24    # per 3-hour block; ~8 days of data gives half the measured bias
 TEMP_CAP = 3.0
@@ -1194,8 +1196,127 @@ def learn(cell, now):
         out["status"] = "correcting"
     elif days >= MIN_DAYS:
         out["status"] = "no proven gain"
+
+    # Monitoring & automatic rollback: if a previously active correction now degrades
+    # held-out accuracy (or is within an active rollback cooldown), keep it disabled and log it.
+    prev = load(path("learned", key + ".json"), None) or {}
+    prev_mon = prev.get("monitoring") or {}
+    cooldowns = dict(prev_mon.get("cooldowns") or {})
+    # Prune expired cooldowns
+    cooldowns = {k: v for k, v in cooldowns.items() if v > int(now)}
+    rolled_back = []
+
+    def _record_rollback(kind, reason, raw_val, lrn_val):
+        cooldowns[kind] = int(now) + ROLLBACK_COOLDOWN_S
+        rolled_back.append(kind)
+        append_jsonl(path("rollbacks.jsonl"), {
+            "t": int(now), "cell": cell, "kind": kind,
+            "reason": reason, "raw": raw_val, "learned": lrn_val,
+        })
+
+    if prev.get("temperature", {}).get("enabled") and t_n > 0 and t_raw > 0 and t_lrn > ROLLBACK_RATIO * t_raw:
+        _record_rollback("temperature", "held_out_degradation", round(t_raw / t_n, 3), round(t_lrn / t_n, 3))
+    if prev.get("rain", {}).get("enabled") and r_n > 0 and r_raw > 0 and r_lrn > ROLLBACK_RATIO * r_raw:
+        _record_rollback("rain", "held_out_degradation", round(r_raw / r_n, 4), round(r_lrn / r_n, 4))
+
+    if "temperature" in cooldowns:
+        out["temperature"]["enabled"] = False
+        out["temperature"]["bias_3h"] = [0.0] * 8
+        out["temperature"]["calm_enabled"] = False
+        out["temperature"]["bias_3h_calm"] = None
+        out["temperature"]["bias_3h_other"] = None
+    if "rain" in cooldowns:
+        out["rain"]["enabled"] = False
+        out["rain"]["pop_factor"] = 1.0
+
+    # Recompute status after any cooldown/rollback enforcement
+    if (out["temperature"]["enabled"] or out["rain"]["enabled"]
+            or out["models"].get("temp_enabled") or out["models"].get("rain_enabled")):
+        out["status"] = "correcting"
+    elif cooldowns:
+        out["status"] = "rolled back"
+    elif days >= MIN_DAYS:
+        out["status"] = "no proven gain"
+
+    out["monitoring"] = {
+        "health": "degraded" if cooldowns else "healthy",
+        "cooldowns": cooldowns,
+        "rolled_back_now": rolled_back,
+    }
     save(path("learned", key + ".json"), out)
     return out
+
+
+def rollback_cell(cell, reason="manual", now=None):
+    """Immediately disable all active corrections for `cell` and start a cooldown."""
+    now = now or time.time()
+    key = cell.replace(",", "_")
+    learned_path = path("learned", key + ".json")
+    cur = load(learned_path, None)
+    if cur is None:
+        cur = {"cell": cell, "updated": int(now), "days": 0, "status": "rolled back",
+               "temperature": {"enabled": False, "bias_3h": [0.0] * 8},
+               "rain": {"enabled": False, "pop_factor": 1.0},
+               "models": {"temp_enabled": False, "rain_enabled": False}}
+    else:
+        cur.setdefault("temperature", {})["enabled"] = False
+        cur["temperature"]["bias_3h"] = [0.0] * 8
+        cur["temperature"]["calm_enabled"] = False
+        cur["temperature"]["bias_3h_calm"] = None
+        cur["temperature"]["bias_3h_other"] = None
+        cur.setdefault("rain", {})["enabled"] = False
+        cur["rain"]["pop_factor"] = 1.0
+        cur.setdefault("models", {})["temp_enabled"] = False
+        cur["models"]["rain_enabled"] = False
+        cur["status"] = "rolled back"
+        cur["updated"] = int(now)
+
+    until = int(now) + ROLLBACK_COOLDOWN_S
+    cur["monitoring"] = {
+        "health": "degraded",
+        "cooldowns": {"temperature": until, "rain": until},
+        "rolled_back_now": ["temperature", "rain"],
+        "reason": reason,
+    }
+    save(learned_path, cur)
+    append_jsonl(path("rollbacks.jsonl"), {
+        "t": int(now), "cell": cell, "kind": "all", "reason": reason,
+    })
+    return cur
+
+
+def health_report(now=None):
+    """Summarize learner status, MAE/Brier gains, and rollbacks across all learned places."""
+    now = now or time.time()
+    learned_dir = path("learned")
+    statuses = {}
+    temp_gains, rain_gains, degraded = [], [], []
+    if os.path.isdir(learned_dir):
+        for fn in sorted(os.listdir(learned_dir)):
+            if not fn.endswith(".json"):
+                continue
+            d = load(os.path.join(learned_dir, fn), {})
+            st = d.get("status", "unknown")
+            statuses[st] = statuses.get(st, 0) + 1
+            t = d.get("temperature") or {}
+            if t.get("enabled") and t.get("mae_raw") and t.get("mae_learned") is not None:
+                temp_gains.append(round(t["mae_raw"] - t["mae_learned"], 3))
+            r = d.get("rain") or {}
+            if r.get("enabled") and r.get("brier_raw") and r.get("brier_learned") is not None:
+                rain_gains.append(round(r["brier_raw"] - r["brier_learned"], 4))
+            mon = d.get("monitoring") or {}
+            if mon.get("health") == "degraded":
+                degraded.append(d.get("cell", fn))
+    recent_rollbacks = read_jsonl(path("rollbacks.jsonl"), now - 7 * 86400)
+    return {
+        "generated": int(now),
+        "total_places": sum(statuses.values()),
+        "statuses": statuses,
+        "avg_temp_mae_gain_c": round(sum(temp_gains) / len(temp_gains), 3) if temp_gains else None,
+        "avg_rain_brier_gain": round(sum(rain_gains) / len(rain_gains), 4) if rain_gains else None,
+        "degraded_cells": degraded,
+        "recent_rollbacks": recent_rollbacks[-20:],
+    }
 
 
 # ---------------------------------------------------------------- the hourly run
@@ -1254,5 +1375,11 @@ if __name__ == "__main__":
             places[cell]["name"] = " ".join(sys.argv[4:])
         save(path("places.json"), places)
         print(cell, json.dumps(places[cell]))
+    elif cmd == "status":
+        print(json.dumps(health_report(), indent=1))
+    elif cmd == "rollback":
+        cell = cell_of(float(sys.argv[2]), float(sys.argv[3]))
+        reason = " ".join(sys.argv[4:]) if len(sys.argv) > 4 else "manual"
+        print(json.dumps(rollback_cell(cell, reason=reason), indent=1))
     else:
-        sys.exit("usage: learner.py run | show LAT LON | add LAT LON | pin LAT LON [NAME]")
+        sys.exit("usage: learner.py run | show LAT LON | add LAT LON | pin LAT LON [NAME] | status | rollback LAT LON [REASON]")

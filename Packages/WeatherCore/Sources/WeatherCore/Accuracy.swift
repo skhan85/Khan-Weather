@@ -41,8 +41,38 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
         public var days: Int
         public var highError: Double            // mean absolute error, °C
         public var lowError: Double
+        /// Mean signed error (forecast - observed), °C. Positive = runs warm.
+        public var highBias: Double
+        public var lowBias: Double
+        /// Root mean squared error across highs and lows, °C.
+        public var rmse: Double
+        /// Share of high/low forecasts within 2 °C of observed (0...1).
+        public var within2C: Double
         public var overall: Double { (highError + lowError) / 2 }
         public var id: String { model.rawValue }
+
+        public init(model: WeatherModel, days: Int, highError: Double, lowError: Double,
+                    highBias: Double = 0, lowBias: Double = 0, rmse: Double = 0, within2C: Double = 0) {
+            self.model = model
+            self.days = days
+            self.highError = highError
+            self.lowError = lowError
+            self.highBias = highBias
+            self.lowBias = lowBias
+            self.rmse = rmse
+            self.within2C = within2C
+        }
+    }
+
+    public struct AppScore: Equatable, Sendable {
+        public var days: Int
+        public var highError: Double
+        public var lowError: Double
+        public var highBias: Double
+        public var lowBias: Double
+        public var rmse: Double
+        public var within2C: Double
+        public var overall: Double { (highError + lowError) / 2 }
     }
 
     /// The day's lowest and highest local station reading, seen while the app was open. A stand-in
@@ -103,7 +133,7 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
     public var observed: [Observed] = []
     public init() {}
 
-    public static let keepDays = 45
+    public static let keepDays = 90
 
     public mutating func record(_ f: Forecast) {
         if let i = forecasts.firstIndex(where: { $0.day == f.day }) {
@@ -130,29 +160,67 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
         return forecasts.map(\.day).filter { $0 < today && !seen.contains($0) }.sorted()
     }
 
-    /// Mean absolute error per model over the scored days, best first.
-    public func scores() -> [Score] {
-        let truth = Dictionary(observed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
+    /// Mean absolute error, bias, RMSE, and 2 °C hit rate per model over the scored days, best first.
+    /// Pass `days` (e.g. 7, 30, 90) and `referenceToday` to restrict to a trailing window.
+    public func scores(days: Int? = nil, referenceToday: String? = nil) -> [Score] {
+        let truth = windowedTruth(days: days, referenceToday: referenceToday)
         var out: [Score] = []
         for model in WeatherModel.allCases {
-            var hi: [Double] = [], lo: [Double] = []
+            var hiErr: [Double] = [], loErr: [Double] = []
+            var hiSigned: [Double] = [], loSigned: [Double] = []
+            var sqErr: [Double] = []
+            var hits = 0
             for f in forecasts {
-                guard let o = truth[f.day] else { continue }
-                if let h = f.highs[model.rawValue] { hi.append(abs(h - o.high)) }
-                if let l = f.lows[model.rawValue] { lo.append(abs(l - o.low)) }
+                guard let o = truth[f.day],
+                      let h = f.highs[model.rawValue],
+                      let l = f.lows[model.rawValue] else { continue }
+                let dh = h - o.high
+                let dl = l - o.low
+                hiSigned.append(dh)
+                loSigned.append(dl)
+                hiErr.append(abs(dh))
+                loErr.append(abs(dl))
+                sqErr.append(dh * dh)
+                sqErr.append(dl * dl)
+                if abs(dh) <= 2.0 { hits += 1 }
+                if abs(dl) <= 2.0 { hits += 1 }
             }
-            let n = min(hi.count, lo.count)
+            let n = hiErr.count
             guard n > 0 else { continue }
-            out.append(Score(model: model, days: n,
-                             highError: hi.reduce(0, +) / Double(hi.count),
-                             lowError: lo.reduce(0, +) / Double(lo.count)))
+            let d = Double(n)
+            out.append(Score(
+                model: model,
+                days: n,
+                highError: hiErr.reduce(0, +) / d,
+                lowError: loErr.reduce(0, +) / d,
+                highBias: hiSigned.reduce(0, +) / d,
+                lowBias: loSigned.reduce(0, +) / d,
+                rmse: sqrt(sqErr.reduce(0, +) / Double(sqErr.count)),
+                within2C: Double(hits) / Double(sqErr.count)
+            ))
         }
-        return out.sorted { $0.overall < $1.overall }
+        return out.sorted {
+            if $0.overall != $1.overall { return $0.overall < $1.overall }
+            return $0.rmse < $1.rmse
+        }
+    }
+
+    private func windowedTruth(days: Int?, referenceToday: String?) -> [String: Observed] {
+        let base = Dictionary(observed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
+        guard let days, days > 0 else { return base }
+        let anchor = referenceToday ?? observed.map(\.day).max()
+        guard let anchor, let cutoff = Self.day(anchor, offsetBy: -days) else { return base }
+        return base.filter { day, _ in
+            if let referenceToday {
+                return day >= cutoff && day < referenceToday
+            }
+            return day > cutoff
+        }
     }
 
     /// Every day with both the app's own forecast and a record, oldest first.
-    public func appChecks() -> [AppCheck] {
-        let truth = Dictionary(observed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
+    public func appChecks(days: Int? = nil, referenceToday: String? = nil) -> [AppCheck] {
+        let truth = windowedTruth(days: days, referenceToday: referenceToday)
         return forecasts.compactMap { f in
             guard let h = f.appHigh, let l = f.appLow, let o = truth[f.day] else { return nil }
             return AppCheck(day: f.day, saidHigh: h, saidLow: l, wasHigh: o.high, wasLow: o.low, station: o.station)
@@ -167,11 +235,28 @@ public struct AccuracyLog: Codable, Equatable, Sendable {
 
     /// Khan Weather's own average miss (°C) over the checked days: (days, high, low).
     public func appScore() -> (days: Int, highError: Double, lowError: Double)? {
-        let c = appChecks()
+        guard let d = appScoreDetail() else { return nil }
+        return (d.days, d.highError, d.lowError)
+    }
+
+    /// Detailed accuracy stats for Khan Weather's own forecast over an optional trailing window.
+    public func appScoreDetail(days: Int? = nil, referenceToday: String? = nil) -> AppScore? {
+        let c = appChecks(days: days, referenceToday: referenceToday)
         guard !c.isEmpty else { return nil }
         let n = Double(c.count)
-        return (c.count, c.reduce(0) { $0 + abs($1.saidHigh - $1.wasHigh) } / n,
-                c.reduce(0) { $0 + abs($1.saidLow - $1.wasLow) } / n)
+        let hiSigned = c.map { $0.saidHigh - $0.wasHigh }
+        let loSigned = c.map { $0.saidLow - $0.wasLow }
+        let sq = hiSigned.map { $0 * $0 } + loSigned.map { $0 * $0 }
+        let hits = hiSigned.filter { abs($0) <= 2.0 }.count + loSigned.filter { abs($0) <= 2.0 }.count
+        return AppScore(
+            days: c.count,
+            highError: hiSigned.reduce(0) { $0 + abs($1) } / n,
+            lowError: loSigned.reduce(0) { $0 + abs($1) } / n,
+            highBias: hiSigned.reduce(0, +) / n,
+            lowBias: loSigned.reduce(0, +) / n,
+            rmse: sqrt(sq.reduce(0, +) / Double(sq.count)),
+            within2C: Double(hits) / Double(sq.count)
+        )
     }
 
     /// "How we did yesterday: we said 4° / -2°, it was 5° / -1°" ("How we did on Dec 23: ..."

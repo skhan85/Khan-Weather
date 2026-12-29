@@ -1,0 +1,52 @@
+name: Provider health
+
+# Checks upstream weather providers (Open-Meteo, Environment Canada, RainViewer, IEM METAR)
+# daily and opens/closes an issue when any provider is broken.
+on:
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: provider-health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe weather providers
+        id: probe
+        run: |
+          set +e
+          python3 tools/check_providers.py --live | tee providers.md
+          rc=$?
+          cat providers.md >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Report broken providers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Provider health: upstream weather source failing"
+          gh label create provider-health --color B60205 --description "Upstream provider health check" 2>/dev/null || true
+          ISSUE=$(gh issue list --label provider-health --state open --json number --jq '.[0].number // empty')
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "${{ steps.probe.outputs.status }}" -ne 0 ]; then
+            BODY="$(cat providers.md)"$'\n\n'"Run: $RUN"
+            if [ -n "$ISSUE" ]; then
+              gh issue comment "$ISSUE" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --label provider-health --body "$BODY"
+            fi
+            exit 1
+          elif [ -n "$ISSUE" ]; then
+            gh issue close "$ISSUE" --comment "All providers healthy again. $RUN"
+          fi

@@ -1,0 +1,40 @@
+name: Security and dependency checks
+
+# Checks Android/Gradle and Python dependencies for known vulnerabilities.
+on:
+  schedule:
+    - cron: "15 4 * * 1"
+  pull_request:
+    paths:
+      - "android/gradle/**"
+      - "android/**/build.gradle.kts"
+      - "Packages/WeatherCore/Package.swift"
+      - ".github/workflows/security-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  osv-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan repository with OSV-Scanner
+        uses: google/osv-scanner-action/osv-scanner-action@v1
+        continue-on-error: true
+        with:
+          scan-args: |-
+            --recursive
+            .

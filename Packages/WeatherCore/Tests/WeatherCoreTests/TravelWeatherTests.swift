@@ -64,4 +64,28 @@ final class TravelWeatherTests: XCTestCase {
         XCTAssertEqual(report.waypoints.first?.name, "Toronto")
         XCTAssertEqual(report.depart_options.count, 1)
     }
+
+    func testHazardSummaryAndDepartureComparisons() throws {
+        let json = """
+        {
+          "summary": {"distance_km": 100, "duration_s": 3600, "static_duration_s": 3000, "traffic_delay_s": 600, "worst_hazard_level": "moderate", "headline": "Snow", "incident_count": 0},
+          "polyline": [],
+          "waypoints": [
+            {"index": 0, "name": "Milton", "lat": 43.5, "lon": -79.8, "distance_km": 0, "eta_epoch": 1700000000, "hazard_level": "moderate", "hazard_tags": ["snow", "gusts"]}
+          ],
+          "incidents": [],
+          "depart_options": [
+            {"offset_hours": 0, "depart_epoch": 1700000000, "duration_s": 3600, "hazard_level": "moderate", "hazard_tags": ["snow"]},
+            {"offset_hours": 2, "depart_epoch": 1700007200, "duration_s": 3000, "hazard_level": "clear", "hazard_tags": []}
+          ]
+        }
+        """.data(using: .utf8)!
+        let report = try JSONDecoder().decode(TravelWeatherReport.self, from: json)
+        XCTAssertEqual(report.routeHazardSummary(), "Gusts, snow near Milton")
+        let comps = report.departureComparisons()
+        XCTAssertEqual(comps.count, 1)
+        XCTAssertEqual(comps[0].arrivalDeltaMinutes, -10)
+        XCTAssertTrue(comps[0].summary.contains("10m faster"))
+        XCTAssertTrue(comps[0].summary.contains("lower hazard (clear)"))
+    }
 }

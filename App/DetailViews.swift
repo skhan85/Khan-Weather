@@ -185,9 +185,16 @@ struct DayDetailView: View {
     /// "2–5 cm" where the models differ on the day's snow (`Forecast.likelySnow(for:)`).
     var snowRange: (lo: Double, hi: Double)? = nil
 
-    /// "Models agree (±1°)", or nil without a blend.
+    private var confidenceDetail: ModelAgreement.ConfidenceDetail? {
+        ModelAgreement.confidence(for: day, hours: hours)
+    }
+
+    /// "Models agree (88%)", or nil without a blend.
     private var confidenceText: String? {
-        day.confidence.map {
+        if let d = confidenceDetail {
+            return "\(d.level.label) (\(d.score)%)"
+        }
+        return day.confidence.map {
             let half = (day.modelSpread ?? 0) / 2 * (UnitSettings.current.temperature == .fahrenheit ? 1.8 : 1)
             let spreadText = half < 0.5 ? String(format: "%.1f", half) : String(format: "%.0f", half)
             return "\($0.label) (±\(spreadText)°)"
@@ -244,6 +251,9 @@ struct DayDetailView: View {
                     }
                 } else {
                     DetailRow(title: "Forecast confidence", value: confidenceText, systemImage: "checkmark.seal")
+                }
+                if let explanation = confidenceDetail?.explanation {
+                    DetailRow(title: "Model agreement", value: explanation, systemImage: "person.3")
                 }
                 if let range = day.likelyRangeText() {
                     DetailRow(title: "Likely range", value: range, systemImage: "arrow.up.and.down")

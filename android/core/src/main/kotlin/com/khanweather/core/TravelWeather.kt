@@ -106,6 +106,46 @@ data class TravelWeatherReport(
         val polyline: List<List<Double>> = emptyList(),
         val waypoints: List<Waypoint> = emptyList(),
     )
+
+    data class DepartureComparison(
+        val offsetHours: Int,
+        val arrivalDeltaMinutes: Int,
+        val summary: String,
+    )
+
+    private fun hazardRank(level: String): Int = when (level.lowercase()) {
+        "severe" -> 3
+        "moderate" -> 2
+        "caution" -> 1
+        else -> 0
+    }
+
+    fun routeHazardSummary(): String? {
+        val hazardous = waypoints.filter { hazardRank(it.hazard_level) > 0 }
+        if (hazardous.isEmpty()) return null
+        val tags = hazardous.flatMap { it.hazard_tags }.toSet().sorted()
+        val places = hazardous.take(3).joinToString(", ") { it.name }
+        val tagText = if (tags.isEmpty()) "weather hazard" else tags.joinToString(", ")
+        return "${tagText.replaceFirstChar { it.uppercase() }} near $places"
+    }
+
+    fun departureComparisons(): List<DepartureComparison> {
+        val baseDuration = summary.duration_s
+        val baseRank = hazardRank(summary.worst_hazard_level)
+        return depart_options.filter { it.offset_hours != 0 }.map { opt ->
+            val deltaMin = kotlin.math.round((opt.duration_s - baseDuration) / 60.0).toInt()
+            val rank = hazardRank(opt.hazard_level)
+            val parts = mutableListOf<String>()
+            when {
+                deltaMin <= -2 -> parts.add("${-deltaMin}m faster")
+                deltaMin >= 2 -> parts.add("+${deltaMin}m slower")
+                else -> parts.add("similar drive time")
+            }
+            if (rank < baseRank) parts.add("lower hazard (${opt.hazard_level})")
+            else if (rank > baseRank) parts.add("worse hazard (${opt.hazard_level})")
+            DepartureComparison(opt.offset_hours, deltaMin, "Leave in ${opt.offset_hours}h: ${parts.joinToString(", ")}")
+        }
+    }
 }
 
 object TravelFormatting {

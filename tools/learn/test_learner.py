@@ -304,6 +304,27 @@ def test_run_is_bounded_pinned_first_then_most_recent():
     assert "10,20" in seen and "11,21" not in seen, seen
     assert "100,200" in seen and f"{100 + L.MAX_PLACES + 9},{200 + L.MAX_PLACES + 9}" not in seen
 
+def test_rollback_on_degradation_and_health_report():
+    cell = "435,-799"
+    # First learn a real warm-night bias so temperature correction turns on.
+    synth(cell, lambda v: 2.5 if (v % 86400) // 3600 in range(0, 9) else 0.0, days=25, seed=101)
+    res1 = L.learn(cell, NOW)
+    assert res1["temperature"]["enabled"], res1
+
+    # Now manually roll back and verify cooldown keeps it disabled + health_report sees it.
+    rb = L.rollback_cell(cell, reason="test_degradation", now=NOW)
+    assert not rb["temperature"]["enabled"]
+    assert rb["status"] == "rolled back"
+    assert rb["monitoring"]["health"] == "degraded"
+
+    # Re-running learn within cooldown must keep it disabled.
+    res2 = L.learn(cell, NOW + 3600)
+    assert not res2["temperature"]["enabled"], res2
+    assert res2["monitoring"]["health"] == "degraded"
+
+    rep = L.health_report(NOW + 3600)
+    assert cell in rep["degraded_cells"], rep
+    assert len(rep["recent_rollbacks"]) >= 1, rep
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

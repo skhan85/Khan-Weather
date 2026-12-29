@@ -58,4 +58,28 @@ class AccuracyTest {
         assertFalse(r.usable("2026-11-14"))      // climate station still has time to post
         assertEquals(1.0, r.low); assertEquals(8.0, r.high)
     }
+
+    @Test fun biasRmseHitRateAndWindowing() {
+        val log = AccuracyLog()
+        log.record(AccuracyLog.Forecast("2026-11-10", mapOf("gem_seamless" to 10.0), mapOf("gem_seamless" to 0.0), appHigh = 10.0, appLow = 0.0))
+        log.record(AccuracyLog.Observed("2026-11-10", 5.0, 5.0, "Milton"))
+        log.record(AccuracyLog.Forecast("2026-11-18", mapOf("gem_seamless" to 8.0), mapOf("gem_seamless" to 2.0), appHigh = 7.0, appLow = 1.0))
+        log.record(AccuracyLog.Observed("2026-11-18", 6.0, 0.0, "Milton"))
+        log.record(AccuracyLog.Forecast("2026-11-19", mapOf("gem_seamless" to 6.0), mapOf("gem_seamless" to 0.0), appHigh = 6.0, appLow = 0.0))
+        log.record(AccuracyLog.Observed("2026-11-19", 6.0, 0.0, "Milton"))
+
+        val s7 = log.scores(days = 7, referenceToday = "2026-11-20")
+        assertEquals(1, s7.size)
+        assertEquals(2, s7[0].days)
+        assertEquals(1.0, s7[0].highBias, 0.001)
+        assertEquals(1.0, s7[0].lowBias, 0.001)
+        assertEquals(kotlin.math.sqrt(2.0), s7[0].rmse, 0.001)
+        assertEquals(1.0, s7[0].within2C, 0.001)
+
+        val app7 = assertNotNull(log.appScoreDetail(days = 7, referenceToday = "2026-11-20"))
+        assertEquals(2, app7.days)
+        assertEquals(0.5, app7.highBias, 0.001)
+        assertEquals(1.0, app7.within2C, 0.001)
+        assertEquals(90, AccuracyLog.KEEP_DAYS)
+    }
 }

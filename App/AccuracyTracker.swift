@@ -146,22 +146,30 @@ enum RainScorecardStore {
 struct AccuracyView: View {
     @State private var log = AccuracyTracker.log
     @State private var rain = RainScorecardStore.card
+    @State private var windowDays: Int = 30
 
     var body: some View {
-        let scores = log.scores()
+        let scores = log.scores(days: windowDays)
+        let app = log.appScoreDetail(days: windowDays)
         List {
             rainSection
             Section {
-                if scores.isEmpty {
+                Picker("Window", selection: $windowDays) {
+                    Text("7 days").tag(7)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                }
+                .pickerStyle(.segmented)
+                if scores.isEmpty && app == nil {
                     Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.")
                         .font(.subheadline.weight(.medium))
                 } else {
-                    if let app = log.appScore() {
+                    if let app {
                         HStack(spacing: 12) {
                             Image(systemName: "sun.max.fill").foregroundStyle(Brand.gold).frame(width: 22)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Khan Weather").font(.subheadline.weight(.heavy))
-                                Text("\(app.days) day\(app.days == 1 ? "" : "s") checked, as the app showed it")
+                                Text("\(app.days)d · \(Int((app.within2C * 100).rounded()))% within 2° · RMSE \(error(app.rmse))")
                                     .font(.caption).foregroundStyle(.white.opacity(0.7))
                             }
                             Spacer(minLength: 4)
@@ -178,8 +186,17 @@ struct AccuracyView: View {
                                 .foregroundStyle(rank == 0 ? Brand.gold : .white.opacity(0.7))
                                 .frame(width: 22)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(score.model.name).font(.subheadline.weight(.bold))
-                                Text("\(score.days) day\(score.days == 1 ? "" : "s") checked")
+                                HStack(spacing: 6) {
+                                    Text(score.model.name).font(.subheadline.weight(.bold))
+                                    if rank == 0 {
+                                        Text("Best locally")
+                                            .font(.caption2.weight(.bold))
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Brand.gold.opacity(0.25), in: Capsule())
+                                            .foregroundStyle(Brand.gold)
+                                    }
+                                }
+                                Text("\(score.days)d · \(Int((score.within2C * 100).rounded()))% within 2° · RMSE \(error(score.rmse))")
                                     .font(.caption).foregroundStyle(.white.opacity(0.7))
                             }
                             Spacer(minLength: 4)
@@ -191,7 +208,7 @@ struct AccuracyView: View {
                     }
                 }
             } header: {
-                SkySectionHeader(title: "Average miss, day-ahead", systemImage: "target")
+                SkySectionHeader(title: "Model performance & history", systemImage: "target")
             } footer: {
                 Text(footer).foregroundStyle(.white.opacity(0.8))
             }

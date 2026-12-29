@@ -42,4 +42,30 @@ final class AccuracyTests: XCTestCase {
         XCTAssertEqual(seen.station, "Georgetown Wwtp")
         XCTAssertEqual(seen.high, 6.5)
     }
+
+    func testBiasRmseHitRateAndWindowing() throws {
+        var log = AccuracyLog()
+        // 10 days ago: outside 7-day window relative to 2026-11-20
+        log.record(.init(day: "2026-11-10", highs: ["gem_seamless": 10], lows: ["gem_seamless": 0], appHigh: 10, appLow: 0))
+        log.record(.init(day: "2026-11-10", high: 5, low: 5, station: "Milton"))
+        // Within 7-day window
+        log.record(.init(day: "2026-11-18", highs: ["gem_seamless": 8], lows: ["gem_seamless": 2], appHigh: 7, appLow: 1))
+        log.record(.init(day: "2026-11-18", high: 6, low: 0, station: "Milton"))
+        log.record(.init(day: "2026-11-19", highs: ["gem_seamless": 6], lows: ["gem_seamless": 0], appHigh: 6, appLow: 0))
+        log.record(.init(day: "2026-11-19", high: 6, low: 0, station: "Milton"))
+
+        let s7 = log.scores(days: 7, referenceToday: "2026-11-20")
+        XCTAssertEqual(s7.count, 1)
+        XCTAssertEqual(s7[0].days, 2)
+        XCTAssertEqual(s7[0].highBias, 1.0, accuracy: 0.001)
+        XCTAssertEqual(s7[0].lowBias, 1.0, accuracy: 0.001)
+        XCTAssertEqual(s7[0].rmse, sqrt(2.0), accuracy: 0.001)
+        XCTAssertEqual(s7[0].within2C, 1.0, accuracy: 0.001)
+
+        let app7 = try XCTUnwrap(log.appScoreDetail(days: 7, referenceToday: "2026-11-20"))
+        XCTAssertEqual(app7.days, 2)
+        XCTAssertEqual(app7.highBias, 0.5, accuracy: 0.001)
+        XCTAssertEqual(app7.within2C, 1.0, accuracy: 0.001)
+        XCTAssertEqual(AccuracyLog.keepDays, 90)
+    }
 }

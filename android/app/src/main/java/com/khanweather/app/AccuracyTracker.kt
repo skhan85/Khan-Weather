@@ -158,24 +158,36 @@ object RainScorecardStore {
 @Composable
 fun AccuracyScreen() {
     val log = remember { AccuracyTracker.log }
-    val scores = remember(log) { log.scores() }
+    var windowDays by remember { mutableStateOf(30) }
+    val scores = remember(log, windowDays) { log.scores(days = windowDays) }
+    val app = remember(log, windowDays) { log.appScoreDetail(days = windowDays) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         RainScorecardSection()
-        Section("Average miss, day-ahead", Icons.Filled.TrackChanges) {
-            if (scores.isEmpty()) {
+        Section("Model performance & history", Icons.Filled.TrackChanges) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(7, 30, 90).forEach { days ->
+                    val selected = windowDays == days
+                    androidx.compose.material3.FilterChip(
+                        selected = selected,
+                        onClick = { windowDays = days },
+                        label = { Text("${days}d", style = style(12.sp, FontWeight.Bold)) },
+                    )
+                }
+            }
+            if (scores.isEmpty() && app == null) {
                 Text("Khan Weather writes down tomorrow's forecast from every model each day, then checks it against Environment Canada's nearest climate station or nearby station readings. Results show here after the first day is checked, usually within two days.",
                     style = style(15.sp, FontWeight.Medium))
             } else {
-                log.appScore()?.let { (days, hi, lo) ->
+                app?.let { a ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.WbSunny, null, tint = Gold, modifier = Modifier.width(26.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Khan Weather", style = style(15.sp, FontWeight.Black))
-                            Text("$days day${if (days == 1) "" else "s"} checked, as the app showed it", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
+                            Text("${a.days}d · ${(a.within2C * 100).toInt()}% within 2° · RMSE ${error(a.rmse)}", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("High ±${error(hi)}", style = style(12.sp, FontWeight.SemiBold))
-                            Text("Low ±${error(lo)}", style = style(12.sp, FontWeight.SemiBold))
+                            Text("High ±${error(a.highError)}", style = style(12.sp, FontWeight.SemiBold))
+                            Text("Low ±${error(a.lowError)}", style = style(12.sp, FontWeight.SemiBold))
                         }
                     }
                     RowDivider()
@@ -185,8 +197,9 @@ fun AccuracyScreen() {
                         Text("${rank + 1}", style = style(17.sp, FontWeight.Black, if (rank == 0) Gold else Color.White.copy(alpha = 0.7f)),
                             modifier = Modifier.width(26.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(score.model.displayName, style = style(15.sp, FontWeight.Bold))
-                            Text("${score.days} day${if (score.days == 1) "" else "s"} checked", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
+                            val badge = if (rank == 0) " · Best locally" else ""
+                            Text("${score.model.displayName}$badge", style = style(15.sp, FontWeight.Bold))
+                            Text("${score.days}d · ${(score.within2C * 100).toInt()}% within 2° · RMSE ${error(score.rmse)}", style = style(12.sp, color = Color.White.copy(alpha = 0.7f)))
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("High ±${error(score.highError)}", style = style(12.sp, FontWeight.SemiBold))

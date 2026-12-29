@@ -110,7 +110,8 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             DetailRow("Hours of precipitation", day.precipitationHours?.takeIf { it > 0 }?.let { "${it.rndInt()} h" }, Icons.Filled.Schedule)
             DetailRow("Wind", windText(day.windSpeedMax, day.windGustsMax, day.windDirectionDominant), Icons.Filled.Air)
             DetailRow("UV index", WeatherFormat.uvLevel(day.uvIndexMax), Icons.Filled.WbSunny)
-            val confidence = day.confidence?.let {
+            val confidenceDetail = ModelAgreement.confidence(day, hours)
+            val confidence = confidenceDetail?.let { "${it.level.label} (${it.score}%)" } ?: day.confidence?.let {
                 val half = (day.modelSpread ?: 0.0) / 2 * (if (UnitSettings.current.temperature == TemperatureUnit.fahrenheit) 1.8 else 1.0)
                 val spreadText = if (half < 0.5) String.format(Locale.US, "%.1f", half) else String.format(Locale.US, "%.0f", half)
                 "${it.label} (±$spreadText°)"
@@ -122,6 +123,7 @@ fun DayScreen(day: DailyForecast, forecast: Forecast, normals: ClimateNormals?, 
             } else {
                 DetailRow("Forecast confidence", confidence, Icons.Filled.Verified)
             }
+            confidenceDetail?.explanation?.let { DetailRow("Model agreement", it, Icons.Filled.Groups) }
             day.likelyRangeText()?.let { DetailRow("Likely range", it, Icons.Filled.UnfoldMore) }
             DetailRow("Normal for the date", normal?.let { "${WeatherFormat.temperature(it.first)} / ${WeatherFormat.temperature(it.second)}" }, Icons.Filled.Event)
             DetailRow("Sunrise", day.sunrise?.let { TimeText.time(it, zone) }, Icons.Filled.WbTwilight)

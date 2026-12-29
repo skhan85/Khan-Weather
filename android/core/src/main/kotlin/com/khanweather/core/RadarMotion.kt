@@ -86,18 +86,26 @@ object RadarMotion {
 
     fun pixelKm(c: Coordinate): Double = 40075.016 * cos(c.latitude * PI / 180) / (TILE * 2.0.pow(ZOOM))
 
+    data class MotionResult(val dx: Double, val dy: Double, val quality: Double)
+
     /** Pixels per minute the rain moved from `old` to `new`; zero when it can't tell. */
     fun motion(old: Grid, new: Grid, cx: Double, cy: Double, minutes: Double, km: Double): Pair<Double, Double> {
-        if (minutes <= 0 || km <= 0) return 0.0 to 0.0
+        val r = motionWithQuality(old, new, cx, cy, minutes, km)
+        return r.dx to r.dy
+    }
+
+    /** Storm motion vector plus a 0..1 track quality score. */
+    fun motionWithQuality(old: Grid, new: Grid, cx: Double, cy: Double, minutes: Double, km: Double): MotionResult {
+        if (minutes <= 0 || km <= 0) return MotionResult(0.0, 0.0, 0.0)
         val reach = ceil(MAX_SPEED_KMH * minutes / 60 / km).toInt()
         val x0 = maxOf(cx.toInt() - WINDOW, reach); val x1 = minOf(cx.toInt() + WINDOW, new.width - reach - 1)
         val y0 = maxOf(cy.toInt() - WINDOW, reach); val y1 = minOf(cy.toInt() + WINDOW, new.height - reach - 1)
-        if (x1 <= x0 || y1 <= y0) return 0.0 to 0.0
+        if (x1 <= x0 || y1 <= y0) return MotionResult(0.0, 0.0, 0.0)
         val a = DoubleArray(new.rain.size) { ln1p(new.rain[it]) }
         val b = DoubleArray(old.rain.size) { ln1p(old.rain[it]) }
         var echo = 0
         for (y in y0 until y1) for (x in x0 until x1) if (a[y * new.width + x] > 0) echo++
-        if (echo < MIN_ECHO_PIXELS) return 0.0 to 0.0
+        if (echo < MIN_ECHO_PIXELS) return MotionResult(0.0, 0.0, 0.0)
         var best = Double.POSITIVE_INFINITY; var bx = 0; var by = 0
         var zero: Double? = null
         for (dy in -reach..reach) for (dx in -reach..reach) {
@@ -114,10 +122,20 @@ object RadarMotion {
             if (dx == 0 && dy == 0) zero = c
             if (c < best) { best = c; bx = dx; by = dy }
         }
-        if (!best.isFinite()) return 0.0 to 0.0
+        if (!best.isFinite()) return MotionResult(0.0, 0.0, 0.0)
         val z = zero
-        if (z != null && best > z * 0.98) return 0.0 to 0.0
-        return bx / minutes to by / minutes
+        if (z != null && best > z * 0.98) return MotionResult(0.0, 0.0, 0.0)
+        val gain = if (z != null && z > 0) maxOf(0.0, minOf(1.0, (z - best) / z)) else 0.2
+        val coverage = minOf(1.0, echo.toDouble() / (MIN_ECHO_PIXELS * 4))
+        val quality = minOf(1.0, gain * 0.7 + coverage * 0.3)
+        return MotionResult(bx / minutes, by / minutes, quality)
+    }
+
+    /** Estimated arrival/ending uncertainty in minutes from track quality and lead time. */
+    fun arrivalWindowMinutes(quality: Double, leadMinutes: Int): Int = when {
+        quality >= 0.35 && leadMinutes <= 45 -> 5
+        quality >= 0.15 && leadMinutes <= 60 -> 10
+        else -> 15
     }
 
     fun sample(values: DoubleArray, width: Int, height: Int, x: Double, y: Double): Double? {

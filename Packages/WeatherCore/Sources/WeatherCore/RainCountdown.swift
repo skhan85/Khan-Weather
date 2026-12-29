@@ -21,31 +21,48 @@ public struct RainCountdown: Codable, Hashable, Sendable {
     public var updated: Date
     /// Drizzle now, heavier rain at `at`.
     public var drizzleNow: Bool
+    /// Confidence in the arrival/ending time and ±minutes uncertainty window.
+    public var confidence: ForecastConfidence?
+    public var uncertaintyMinutes: Int?
 
-    public init(kind: Nowcast.Kind, phase: Phase, at: Date?, updated: Date, drizzleNow: Bool = false) {
+    public init(kind: Nowcast.Kind, phase: Phase, at: Date?, updated: Date,
+                drizzleNow: Bool = false, confidence: ForecastConfidence? = nil, uncertaintyMinutes: Int? = nil) {
         self.kind = kind
         self.phase = phase
         self.at = at
         self.updated = updated
         self.drizzleNow = drizzleNow
+        self.confidence = confidence
+        self.uncertaintyMinutes = uncertaintyMinutes
     }
 
     /// Only count down to rain this close; further out the forecast moves too much to put a clock on it.
     public static let startWithin = RainHeadsUp.lookAhead
 
     /// The countdown for a nowcast, or nil when there's nothing to show (dry, or rain too far off).
-    public static func from(_ nowcast: Nowcast?, now: Date = Date()) -> RainCountdown? {
+    public static func from(_ nowcast: Nowcast?, motionQuality: Double? = nil, now: Date = Date()) -> RainCountdown? {
         guard let nowcast else { return nil }
+        func assess(_ minutes: Int) -> (ForecastConfidence, Int) {
+            let q = motionQuality ?? (minutes <= 30 ? 0.35 : 0.2)
+            let w = RadarMotion.arrivalWindowMinutes(quality: q, leadMinutes: minutes)
+            let c: ForecastConfidence = w <= 5 ? .sure : (w <= 10 ? .fair : .unsure)
+            return (c, w)
+        }
         switch nowcast.change {
         case .starting(let m) where m <= startWithin:
-            return RainCountdown(kind: nowcast.kind, phase: .starting, at: now.addingTimeInterval(Double(m) * 60), updated: now)
+            let (c, w) = assess(m)
+            return RainCountdown(kind: nowcast.kind, phase: .starting, at: now.addingTimeInterval(Double(m) * 60),
+                                 updated: now, confidence: c, uncertaintyMinutes: w)
         case .heavier(let m) where m <= startWithin:
-            return RainCountdown(kind: .rain, phase: .starting, at: now.addingTimeInterval(Double(m) * 60), updated: now,
-                                 drizzleNow: true)
+            let (c, w) = assess(m)
+            return RainCountdown(kind: .rain, phase: .starting, at: now.addingTimeInterval(Double(m) * 60),
+                                 updated: now, drizzleNow: true, confidence: c, uncertaintyMinutes: w)
         case .stopping(let m):
-            return RainCountdown(kind: nowcast.kind, phase: .ending, at: now.addingTimeInterval(Double(m) * 60), updated: now)
+            let (c, w) = assess(m)
+            return RainCountdown(kind: nowcast.kind, phase: .ending, at: now.addingTimeInterval(Double(m) * 60),
+                                 updated: now, confidence: c, uncertaintyMinutes: w)
         case .continuing:
-            return RainCountdown(kind: nowcast.kind, phase: .ongoing, at: nil, updated: now)
+            return RainCountdown(kind: nowcast.kind, phase: .ongoing, at: nil, updated: now, confidence: .sure)
         default:
             return nil
         }
@@ -67,9 +84,14 @@ public struct RainCountdown: Codable, Hashable, Sendable {
 
     /// A line under the title, when there's something to add.
     public var subtitle: String? {
-        if drizzleNow { return "Drizzle now" }
-        if phase == .ending { return "\(kind.noun) now" }
-        return nil
+        var parts: [String] = []
+        if drizzleNow { parts.append("Drizzle now") }
+        else if phase == .ending { parts.append("\(kind.noun) now") }
+        if let w = uncertaintyMinutes, let c = confidence, phase != .ongoing {
+            let label = c == .sure ? "high confidence" : (c == .fair ? "moderate confidence" : "low confidence")
+            parts.append("±\(w) min (\(label))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// SF Symbol for the kind of weather.

@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Each model's next-day high and low, written down the day before, then checked against what
@@ -32,7 +33,28 @@ data class AccuracyLog(
     @Serializable
     data class Observed(val day: String, val high: Double, val low: Double, val station: String)
 
-    data class Score(val model: WeatherModel, val days: Int, val highError: Double, val lowError: Double) {
+    data class Score(
+        val model: WeatherModel,
+        val days: Int,
+        val highError: Double,
+        val lowError: Double,
+        val highBias: Double = 0.0,
+        val lowBias: Double = 0.0,
+        val rmse: Double = 0.0,
+        val within2C: Double = 0.0,
+    ) {
+        val overall: Double get() = (highError + lowError) / 2
+    }
+
+    data class AppScore(
+        val days: Int,
+        val highError: Double,
+        val lowError: Double,
+        val highBias: Double,
+        val lowBias: Double,
+        val rmse: Double,
+        val within2C: Double,
+    ) {
         val overall: Double get() = (highError + lowError) / 2
     }
 
@@ -99,27 +121,60 @@ data class AccuracyLog(
         return forecasts.map { it.day }.filter { it < before && it !in seen }.sorted()
     }
 
-    /** Mean absolute error per model over the scored days, best first. */
-    fun scores(): List<Score> {
-        val truth = observed.associateBy { it.day }
+    /** Mean absolute error, bias, RMSE, and 2 °C hit rate per model over the scored days, best first. */
+    fun scores(days: Int? = null, referenceToday: String? = null): List<Score> {
+        val truth = windowedTruth(days, referenceToday)
         val out = mutableListOf<Score>()
         for (model in WeatherModel.entries) {
-            val hi = mutableListOf<Double>(); val lo = mutableListOf<Double>()
+            val hiErr = mutableListOf<Double>(); val loErr = mutableListOf<Double>()
+            val hiSigned = mutableListOf<Double>(); val loSigned = mutableListOf<Double>()
+            val sqErr = mutableListOf<Double>()
+            var hits = 0
             for (f in forecasts) {
                 val o = truth[f.day] ?: continue
-                f.highs[model.raw]?.let { hi.add(abs(it - o.high)) }
-                f.lows[model.raw]?.let { lo.add(abs(it - o.low)) }
+                val h = f.highs[model.raw] ?: continue
+                val l = f.lows[model.raw] ?: continue
+                val dh = h - o.high
+                val dl = l - o.low
+                hiSigned.add(dh)
+                loSigned.add(dl)
+                hiErr.add(abs(dh))
+                loErr.add(abs(dl))
+                sqErr.add(dh * dh)
+                sqErr.add(dl * dl)
+                if (abs(dh) <= 2.0) hits += 1
+                if (abs(dl) <= 2.0) hits += 1
             }
-            val n = minOf(hi.size, lo.size)
+            val n = hiErr.size
             if (n == 0) continue
-            out.add(Score(model, n, hi.sum() / hi.size, lo.sum() / lo.size))
+            val d = n.toDouble()
+            out.add(Score(
+                model = model,
+                days = n,
+                highError = hiErr.sum() / d,
+                lowError = loErr.sum() / d,
+                highBias = hiSigned.sum() / d,
+                lowBias = loSigned.sum() / d,
+                rmse = sqrt(sqErr.sum() / sqErr.size),
+                within2C = hits.toDouble() / sqErr.size,
+            ))
         }
-        return out.sortedBy { it.overall }
+        return out.sortedWith(compareBy<Score> { it.overall }.thenBy { it.rmse })
+    }
+
+    private fun windowedTruth(days: Int?, referenceToday: String?): Map<String, Observed> {
+        val base = observed.associateBy { it.day }
+        if (days == null || days <= 0) return base
+        val anchor = referenceToday ?: observed.maxOfOrNull { it.day } ?: return base
+        val cutoff = day(anchor, -days) ?: return base
+        return base.filterKeys { d ->
+            if (referenceToday != null) d >= cutoff && d < referenceToday else d > cutoff
+        }
     }
 
     /** Every day with both the app's own forecast and a record, oldest first. */
-    fun appChecks(): List<AppCheck> {
-        val truth = observed.associateBy { it.day }
+    fun appChecks(days: Int? = null, referenceToday: String? = null): List<AppCheck> {
+        val truth = windowedTruth(days, referenceToday)
         return forecasts.mapNotNull { f ->
             val h = f.appHigh ?: return@mapNotNull null; val l = f.appLow ?: return@mapNotNull null
             val o = truth[f.day] ?: return@mapNotNull null
@@ -135,13 +190,32 @@ data class AccuracyLog(
 
     /** Khan Weather's own average miss (°C) over the checked days: (days, high, low). */
     fun appScore(): Triple<Int, Double, Double>? {
-        val c = appChecks()
+        val d = appScoreDetail() ?: return null
+        return Triple(d.days, d.highError, d.lowError)
+    }
+
+    /** Detailed accuracy stats for Khan Weather's own forecast over an optional trailing window. */
+    fun appScoreDetail(days: Int? = null, referenceToday: String? = null): AppScore? {
+        val c = appChecks(days, referenceToday)
         if (c.isEmpty()) return null
-        return Triple(c.size, c.sumOf { abs(it.saidHigh - it.wasHigh) } / c.size, c.sumOf { abs(it.saidLow - it.wasLow) } / c.size)
+        val n = c.size.toDouble()
+        val hiSigned = c.map { it.saidHigh - it.wasHigh }
+        val loSigned = c.map { it.saidLow - it.wasLow }
+        val sq = hiSigned.map { it * it } + loSigned.map { it * it }
+        val hits = hiSigned.count { abs(it) <= 2.0 } + loSigned.count { abs(it) <= 2.0 }
+        return AppScore(
+            days = c.size,
+            highError = hiSigned.sumOf { abs(it) } / n,
+            lowError = loSigned.sumOf { abs(it) } / n,
+            highBias = hiSigned.sum() / n,
+            lowBias = loSigned.sum() / n,
+            rmse = sqrt(sq.sum() / sq.size),
+            within2C = hits.toDouble() / sq.size,
+        )
     }
 
     companion object {
-        const val KEEP_DAYS = 45
+        const val KEEP_DAYS = 90
 
         /** "How we did yesterday: we said 4° / -2°, it was 5° / -1°" ("How we did on Dec 23: ..."). */
         fun checkLine(c: AppCheck, today: String, unit: TemperatureUnit = UnitSettings.current.temperature): String {

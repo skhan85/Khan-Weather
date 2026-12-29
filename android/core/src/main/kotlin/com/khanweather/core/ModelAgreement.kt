@@ -1,0 +1,131 @@
+package com.khanweather.core
+
+import kotlinx.serialization.Serializable
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Forecast confidence and model-agreement explanations for hourly and daily forecasts.
+ * Port of ModelAgreement.swift; keep the two in step.
+ */
+object ModelAgreement {
+    @Serializable
+    data class ConfidenceDetail(
+        val level: ForecastConfidence,
+        val score: Int,
+        val temperatureLevel: ForecastConfidence,
+        val precipitationLevel: ForecastConfidence,
+        val explanation: String,
+    )
+
+    private fun tempConfidence(spread: Double): Pair<ForecastConfidence, Int> {
+        if (spread <= 2.5) {
+            val s = max(75, min(98, (98 - spread * 8).roundToInt()))
+            return ForecastConfidence.sure to s
+        }
+        if (spread <= 4.5) {
+            val s = max(50, min(74, (74 - (spread - 2.5) * 12).roundToInt()))
+            return ForecastConfidence.fair to s
+        }
+        val s = max(20, min(49, (49 - (spread - 4.5) * 6).roundToInt()))
+        return ForecastConfidence.unsure to s
+    }
+
+    private fun precipConfidence(wet: Int, total: Int): Triple<ForecastConfidence, Int, String> {
+        val consensus = max(wet, total - wet)
+        val ratio = consensus.toDouble() / total.toDouble()
+        val wetMajority = wet > total - wet
+        val call = when {
+            wet == 0 -> "dry"
+            wet == total -> "rain/snow"
+            wetMajority -> "wet"
+            else -> "dry"
+        }
+        val desc = when {
+            wet == 0 -> "all $total models dry"
+            wet == total -> "all $total models wet"
+            ratio >= 0.75 -> "$consensus of $total models call it $call"
+            else -> "models split on rain ($wet of $total wet)"
+        }
+        return when {
+            ratio >= 0.75 -> Triple(ForecastConfidence.sure, (ratio * 95).roundToInt(), desc)
+            ratio >= 0.6 -> Triple(ForecastConfidence.fair, (ratio * 85).roundToInt(), desc)
+            else -> Triple(ForecastConfidence.unsure, max(25, (ratio * 80).roundToInt()), desc)
+        }
+    }
+
+    private fun worseLevel(a: ForecastConfidence, b: ForecastConfidence): ForecastConfidence = when {
+        a == ForecastConfidence.unsure || b == ForecastConfidence.unsure -> ForecastConfidence.unsure
+        a == ForecastConfidence.fair || b == ForecastConfidence.fair -> ForecastConfidence.fair
+        else -> ForecastConfidence.sure
+    }
+
+    fun confidence(hour: HourlyForecast, unit: TemperatureUnit = UnitSettings.current.temperature): ConfidenceDetail? {
+        val spread = if (hour.modelLow != null && hour.modelHigh != null) max(0.0, hour.modelHigh - hour.modelLow) else null
+        val total = hour.modelCount ?: 0
+        val wet = hour.modelsWet
+        val hasPrecip = total >= 2 && wet != null
+        if (spread == null && !hasPrecip) return null
+
+        val parts = mutableListOf<String>()
+        var tLevel = ForecastConfidence.sure
+        var tScore = 85
+        if (spread != null) {
+            val (lvl, sc) = tempConfidence(spread)
+            tLevel = lvl
+            tScore = sc
+            val shownSpread = if (unit == TemperatureUnit.fahrenheit) spread * 1.8 else spread
+            val unitSym = if (unit == TemperatureUnit.fahrenheit) "°F" else "°C"
+            parts.add(fmt("temps within %.1f%s", shownSpread, unitSym))
+        }
+
+        var pLevel = ForecastConfidence.sure
+        var pScore = 85
+        if (hasPrecip && wet != null) {
+            val (lvl, sc, desc) = precipConfidence(wet, total)
+            pLevel = lvl
+            pScore = sc
+            parts.add(desc)
+        }
+
+        val level = worseLevel(tLevel, pLevel)
+        val score = if (spread != null && hasPrecip) (tScore + pScore) / 2 else if (spread != null) tScore else pScore
+        val text = parts.joinToString("; ")
+        val explanation = if (text.isEmpty()) level.label else text.replaceFirstChar { it.uppercase() }
+        return ConfidenceDetail(level, score, tLevel, pLevel, explanation)
+    }
+
+    fun confidence(
+        day: DailyForecast,
+        hours: List<HourlyForecast> = emptyList(),
+        unit: TemperatureUnit = UnitSettings.current.temperature,
+    ): ConfidenceDetail? {
+        val spread = day.modelSpread ?: return null
+        val (tLevel, tScore) = tempConfidence(spread)
+        val shownSpread = if (unit == TemperatureUnit.fahrenheit) spread * 1.8 else spread
+        val unitSym = if (unit == TemperatureUnit.fahrenheit) "°F" else "°C"
+        val parts = mutableListOf(fmt("temps within %.1f%s", shownSpread, unitSym))
+
+        var pLevel = ForecastConfidence.sure
+        var pScore = tScore
+        val wetHours = hours.filter { (it.modelCount ?: 0) >= 2 && it.modelsWet != null }
+        if (wetHours.isNotEmpty()) {
+            val worst = wetHours.minBy { h ->
+                val w = h.modelsWet!!
+                val n = h.modelCount!!
+                max(w, n - w).toDouble() / n.toDouble()
+            }
+            val (lvl, sc, desc) = precipConfidence(worst.modelsWet!!, worst.modelCount!!)
+            pLevel = lvl
+            pScore = sc
+            parts.add(desc)
+        }
+
+        val level = worseLevel(tLevel, pLevel)
+        val score = if (wetHours.isEmpty()) tScore else (tScore + pScore) / 2
+        val text = parts.joinToString("; ")
+        val explanation = text.replaceFirstChar { it.uppercase() }
+        return ConfidenceDetail(level, score, tLevel, pLevel, explanation)
+    }
+}

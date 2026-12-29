@@ -1,16 +1,26 @@
 name: Parity
 
 # Keeps the iPhone and Android apps in step: flags a pull request that changes a feature on one
-# platform only, or a PARITY.md row whose files are gone. See PARITY.md.
+# platform only, or a PARITY.md row whose files are gone, and runs Swift, Kotlin, Python, and
+# JSON config validation tests together. See PARITY.md.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  push:
+    branches: [main]
+    paths:
+      - "Packages/WeatherCore/**"
+      - "android/core/**"
+      - "tools/**"
+      - ".github/workflows/parity.yml"
+      - ".github/scripts/parity_check.py"
 
 permissions:
   contents: read
 
 jobs:
   parity:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -23,3 +33,41 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: python3 .github/scripts/parity_check.py "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  configs-and-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate JSON configurations
+        run: python3 tools/validate_configs.py
+      - name: Run Python tool & learner tests
+        run: |
+          python3 tools/test_validate_configs.py
+          python3 tools/test_check_providers.py
+          python3 tools/learn/test_learner.py
+          python3 tools/learn/test_reports.py
+
+  swift-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift WeatherCore & parity tests
+        run: swift test --package-path Packages/WeatherCore
+
+  kotlin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Kotlin core & parity tests
+        run: ./gradlew :core:test --console=plain
