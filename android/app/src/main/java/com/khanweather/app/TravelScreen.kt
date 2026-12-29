@@ -880,17 +880,30 @@ fun TravelScreen(
             }
         } else {
             item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.13f)),
+                    shape = RoundedCornerShape(16.dp),
                 ) {
-                    Icon(Icons.Filled.DirectionsCar, null, tint = White82, modifier = Modifier.size(40.dp))
-                    Text("Plan a drive", style = style(18.sp, FontWeight.Bold))
-                    Text(
-                        "Pick a destination to see live traffic, road incidents, and the weather at each town when you arrive.",
-                        style = style(13.sp, color = White82),
-                    )
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.size(42.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.DirectionsCar, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Plan your drive", style = style(16.sp, FontWeight.Bold))
+                                Text("Pick a destination above to check the route.", style = style(12.sp, color = White82))
+                            }
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("• Live traffic delays & road incidents", style = style(12.sp, FontWeight.Medium))
+                            Text("• Weather hazards along every town", style = style(12.sp, FontWeight.Medium))
+                            Text("• Best departure time comparisons", style = style(12.sp, FontWeight.Medium))
+                        }
+                    }
                 }
             }
         }

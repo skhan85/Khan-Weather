@@ -151,13 +151,7 @@ struct TravelWeatherView: View {
                     }
                     waypointsCard(activeWaypoints(report))
                 } else {
-                    ContentUnavailableView {
-                        Label("Plan a drive", systemImage: "car.fill")
-                    } description: {
-                        Text("Pick a destination to see live traffic, road incidents, and the weather at each town when you arrive.")
-                    }
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.top, 24)
+                    emptyTravelCard
                 }
             }
             .padding(.horizontal, 16)
@@ -239,20 +233,65 @@ struct TravelWeatherView: View {
         }
     }
 
+    private var emptyTravelCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "car.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(.white.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Plan your drive")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("Pick a destination above to check the route.")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
+
+            Divider().overlay(.white.opacity(0.14))
+
+            VStack(alignment: .leading, spacing: 9) {
+                Label("Live traffic delays & road incidents", systemImage: "exclamationmark.triangle.fill")
+                Label("Weather hazards along every town", systemImage: "cloud.rain.fill")
+                Label("Best departure time comparisons", systemImage: "clock.arrow.2.circlepath")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.88))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
     private var routePickerCard: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
+                VStack(spacing: 4) {
+                    Circle().fill(.green).frame(width: 9, height: 9)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(.white.opacity(0.28))
+                        .frame(width: 2, height: viaPlace == nil ? 22 : 52)
+                    Image(systemName: "mappin.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.red)
+                }
+                .padding(.leading, 2)
+
                 VStack(spacing: 8) {
                     Button { pickingFor = .origin } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "circle.fill")
-                                .font(.system(size: 8))
-                                .foregroundStyle(.green)
                             Text(effectiveOrigin?.name ?? "Select origin")
-                                .font(.subheadline)
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(effectiveOrigin == nil ? .white.opacity(0.6) : .white)
                                 .lineLimit(1)
                             Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.4))
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
@@ -293,14 +332,14 @@ struct TravelWeatherView: View {
 
                     Button { pickingFor = .destination } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "mappin.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.red)
                             Text(destPlace?.name ?? "Where are you driving?")
-                                .font(.subheadline)
+                                .font(.subheadline.weight(destPlace == nil ? .regular : .medium))
                                 .foregroundStyle(destPlace == nil ? .white.opacity(0.6) : .white)
                                 .lineLimit(1)
                             Spacer()
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.45))
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
@@ -320,15 +359,18 @@ struct TravelWeatherView: View {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                         .background(.white.opacity(0.14), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(destPlace == nil)
+                .opacity(destPlace == nil ? 0.45 : 1)
             }
 
+            Divider().overlay(.white.opacity(0.12))
+
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     ForEach([0, 1, 2, 3], id: \.self) { offset in
                         let active = customDepartDate == nil && selectedOffsetHours == offset
                         Button {
@@ -341,7 +383,7 @@ struct TravelWeatherView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(active ? .black : .white)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, 11)
                                 .padding(.vertical, 7)
                                 .background(active ? Color.white : .white.opacity(0.14), in: Capsule())
                         }
@@ -360,7 +402,7 @@ struct TravelWeatherView: View {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                         .foregroundStyle(customDepartDate != nil ? .black : .white)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(customDepartDate != nil ? Color.white : .white.opacity(0.14), in: Capsule())
                     }
@@ -418,10 +460,8 @@ struct TravelWeatherView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
             }
-            .padding(.horizontal, -4)
+            .clipShape(Capsule())
         }
         .padding(12)
         .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 16))
