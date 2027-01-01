@@ -455,7 +455,7 @@ object ModelBlend {
     // toward the blended per-model peak; app-scores.md showed 0.9 left a +0.88° warm bias on
     // tomorrow's high against local stations, so 0.3 keeps the between-hour peak without overshooting.
     const val highAllowance = 0.3
-    const val lowAllowance = 0.2  // was 0.5; see ModelBlend.swift (app log scored Dec 12-30 2026)
+    const val lowAllowance = 0.5
     /** Regions whose hourly sky comes from the blend's cloud cover (ModelBlend.swift has the scores). */
     val skyBlendRegions = setOf("sw_asia")
 

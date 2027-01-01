@@ -324,7 +324,7 @@ class OpenMeteoProviderTest {
         ).applying(temps)
 
         close(8.3, forecast.daily[0].high, 0.001)
-        close(-0.95, forecast.daily[0].low, 0.001)
+        close(-1.25, forecast.daily[0].low, 0.001)
     }
 
     @Test fun diurnalBiasInterpolatesCyclicUTCIsolatesSpotsAndTapersNearAnchor() {

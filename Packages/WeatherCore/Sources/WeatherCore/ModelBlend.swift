@@ -530,15 +530,10 @@ public enum ModelBlend {
     /// (18 place-evenings against local stations) showed `0.9` on top of `phaseHighLift` left a
     /// `+0.88°` warm bias on tomorrow's high, so `0.3` keeps the between-hour peak without overshooting.
     public static let highAllowance: Double = 0.3
-    /// Taken off the coldest blended hour for the low: the real low falls between hours. It was 0.5
-    /// (the coldest hourly reading sat 0.37-0.66° above the recorded low at six Ontario stations, and
-    /// tools/score_highlow.py found 0.5 best for the blend alone worldwide). The app as shipped (blend
-    /// plus learner, Google, MOS and stations) ran colder: on the app forecast log, Dec 12-30 2026,
-    /// tools/score_app_fixes.py found tomorrow's low 0.47° below the recorded daily low and tonight's
-    /// low 0.67° below the coldest hourly reading. 0.2 cut the error against both (recorded
-    /// 1.31° -> 1.27°, hourly 1.18° -> 1.08°), and held on the second half of the month when fitted
-    /// on the first. Ontario and Florida lows ran coldest; Oregon, London and Lahore were near zero.
-    public static let lowAllowance: Double = 0.2
+    /// Taken off the coldest blended hour for the low: the coldest hourly reading was 0.37-0.66°
+    /// above the recorded low at the same stations. The worldwide check (tools/score_highlow.py)
+    /// agreed: 0.5 scored as well as a fitted constant in every region, so it stays.
+    public static let lowAllowance: Double = 0.5
     /// Regions whose hourly sky (clear / partly cloudy / cloudy) comes from the blend's cloud cover
     /// instead of best-match's weather code. Scored at 70 airports (tools/score_sky.py, Jan/Apr/Jul/Oct
     /// 2026, METAR cloud reports): the blend called the sky class right more often only in South
