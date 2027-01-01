@@ -176,5 +176,15 @@ class LightRainTest {
         assertEquals(Nowcast.Kind.rain, f.nowcast(now)?.kind)
         f.current.condition = WeatherCondition.snow
         assertEquals(Nowcast.Kind.snow, f.nowcast(now)?.kind)
+
+        // A real changeover stays: the blend has rain this hour and snow the next.
+        f.current.condition = WeatherCondition.rain
+        f.hourly = listOf(
+            HourlyForecast(now - 900, 1.0, condition = WeatherCondition.rain).apply { rain = 0.5 },
+            HourlyForecast(now + 2700, -1.0, condition = WeatherCondition.snow).apply { snowfall = 0.7 },
+        )
+        val slots = f.nowcastSlots(now)
+        assertEquals(PrecipitationKind.rain, slots.first().kind)
+        assertEquals(PrecipitationKind.snow, slots.last().kind)
     }
 }

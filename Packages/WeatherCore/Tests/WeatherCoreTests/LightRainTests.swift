@@ -291,5 +291,16 @@ final class LightRainTests: XCTestCase {
         XCTAssertEqual(f.nowcast(at: now)?.kind, .rain)
         f.current.condition = .snow
         XCTAssertEqual(f.nowcast(at: now)?.kind, .snow)
+
+        // A real changeover stays: the blend has rain this hour and snow the next.
+        f.current.condition = .rain
+        var h0 = HourlyForecast(time: now.addingTimeInterval(-900), temperature: 1, condition: .rain)
+        h0.rain = 0.5
+        var h1 = HourlyForecast(time: now.addingTimeInterval(2700), temperature: -1, condition: .snow)
+        h1.snowfall = 0.7
+        f.hourly = [h0, h1]
+        let slots = f.nowcastSlots(at: now)
+        XCTAssertEqual(slots.first?.kind, .rain)
+        XCTAssertEqual(slots.last?.kind, .snow)
     }
 }

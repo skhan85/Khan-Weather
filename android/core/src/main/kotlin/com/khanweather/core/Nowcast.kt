@@ -141,15 +141,17 @@ fun Forecast.nowcastSlots(now: Epoch = nowEpoch()): List<PrecipitationSlot> {
         for (i in 0 until fill) slots[i] = PrecipitationSlot(slots[i].time, w, if (snow) 0.0 else w, if (snow) w / 0.7 else 0.0)
     }
     // Same rain-or-snow call as the hour's (models' vote): no "Mixed" for a trace of model snow in rain.
+    val kindNow = modelPrecipitationKind(now)
     return slots.map { s ->
         if (!s.isWet || (s.rain <= 0.0 && s.snowfall <= 0.0)) return@map s
-        // A Now card that says rain or snow decides the type for the two hours (1 Jan 2027, 5:52 pm in
-        // Milton: card "Rain" at 1°, Next 2 hours "Snow stopping in about 1 hr 55 min"). Same as iOS.
-        if (current.condition.isPrecipitation) {
+        // A Now card that says rain or snow decides the type until the blend's own type changes (1 Jan
+        // 2027, 5:52 pm in Milton: card "Rain" at 1°, Next 2 hours "Snow stopping in about 1 hr 55 min").
+        // A later hour the blend calls differently (rain turning to snow) keeps its own type. Same as iOS.
+        val models = modelPrecipitationKind(s.time)
+        if (current.condition.isPrecipitation && (s.time < now + 900 || models == null || models == kindNow)) {
             return@map if (current.condition.isRainLike) PrecipitationSlot(s.time, s.precipitation, max(s.rain, s.precipitation), 0.0)
             else PrecipitationSlot(s.time, s.precipitation, 0.0, max(s.snowfall, s.precipitation / 0.7))
         }
-        val models = modelPrecipitationKind(s.time)
         val hour = hourly.lastOrNull { it.time <= s.time }
         // The first hour uses the air measured now (as the Now card does); later ones the forecast's.
         val firstHour = s.time < now + 3600

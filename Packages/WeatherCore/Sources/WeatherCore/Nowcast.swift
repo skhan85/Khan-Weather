@@ -184,21 +184,22 @@ public extension Forecast {
         // Each slot takes the same rain-or-snow call as its hour in the hourly list and on the Now
         // card (the models' vote, `RadarNow.typed`). Open-Meteo's 15-minute data puts a trace of snow
         // into most wet slots near 1°, which drew purple "Mixed" bars and "Rain and snow" in plain rain.
+        let kindNow = modelPrecipitationKind(at: now)
         return slots.map { s in
             guard s.isWet, s.rain > 0 || s.snowfall > 0 else { return s }
-            // A Now card that says rain or snow decides the type for the two hours, so the line can't
+            let models = modelPrecipitationKind(at: s.time)
+            // A Now card that says rain or snow decides the type until the blend's own type changes, so the line can't
             // say "Snow stopping" under "Rain". 1 Jan 2027, 5:52 pm in Milton: card "Rain" at 1° (it
             // was raining), Next 2 hours "Snow stopping in about 1 hr 55 min", because the slots took
-            // the models' snow vote while the card took the blend's rain. Models that have the type wrong
-            // now are no surer of it an hour on.
-            if current.condition.isPrecipitation {
+            // the wet-bulb rule on a rain-and-snow hour while the card took the blend's rain. A later hour
+            // the blend calls differently (rain turning to snow as it cools) keeps its own type.
+            if current.condition.isPrecipitation, s.time < now.addingTimeInterval(900) || models == nil || models == kindNow {
                 if current.condition.isRainLike {
                     return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: max(s.rain, s.precipitation), snowfall: 0)
                 }
                 return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: 0,
                                          snowfall: max(s.snowfall, s.precipitation / 0.7))
             }
-            let models = modelPrecipitationKind(at: s.time)
             let hour = hourly.last(where: { $0.time <= s.time })
             // The first hour uses the air measured now (as the Now card does); later ones the forecast's.
             let firstHour = s.time < now.addingTimeInterval(3600)
