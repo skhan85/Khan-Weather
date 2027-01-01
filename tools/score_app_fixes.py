@@ -316,6 +316,32 @@ def main():
             out.append(f"| {place} | {base_pp[place]:.2f}° ({b:+.2f}) | " +
                        " | ".join(f"{shown[n][place]:.2f}°" for n in names) + " |")
         out.append("")
+    # Each truth station's own bias for the lows and highs, to see whether a place's error comes
+    # from the app or from where its stations sit (lakeshore stations keep winter nights mild).
+    out += ["## Bias by station (as shown)", "", "| Place | Station | Tonight's low | Tomorrow's high | Nights |", "|---|---|---|---|---|"]
+    for place in sorted(obs):
+        temps = obs[place][0]
+        tz = TZ[place]
+        for st, series in temps.items():
+            lo_e, hi_e = [], []
+            for snap in snaps:
+                if snap["place"] != place or "khan" not in snap["sources"]:
+                    continue
+                q = sa.quantities(snap).get("khan", {})
+                d = date.fromisoformat(snap["date"])
+                if "tonight_low" in q:
+                    a, b = sa.window(tz, d, 19, 1, 7)
+                    t = sa.extreme(series, a, b, min)
+                    if t is not None:
+                        lo_e.append(q["tonight_low"] - t)
+                if "tomorrow_high" in q:
+                    a, b = sa.window(tz, d + timedelta(days=1), 7, 0, 19)
+                    t = sa.extreme(series, a, b, max)
+                    if t is not None:
+                        hi_e.append(q["tomorrow_high"] - (OLD_HIGH_EXTRA if snap["date"] < CHANGE_DAY else 0) - t)
+            f = lambda e: f"{sum(e) / len(e):+.2f}°" if e else ""
+            out.append(f"| {place} | {sa.ECCC.get(st, st)} | {f(lo_e)} | {f(hi_e)} | {len(lo_e)} |")
+    out.append("")
     print("\n".join(out))
     print()
     print(recorded_section(snaps, obs, start, end))
