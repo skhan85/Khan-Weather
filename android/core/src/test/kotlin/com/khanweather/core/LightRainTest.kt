@@ -168,4 +168,13 @@ class LightRainTest {
         assertTrue(f.nowcast(now)!!.text.startsWith("Rain starting in about"))
         assertNotNull(f.nowcast(now)?.minutesUntilChange)
     }
+    /** 1 Jan 2027, 5:52 pm in Milton: card "Rain" at 1°, models' slots all snow: "Snow stopping in 1 hr 55 min". */
+    @Test fun nextTwoHoursTakesTheCardsRainOrSnow() {
+        val f = forecast(1.0, 93.0).apply { current.condition = WeatherCondition.rain; modelsWet(10) }
+        f.minutely = f.minutely.map { PrecipitationSlot(it.time, 0.1, 0.0, 0.14) }
+        assertEquals(PrecipitationKind.rain, f.nowcastSlots(now).first()?.kind)
+        assertEquals(Nowcast.Kind.rain, f.nowcast(now)?.kind)
+        f.current.condition = WeatherCondition.snow
+        assertEquals(Nowcast.Kind.snow, f.nowcast(now)?.kind)
+    }
 }

@@ -186,6 +186,18 @@ public extension Forecast {
         // into most wet slots near 1°, which drew purple "Mixed" bars and "Rain and snow" in plain rain.
         return slots.map { s in
             guard s.isWet, s.rain > 0 || s.snowfall > 0 else { return s }
+            // A Now card that says rain or snow decides the type for the two hours, so the line can't
+            // say "Snow stopping" under "Rain". 1 Jan 2027, 5:52 pm in Milton: card "Rain" at 1° (it
+            // was raining), Next 2 hours "Snow stopping in about 1 hr 55 min", because the slots took
+            // the models' snow vote while the card took the blend's rain. Models that have the type wrong
+            // now are no surer of it an hour on.
+            if current.condition.isPrecipitation {
+                if current.condition.isRainLike {
+                    return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: max(s.rain, s.precipitation), snowfall: 0)
+                }
+                return PrecipitationSlot(time: s.time, precipitation: s.precipitation, rain: 0,
+                                         snowfall: max(s.snowfall, s.precipitation / 0.7))
+            }
             let models = modelPrecipitationKind(at: s.time)
             let hour = hourly.last(where: { $0.time <= s.time })
             // The first hour uses the air measured now (as the Now card does); later ones the forecast's.

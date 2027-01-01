@@ -279,4 +279,17 @@ final class LightRainTests: XCTestCase {
         XCTAssertTrue(f.nowcast(at: now)?.text.hasPrefix("Rain starting in about") == true)
         XCTAssertNotNil(f.nowcast(at: now)?.minutesUntilChange)
     }
+    /// 1 Jan 2027, 5:52 pm in Milton: card "Rain" at 1° (raining), models' 15-minute data all snow,
+    /// Next 2 hours "Snow stopping in about 1 hr 55 min".
+    func testNextTwoHoursTakesTheCardsRainOrSnow() {
+        let now = Date()
+        var f = forecast(temperature: 1, humidity: 93)
+        f.current.condition = .rain
+        f.minutely = f.minutely.map { PrecipitationSlot(time: $0.time, precipitation: 0.1, rain: 0, snowfall: 0.14) }
+        modelsWet(&f, 10)
+        XCTAssertEqual(f.nowcastSlots(at: now).first?.kind, .rain)
+        XCTAssertEqual(f.nowcast(at: now)?.kind, .rain)
+        f.current.condition = .snow
+        XCTAssertEqual(f.nowcast(at: now)?.kind, .snow)
+    }
 }
