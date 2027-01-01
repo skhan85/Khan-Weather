@@ -32,6 +32,15 @@ class ModelAgreementTest {
         assertTrue(dayDetail.explanation.contains("7 of 8 models call it wet"))
     }
 
+    @Test fun widgetNoteOnlyWhenModelsReallyDisagree() {
+        val day = DailyForecast(date = now, high = 8.0, low = 2.0, condition = WeatherCondition.overcast, modelSpread = 3.0)
+        assertEquals(null, ModelAgreement.widgetNote(day))
+        assertEquals("Models disagree today", ModelAgreement.widgetNote(day.copy(modelSpread = 5.0)))
+        val split = HourlyForecast(time = now + 3600, temperature = 5.0, condition = WeatherCondition.overcast,
+            modelCount = 8, modelsWet = 4)
+        assertEquals("Models disagree today", ModelAgreement.widgetNote(day, listOf(split)))
+    }
+
     @Test fun anomalyDetectionDownweightsOutlierAndKeepsCoreConfidence() {
         val temps = mapOf(
             WeatherModel.europeAI to 10.0,

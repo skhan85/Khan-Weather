@@ -127,6 +127,11 @@ object ModelAgreement {
         return ConfidenceDetail(level, score, tLevel, pLevel, explanation, uncertaintyKind, outliers)
     }
 
+    /** The large widget's one-line note when today's models really disagree (spread over 4.5°, or a
+     *  wide spread with the models split on rain). null on ordinary days, as on iPhone. */
+    fun widgetNote(day: DailyForecast, hours: List<HourlyForecast> = emptyList()): String? =
+        if (confidence(day, hours)?.uncertaintyKind == UncertaintyKind.genuinelyUncertain) "Models disagree today" else null
+
     fun confidence(
         day: DailyForecast,
         hours: List<HourlyForecast> = emptyList(),

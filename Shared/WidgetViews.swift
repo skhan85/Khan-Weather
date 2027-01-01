@@ -140,6 +140,12 @@ struct KhanWeatherWidgetView: View {
 
     private func temp(_ c: Double?) -> String { WeatherFormat.temperature(c, unit: entry.unit) }
 
+    /// "Models disagree today" on the large widget when today's models really diverge.
+    private var uncertaintyNote: String? {
+        guard let today = entry.days.first else { return nil }
+        return ModelAgreement.widgetNote(for: today, hours: entry.hours)
+    }
+
     var body: some View {
         if let current = entry.current {
             switch family {
@@ -340,9 +346,14 @@ struct KhanWeatherWidgetView: View {
                     Text("L \(temp(entry.low))").font(.subheadline.weight(.bold)).foregroundStyle(.white.opacity(0.85))
                 }
             }
-            if let line = entry.alert ?? entry.nowcast {
+            if let line = entry.alert ?? entry.nowcast ?? uncertaintyNote {
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2).fill(Brand.gold).frame(width: 3, height: 16)
+                    if entry.alert == nil && entry.nowcast == nil {
+                        Image(systemName: "person.3")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Brand.gold)
+                    }
                     Text(line).font(.caption.weight(.semibold)).lineLimit(1)
                 }
             }

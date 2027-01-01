@@ -193,6 +193,10 @@ fun DailyContent(data: WidgetData?) {
             WidgetFrame(data) { d ->
                 Column(GlanceModifier.fillMaxSize()) {
                     Header(d)
+                    // "Models disagree today" when nothing more urgent holds the line, as on iPhone.
+                    val note = if (d.alert == null && d.forecast.nowcast() == null)
+                        d.forecast.displayDay()?.let { ModelAgreement.widgetNote(it, d.forecast.hoursStartingNow(count = 6)) } else null
+                    if (note != null) Text("👥 $note", style = ts(12.sp, FontWeight.Bold, gold), maxLines = 1)
                     Spacer(GlanceModifier.height(6.dp))
                     HoursRow(d)
                     Spacer(GlanceModifier.height(6.dp))
