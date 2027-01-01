@@ -1,0 +1,27 @@
+name: Score app high/low fixes
+
+# Tries fixes for Khan Weather's daily high and low on the app forecast log
+# (tools/score_app_fixes.py) against the same stations as Score apps. On demand, and when the tool changes.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/score_app_fixes.py, .github/workflows/score-app-fixes.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the log
+        run: |
+          git fetch --depth=1 origin app-forecast-log
+          git show FETCH_HEAD:app-forecast-log.jsonl > /tmp/app-forecast-log.jsonl
+      - name: Score
+        run: |
+          python3 tools/score_app_fixes.py /tmp/app-forecast-log.jsonl | tee /tmp/fixes.md
+          cat /tmp/fixes.md >> "$GITHUB_STEP_SUMMARY"
