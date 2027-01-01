@@ -445,6 +445,7 @@ object Notifier {
 
     /** "Rain starting in about 25 min, around 3:40 PM." and what backs it ("7 of 10 models agree."). */
     fun rainBody(n: Nowcast, now: Epoch, zone: String, why: String? = null): String {
+        if (n.unconfirmed) return n.text + "." + (why?.let { " $it" } ?: "")
         val c = n.change as? Nowcast.Change.Starting ?: return n.text + "."
         return "${n.text}, around ${TimeText.time(now + c.minutes * 60.0, zone)}." + (why?.let { " $it" } ?: "")
     }

@@ -90,7 +90,9 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                                 if (i == 0 && firstIsNow) GoldPill("Now", 13.sp)
                                 else Text(TimeText.hour(h.time, zone), style = style(13.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.88f)),
                                     maxLines = 1, modifier = Modifier.padding(vertical = 2.dp))
-                                IconBadge(h.copy().apply { promoteLikelyPrecipitation() }.condition, h.isDay, 38.dp, mixed = h.isMixedPrecipitation)
+                                // The "Now" column shows the Now card's own sky (1 Jan 2027, Milton: "Overcast" card, rain icon here).
+                                val shown = if (i == 0 && firstIsNow) h.condition else h.copy().apply { promoteLikelyPrecipitation() }.condition
+                                IconBadge(shown, h.isDay, 38.dp, mixed = h.isMixedPrecipitation)
                             }
                         }
                     }

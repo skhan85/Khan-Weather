@@ -48,7 +48,7 @@ struct HourlyCurve: View {
                         } label: {
                             VStack(spacing: 8) {
                                 timeLabel(index: index, hour: hour)
-                                IconBadge(condition: Self.displayCondition(for: hour), isDay: hour.isDay, size: 38, mixed: hour.isMixedPrecipitation)
+                                IconBadge(condition: firstIsNow && index == 0 ? hour.condition : Self.displayCondition(for: hour), isDay: hour.isDay, size: 38, mixed: hour.isMixedPrecipitation)
                             }
                             .frame(width: columnWidth)
                             .contentShape(Rectangle())
@@ -333,6 +333,9 @@ struct HourlyCurve: View {
         .accessibilityHidden(true)
     }
 
+    /// A later hour's icon shows rain when rain is likely in it. The "Now" column shows the Now card's
+    /// own sky instead: 1 Jan 2027, 3:11 pm in Milton, the card said "Overcast" (it was dry) and the
+    /// Now column showed a rain cloud from the hour's 48% and the models' rain.
     private static func displayCondition(for hour: HourlyForecast) -> WeatherCondition {
         var h = hour
         h.promoteLikelyPrecipitation()

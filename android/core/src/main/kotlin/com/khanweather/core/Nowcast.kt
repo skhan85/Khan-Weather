@@ -14,7 +14,20 @@ data class Nowcast(
      * that were wet again from 7:15, while The Weather Network said "On and off rain".
      */
     val resumesInMinutes: Int? = null,
+    /**
+     * With [Change.Starting]: no radar shows it coming, only the models' 15-minute rain (1 Jan 2027,
+     * 3:11 pm in Milton: "Rain starting in about 5 min" with no radar reading, and it stayed dry).
+     * Models know the hour, not the minute, so no countdown (iOS `unconfirmed`).
+     */
+    val unconfirmed: Boolean = false,
 ) {
+    private val possibleText: String?
+        get() {
+            val c = change as? Change.Starting ?: return null
+            if (!unconfirmed) return null
+            return "${kind.noun} possible ${if (c.minutes <= 60) "within the hour" else "in the next 2 hours"}"
+        }
+
     enum class Kind(val noun: String) { rain("Rain"), snow("Snow"), mixed("Rain and snow") }
 
     sealed class Change {
@@ -30,7 +43,7 @@ data class Nowcast(
 
     /** Minutes until the change, null while it rains or snows on through the window. */
     val minutesUntilChange: Int?
-        get() = when (val c = change) {
+        get() = if (unconfirmed && change is Change.Starting) null else when (val c = change) {
             is Change.Starting -> c.minutes
             is Change.Stopping -> c.minutes
             is Change.Heavier -> c.minutes
@@ -38,7 +51,7 @@ data class Nowcast(
         }
 
     val text: String
-        get() = when (val c = change) {
+        get() = possibleText ?: when (val c = change) {
             is Change.Starting -> "${kind.noun} starting in about ${duration(c.minutes)}"
             is Change.Stopping -> if (resumesInMinutes != null) "On and off ${kind.noun.lowercase()} for the next 2 hours"
                 else "${kind.noun} stopping in about ${duration(c.minutes)}"
@@ -49,7 +62,7 @@ data class Nowcast(
 
     /** Fits a small widget: "Rain in 25 min", "Snow ends in 1 hr". */
     val shortText: String
-        get() = when (val c = change) {
+        get() = if (unconfirmed && change is Change.Starting) "${kind.noun} possible" else when (val c = change) {
             is Change.Starting -> "${kind.noun} in ${duration(c.minutes)}"
             is Change.Stopping -> if (resumesInMinutes != null) "On and off ${kind.noun.lowercase()}"
                 else "${kind.noun} ends in ${duration(c.minutes)}"
@@ -297,12 +310,16 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain } &&
         rainDueIsBacked(slots)
     val wet = rainReportsHere
+    // 1 Jan 2027, 3:11 pm in Milton: Campbellville (8 km) reported rain, 7 of 10 models wet, rain due in
+    // 5 min, card "Overcast" at 87% (one report needed 90%). A report within 10 km with rain due this
+    // hour counts like two farther ones (iOS `wetReportIsLocal`).
+    val wetReportIsLocal = (observation?.nearbyWetKm ?: Double.POSITIVE_INFINITY) <= Observation.localRadiusKm
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
     } else if (wet.size >= widespreadWetReports && (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare &&
         current.temperature > 1 &&
-        rh >= (if (wet.size >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
+        rh >= (if (wet.size >= 2 || (rainSoon && wetReportIsLocal)) regionalWetHumidity else damperDrizzleHumidity) &&
         c != WeatherCondition.partlyCloudy) {
         "light rain reported at ${wet.take(2).joinToString(" and ")} (radar can't see it here)"
     } else if (rainSoon && rh >= damperDrizzleHumidity && c != WeatherCondition.partlyCloudy) {
@@ -376,7 +393,9 @@ fun Forecast.nowcast(now: Epoch = nowEpoch()): Nowcast? {
     val start = slots.indexOfFirst { it.isWet }
     if (start < 0) return null
     val run = slots.drop(start).takeWhile { it.isWet }
-    return Nowcast(Nowcast.kind(run), Nowcast.Change.Starting(Nowcast.minutes(now, startTime(slots[start], now))))
+    // Radar that shows nothing coming (or didn't answer) leaves only the models' timing.
+    val unconfirmed = nowcastEvidence?.let { it.radarFirstEcho == null && it.reportWet != true } ?: false
+    return Nowcast(Nowcast.kind(run), Nowcast.Change.Starting(Nowcast.minutes(now, startTime(slots[start], now))), unconfirmed = unconfirmed)
 }
 
 /**
@@ -399,7 +418,7 @@ object RainHeadsUp {
      */
     fun plannedSoon(nowcast: Nowcast?, now: Epoch = nowEpoch()): Pair<Epoch, Epoch>? {
         val c = nowcast?.change as? Nowcast.Change.Starting ?: return null
-        if (c.minutes <= lookAhead) return null
+        if (c.minutes <= lookAhead || nowcast.unconfirmed) return null
         val start = now + c.minutes * 60.0
         return (start - 20 * 60) to start
     }
