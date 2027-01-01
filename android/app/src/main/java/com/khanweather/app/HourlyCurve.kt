@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +63,10 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
     var mode by remember { mutableStateOf(Prefs.prefs.getString("hourlyMode", null)?.takeIf { it in listOf("Temp", "Rain", "Snow", "Wind", "Gusts") } ?: "Temp") }
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
     val colPx = with(LocalDensity.current) { col.toPx() }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
     Column {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (m in listOf("Temp", "Rain", "Snow", "Wind", "Gusts")) {
@@ -71,7 +77,10 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(if (on) Gold else Color.White.copy(alpha = 0.12f))
-                        .clickable { mode = m; selectedIndex = null }
+                        .clickable {
+                            mode = m; selectedIndex = null
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         .semantics {
                             contentDescription = "$m chart"
                             selected = on

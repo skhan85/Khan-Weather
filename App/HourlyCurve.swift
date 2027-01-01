@@ -39,6 +39,8 @@ struct HourlyCurve: View {
                 Spacer()
             }
             .padding(.horizontal, 12)
+            .sensoryFeedback(.selection, trigger: mode)
+            .sensoryFeedback(.selection, trigger: selectedIndex)
             ScrollView(.horizontal, showsIndicators: false) {
             VStack(spacing: 6) {
                 HStack(spacing: 0) {

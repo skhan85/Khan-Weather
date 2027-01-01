@@ -44,6 +44,13 @@ object Prefs {
         get() = sp.getBoolean("unitsChosen", false)
         set(v) = sp.edit().putBoolean("unitsChosen", v).apply()
 
+    var quietHoursEnabled: Boolean
+        get() = sp.getBoolean("quietHoursEnabled", false)
+        set(v) = sp.edit().putBoolean("quietHoursEnabled", v).apply()
+    var quietHoursAllowSevere: Boolean
+        get() = sp.getBoolean("quietHoursAllowSevere", true)
+        set(v) = sp.edit().putBoolean("quietHoursAllowSevere", v).apply()
+
     /** Whether any unit was ever saved (someone updating from a version without the question). */
     val hasSavedUnits: Boolean
         get() = listOf("temperatureUnit", "windUnit", "precipitationUnit", "pressureUnit", "distanceUnit").any { sp.contains(it) }

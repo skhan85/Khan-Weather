@@ -90,6 +90,12 @@ fun SettingsScreen(onChanged: () -> Unit, onReload: () -> Unit = {}) {
                 Choice("Rain & storm frequency", listOf("frequent", "standard"), Prefs.notificationFrequency,
                     { if (it == "standard") "Standard (3 h cooldown)" else "Frequent (1 h cooldown)" }) { Prefs.notificationFrequency = it; changed() }
                 RowDivider()
+                SettingSwitch("Quiet hours (10 PM – 7 AM)", Prefs.quietHoursEnabled) { Prefs.quietHoursEnabled = it; changed() }
+                if (Prefs.quietHoursEnabled) {
+                    RowDivider()
+                    SettingSwitch("Allow severe weather alerts", Prefs.quietHoursAllowSevere) { Prefs.quietHoursAllowSevere = it; changed() }
+                }
+                RowDivider()
                 Choice("Wind gust alert", listOf(0.0, 40.0, 50.0, 60.0), Prefs.thresholdGustKmh,
                     { if (it <= 0) "Off" else "${it.toInt()}+ km/h" }) { Prefs.thresholdGustKmh = it; changed() }
                 RowDivider()

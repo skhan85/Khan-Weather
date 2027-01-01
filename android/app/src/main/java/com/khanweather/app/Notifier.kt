@@ -110,6 +110,8 @@ object Notifier {
 
     internal fun post(context: Context, channel: String, id: Int, title: String, body: String) {
         if (!canPost(context)) return
+        val hour = java.time.LocalTime.now().hour
+        if (id != 1 && QuietHours.isQuiet(hour, Prefs.quietHoursEnabled) && (channel != ALERTS || !Prefs.quietHoursAllowSevere)) return
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val icon = if (channel == ALERTS) android.R.drawable.ic_dialog_alert else R.drawable.ic_weather_notif

@@ -38,6 +38,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -202,6 +205,7 @@ fun ForecastList(
                 }
                 HomeCard.daily -> {
                 var showExtendedDays by remember { mutableStateOf(false) }
+                val haptic = LocalHapticFeedback.current
                 Section("${forecast.daily.size}-day forecast", Icons.Filled.CalendarMonth, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                     WeekOutlook.text(days, zone)?.let {
                         Text(it, style = style(14.sp, FontWeight.SemiBold), modifier = Modifier.padding(vertical = 10.dp))
@@ -211,7 +215,10 @@ fun ForecastList(
                         if (i == OpenMeteoProvider.LESS_CERTAIN_FROM) {
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .clickable(onClickLabel = if (showExtendedDays) "Hide extended days" else "Show extended days") { showExtendedDays = !showExtendedDays }
+                                    .clickable(onClickLabel = if (showExtendedDays) "Hide extended days" else "Show extended days") {
+                                        showExtendedDays = !showExtendedDays
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                     .padding(top = 10.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -433,6 +440,26 @@ fun NowCard(
                     Text(placeName, style = style(17.sp, FontWeight.Bold, shadow = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f))
                 } else Spacer(Modifier.weight(1f))
+                val context = LocalContext.current
+                val condText = observation?.conditionText ?: current.condition.description
+                val shareSummary = buildString {
+                    append("${placeName ?: "Current location"}: ${WeatherFormat.temperature(current.temperature)}, $condText")
+                    if (today != null) append(" · H ${WeatherFormat.temperature(today.high)} / L ${WeatherFormat.temperature(today.low)}")
+                    if (pill != null) append(" · $pill")
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.22f))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                        .clickable {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, shareSummary)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Share forecast"))
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) { Icon(Icons.Filled.Share, "Share current forecast", tint = Color.White, modifier = Modifier.size(15.dp)) }
+                Spacer(Modifier.width(8.dp))
                 if (onReport != null) {
                     Box(
                         Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.22f))

@@ -66,3 +66,15 @@ object ThresholdAlerts {
         return hits
     }
 }
+
+/** Overnight quiet hours helper shared between iPhone and Android. */
+object QuietHours {
+    fun isQuiet(hour: Int, enabled: Boolean, startHour: Int = 22, endHour: Int = 7): Boolean {
+        if (!enabled || startHour == endHour) return false
+        return if (startHour > endHour) {
+            hour >= startHour || hour < endHour
+        } else {
+            hour >= startHour && hour < endHour
+        }
+    }
+}

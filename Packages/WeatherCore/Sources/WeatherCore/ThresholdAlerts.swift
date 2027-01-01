@@ -63,3 +63,14 @@ public enum ThresholdAlerts {
         return hits
     }
 }
+
+/// Overnight quiet hours helper shared between iPhone and Android.
+public enum QuietHours {
+    public static func isQuiet(hour: Int, enabled: Bool, startHour: Int = 22, endHour: Int = 7) -> Bool {
+        guard enabled, startHour != endHour else { return false }
+        if startHour > endHour {
+            return hour >= startHour || hour < endHour
+        }
+        return hour >= startHour && hour < endHour
+    }
+}
