@@ -64,7 +64,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val widgetPreview = intent?.getBooleanExtra("widgetPreview", false) == true
         // CI: open straight onto the full radar map.
-        val radarScreen = intent?.getBooleanExtra("radarScreen", false) == true
+        val openScreen = intent?.getStringExtra("openScreen")
+        val radarScreen = intent?.getBooleanExtra("radarScreen", false) == true || openScreen == "radar"
+        val travelScreen = openScreen == "travel"
         // CI screenshots: `--es units us` answers the first-launch question.
         // CI screenshots: open the report picker, or act as if this phone just reported drizzle.
         Prefs.prefs.edit().putBoolean("showReportSheet", intent?.getBooleanExtra("showReportSheet", false) == true).apply()
@@ -81,15 +83,23 @@ class MainActivity : ComponentActivity() {
             if (widgetPreview) Box(Modifier.fillMaxSize()) {
                 SkyBackground(WeatherCondition.overcast, true)
                 Box(Modifier.systemBarsPadding()) { com.khanweather.app.widget.WidgetPreviewScreen() }
-            } else App(model, startOnRadar = radarScreen)
+            } else App(model, startOnRadar = radarScreen, startOnTravel = travelScreen)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App(model: WeatherViewModel, startOnRadar: Boolean = false) {
-    var stack by remember { mutableStateOf(if (startOnRadar) listOf(Screen.Main, Screen.Radar) else listOf<Screen>(Screen.Main)) }
+fun App(model: WeatherViewModel, startOnRadar: Boolean = false, startOnTravel: Boolean = false) {
+    var stack by remember {
+        mutableStateOf(
+            when {
+                startOnRadar -> listOf(Screen.Main, Screen.Radar)
+                startOnTravel -> listOf(Screen.Main, Screen.Travel)
+                else -> listOf<Screen>(Screen.Main)
+            }
+        )
+    }
     var selectedId by remember { mutableStateOf(Prefs.selectedPlaceId?.takeIf { id -> Prefs.places.any { it.id == id } }) }
     var settingsVersion by remember { mutableIntStateOf(0) }
     var radarRefreshKey by remember { mutableIntStateOf(0) }

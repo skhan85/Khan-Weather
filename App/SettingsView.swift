@@ -29,6 +29,8 @@ struct SettingsView: View {
     @AppStorage(AlertNotifier.thresholdGustKey) private var thresholdGustKmh = 0.0
     @AppStorage(AlertNotifier.thresholdDewPointKey) private var thresholdDewPointC = 0.0
     @AppStorage(AlertNotifier.thresholdAqhiKey) private var thresholdAqhi = 0.0
+    @AppStorage(AlertNotifier.quietHoursKey) private var quietHoursEnabled = false
+    @AppStorage(AlertNotifier.quietHoursAllowSevereKey) private var quietHoursAllowSevere = true
     @AppStorage(DisplaySettings.showAirQualityKey) private var showAirQuality = true
     @AppStorage(ObservationSource.hyperlocalKey) private var useHyperlocalPWS = ObservationSource.hyperlocalDefault
     @State private var notificationsDenied = false
@@ -155,6 +157,10 @@ struct SettingsView: View {
                         }
                     Picker("Rain & storm frequency", selection: $notificationFrequency) {
                         ForEach(AlertNotifier.Frequency.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Toggle("Quiet hours (10 PM – 7 AM)", isOn: $quietHoursEnabled)
+                    if quietHoursEnabled {
+                        Toggle("Allow severe weather alerts", isOn: $quietHoursAllowSevere)
                     }
                     Picker("Wind gust alert", selection: $thresholdGustKmh) {
                         Text("Off").tag(0.0)

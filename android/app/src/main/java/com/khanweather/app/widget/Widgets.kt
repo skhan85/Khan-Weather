@@ -126,8 +126,14 @@ private fun Header(d: WidgetData, big: Int = 42) {
         }
         Icon(c.condition, c.isDay, 40)
     }
-    Text("$subTemp · " + (d.forecast.nowcast()?.shortText ?: (d.forecast.observation?.conditionText ?: c.condition.description)),
-        style = ts(12.sp, FontWeight.Bold, dim), maxLines = 1)
+    val nowcastText = d.forecast.nowcast()?.shortText
+    Text("$subTemp · " + (nowcastText ?: (d.forecast.observation?.conditionText ?: c.condition.description)),
+        style = ts(12.sp, FontWeight.Bold, dim), maxLines = 1,
+        modifier = if (nowcastText != null) {
+            GlanceModifier.clickable(actionStartActivity<MainActivity>(
+                androidx.glance.action.actionParametersOf(androidx.glance.action.ActionParameters.Key<String>("openScreen") to "radar")
+            ))
+        } else GlanceModifier)
     val alert = d.alert
     if (alert != null) Text("⚠ ${alert.title}", style = ts(12.sp, FontWeight.Bold, gold), maxLines = 1)
     else if (today != null) Text("H ${WeatherFormat.temperature(today.high)} · L ${WeatherFormat.temperature(today.low)}", style = ts(12.sp, FontWeight.Bold), maxLines = 1)

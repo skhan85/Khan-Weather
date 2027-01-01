@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showingPlaces = false
     @State private var showingSettings = false
     @State private var showingTravel = false
+    @State private var showingRadar = false
     @State private var pendingTravelRoute: SavedTravelRoute?
     @State private var lastReload: Date = .distantPast
     // Watched so the forecast redraws when units change in Settings.
@@ -36,6 +37,14 @@ struct ContentView: View {
         .onAppear {
             // CI screenshots: "-settingsScreen YES" opens Settings.
             if UserDefaults.standard.bool(forKey: "settingsScreen") { showingSettings = true }
+        }
+        .onOpenURL { url in
+            switch url.host {
+            case "radar": showingRadar = true
+            case "travel": showingTravel = true
+            case "settings": showingSettings = true
+            default: break
+            }
         }
         .onChange(of: places.selectedID) { _, _ in
             Task { await reload() }
@@ -183,6 +192,11 @@ struct ContentView: View {
                     places: places,
                     pendingRoute: $pendingTravelRoute
                 )
+            }
+            .navigationDestination(isPresented: $showingRadar) {
+                if case .loaded(let forecast) = model.state {
+                    RadarMapView(center: forecast.location, timeZone: forecast.timeZone)
+                }
             }
             .sheet(isPresented: $showingPlaces) {
                 PlacesView(store: places) { model.cachedPreview(for: $0) }
@@ -659,6 +673,7 @@ private struct ForecastList: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .sensoryFeedback(.selection, trigger: showExtendedDays)
                     .accessibilityLabel(showExtendedDays ? "Hide days \(OpenMeteoProvider.lessCertainFrom + 1) to \(days.count)" : "Show days \(OpenMeteoProvider.lessCertainFrom + 1) to \(days.count)")
                 }
                 if index < OpenMeteoProvider.lessCertainFrom || showExtendedDays {
@@ -918,6 +933,18 @@ struct CurrentConditionsView: View {
         .sheet(isPresented: $showingAlerts) {
             AlertsSheet(alerts: alerts, timeZone: timeZone)
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: ownReport?.kind)
+    }
+
+    private var shareSummary: String {
+        let place = placeName ?? "Current location"
+        let temp = WeatherFormat.temperature(current.temperature)
+        var parts = ["\(place): \(temp), \(conditionText)"]
+        if let today {
+            parts.append("H \(WeatherFormat.temperature(today.high)) / L \(WeatherFormat.temperature(today.low))")
+        }
+        if let pillText { parts.append(pillText) }
+        return parts.joined(separator: " · ")
     }
 
     private var hasMore: Bool { trend != nil || wear != nil || vsNormal != nil || vsYesterday != nil || current.humidity != nil }
@@ -931,6 +958,15 @@ struct CurrentConditionsView: View {
                     .minimumScaleFactor(0.7)
             }
             Spacer()
+            ShareLink(item: shareSummary) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.footnote.weight(.semibold))
+                    .frame(width: 30, height: 26)
+                    .background(Capsule().fill(.black.opacity(0.22)))
+                    .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Share current forecast")
             if let onReportTap {
                 Button(action: onReportTap) {
                     Image(systemName: "hand.raised.fill")

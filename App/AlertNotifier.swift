@@ -21,6 +21,8 @@ enum AlertNotifier {
     static let thresholdGustKey = "thresholdGustKmh"
     static let thresholdDewPointKey = "thresholdDewPointC"
     static let thresholdAqhiKey = "thresholdAqhi"
+    static let quietHoursKey = "quietHoursEnabled"
+    static let quietHoursAllowSevereKey = "quietHoursAllowSevere"
     private static let lastStormKey = "lastStormNotification"
     private static let lastFrostDayKey = "lastFrostNotificationDay"
     private static let lastSnowTonightDayKey = "lastSnowTonightDay"
@@ -56,6 +58,13 @@ enum AlertNotifier {
     /// Until it's switched either way, storm heads-ups follow the alert or rain switch.
     static var stormEnabled: Bool { defaults.object(forKey: stormKey) as? Bool ?? (isEnabled || rainEnabled) }
     static var morningBriefingEnabled: Bool { defaults.object(forKey: morningBriefingKey) as? Bool ?? true }
+    static var quietHoursEnabled: Bool { defaults.bool(forKey: quietHoursKey) }
+    static var quietHoursAllowSevere: Bool { defaults.object(forKey: quietHoursAllowSevereKey) as? Bool ?? true }
+    static func isQuietNow(_ now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        return QuietHours.isQuiet(hour: cal.component(.hour, from: now), enabled: quietHoursEnabled)
+    }
     static var frequency: Frequency {
         Frequency(rawValue: defaults.string(forKey: frequencyKey) ?? "") ?? .frequent
     }
@@ -260,6 +269,7 @@ enum AlertNotifier {
     }
 
     private static func post(_ a: WeatherAlert, place: String) async {
+        if isQuietNow(), !quietHoursAllowSevere { return }
         let content = UNMutableNotificationContent()
         content.title = "\(a.title) for \(place)"
         content.body = a.notificationBody
@@ -365,6 +375,7 @@ enum AlertNotifier {
             now: now,
             hourText: { TimeText.hour($0, forecast.timeZone) }
         )
+        guard !isQuietNow(now, timeZone: forecast.timeZone) else { return }
         let center = UNUserNotificationCenter.current()
         for hit in hits {
             let key = "lastThreshold_\(hit.kind)"
