@@ -35,7 +35,7 @@ import score_regions as sr  # noqa: E402
 
 MONTHS = os.environ.get("HL_MONTHS", "2026-01,2026-02,2026-03,2026-05,2026-07,2026-09,2026-10,2026-11,2026-12").split(",")
 LEADS = [1, 2]
-HIGH, LOW = 0.3, 0.5          # ModelBlend.highAllowance / lowAllowance today
+HIGH, LOW = 0.3, 0.2          # ModelBlend.highAllowance / lowAllowance today
 EXTRA = ["KHIO", "KORL", "KSFB", "EGLC", "CYHM", "KPDX"]
 TABLE = json.load(open(os.path.join(HERE, "..", "Packages", "WeatherCore", "blend-regions.json")))
 IDS = {v: k for k, v in sr.NAMES.items()}
