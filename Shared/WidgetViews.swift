@@ -140,15 +140,10 @@ struct KhanWeatherWidgetView: View {
 
     private func temp(_ c: Double?) -> String { WeatherFormat.temperature(c, unit: entry.unit) }
 
-    /// Short model-disagreement note for the large widget when blended models diverge today.
+    /// "Models disagree today" on the large widget when today's models really diverge.
     private var uncertaintyNote: String? {
-        guard let today = entry.days.first,
-              let detail = ModelAgreement.confidence(for: today, hours: entry.hours, unit: entry.unit),
-              detail.uncertaintyKind != .low else { return nil }
-        if detail.uncertaintyKind == .outlier, let first = detail.outlierModels.first {
-            return "\(first) differs"
-        }
-        return detail.uncertaintyKind.label
+        guard let today = entry.days.first else { return nil }
+        return ModelAgreement.widgetNote(for: today, hours: entry.hours)
     }
 
     var body: some View {

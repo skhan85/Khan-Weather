@@ -19,6 +19,17 @@ final class ModelAgreementTests: XCTestCase {
                  hourly: hours, daily: [], source: "t", fetchedAt: now)
     }
 
+    func testWidgetNoteOnlyWhenModelsReallyDisagree() {
+        var day = DailyForecast(date: now, high: 8, low: 2, condition: .overcast)
+        day.modelSpread = 3.0
+        XCTAssertNil(ModelAgreement.widgetNote(for: day), "ordinary winter spread says nothing")
+        day.modelSpread = 5.0
+        XCTAssertEqual(ModelAgreement.widgetNote(for: day), "Models disagree today")
+        day.modelSpread = 3.0
+        XCTAssertEqual(ModelAgreement.widgetNote(for: day, hours: [hour(1, temp: 5, count: 8, wet: 4)]),
+                       "Models disagree today", "wide spread and split on rain")
+    }
+
     func testWetNeedsHalfTheModels() {
         XCTAssertTrue(ModelAgreement.wetAgrees([hour(1, temp: 5, count: 7, wet: 4)], now: now))
         XCTAssertFalse(ModelAgreement.wetAgrees([hour(1, temp: 5, count: 7, wet: 2)], now: now))

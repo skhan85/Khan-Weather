@@ -184,6 +184,14 @@ public enum ModelAgreement {
                                 explanation: explanation, uncertaintyKind: uncertaintyKind, outlierModels: outliers)
     }
 
+    /// The large widget's one-line note when today's models really disagree (spread over 4.5°, or a
+    /// wide spread with the models split on rain). nil on ordinary days, so the line stays free for
+    /// alerts and Next 2 hours and doesn't say "normal spread" most winter days.
+    public static func widgetNote(for day: DailyForecast, hours: [HourlyForecast] = []) -> String? {
+        guard confidence(for: day, hours: hours)?.uncertaintyKind == .genuinelyUncertain else { return nil }
+        return "Models disagree today"
+    }
+
     /// Confidence and model-agreement explanation for a day, combining daily temperature spread
     /// with hourly precipitation model agreement.
     public static func confidence(for day: DailyForecast, hours: [HourlyForecast] = [],
