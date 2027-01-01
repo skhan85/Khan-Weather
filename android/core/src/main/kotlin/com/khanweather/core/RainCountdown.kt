@@ -69,8 +69,9 @@ data class RainCountdown(
         /** The countdown for a nowcast, or null when there's nothing to show (dry, or rain too far off). */
         fun from(nowcast: Nowcast?, motionQuality: Double? = null, now: Epoch = nowEpoch()): RainCountdown? {
             nowcast ?: return null
-            fun assess(minutes: Int): Pair<ForecastConfidence, Int> {
-                val q = motionQuality ?: if (minutes <= 30) 0.35 else 0.2
+            // A ± window only when the radar track's quality is known, as on iPhone.
+            fun assess(minutes: Int): Pair<ForecastConfidence?, Int?> {
+                val q = motionQuality ?: return Pair(null, null)
                 val w = RadarMotion.arrivalWindowMinutes(q, minutes)
                 val c = when {
                     w <= 5 -> ForecastConfidence.sure

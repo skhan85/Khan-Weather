@@ -42,8 +42,11 @@ public struct RainCountdown: Codable, Hashable, Sendable {
     /// The countdown for a nowcast, or nil when there's nothing to show (dry, or rain too far off).
     public static func from(_ nowcast: Nowcast?, motionQuality: Double? = nil, now: Date = Date()) -> RainCountdown? {
         guard let nowcast else { return nil }
-        func assess(_ minutes: Int) -> (ForecastConfidence, Int) {
-            let q = motionQuality ?? (minutes <= 30 ? 0.35 : 0.2)
+        // A ± window only when the radar track's quality is known. Nothing passes one yet, and a
+        // made-up "±5 min (high confidence)" on every countdown overstates a radar that has called
+        // false starts before (Dec 3 "rain in 40 min").
+        func assess(_ minutes: Int) -> (ForecastConfidence?, Int?) {
+            guard let q = motionQuality else { return (nil, nil) }
             let w = RadarMotion.arrivalWindowMinutes(quality: q, leadMinutes: minutes)
             let c: ForecastConfidence = w <= 5 ? .sure : (w <= 10 ? .fair : .unsure)
             return (c, w)

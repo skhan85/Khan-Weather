@@ -43,11 +43,14 @@ CACHE = os.environ.get("APP_SCORE_CACHE", "verify-cache")
 ECCC = {"6158731": "Pearson", "6153193": "Hamilton A", "6153301": "Hamilton RBG", "6143092": "Guelph",
         "6151061": "Burlington Piers", "6158359": "Toronto City Centre"}
 # Temperature stations per place (ECCC climate ids or ICAO), and the airport whose METARs say
-# whether it rained or snowed.
+# whether it rained or snowed. Lakeshore stations (Burlington Piers, Toronto City Centre on the
+# island) count only for Oakville, which is on the lake: on winter nights they ran 1-2.7° milder
+# than inland Milton and Mississauga (tools/score_app_fixes.py, Dec 2026), so they made every
+# app's lows look cold there.
 TRUTH = {
-    "milton": (["6158731", "6153193", "6153301", "6143092", "6151061"], "CYYZ"),
+    "milton": (["6158731", "6153193", "6153301", "6143092"], "CYYZ"),
     "oakville": (["6151061", "6158731", "6153301", "6158359"], "CYYZ"),
-    "mississauga": (["6158731", "6158359", "6151061"], "CYYZ"),
+    "mississauga": (["6158731"], "CYYZ"),
     "hillsboro": (["KHIO"], "KHIO"),
     "north-plains": (["KHIO"], "KHIO"),
     "altamonte-springs": (["KSFB", "KORL"], "KSFB"),
