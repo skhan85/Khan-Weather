@@ -326,6 +326,65 @@ def test_rollback_on_degradation_and_health_report():
     assert cell in rep["degraded_cells"], rep
     assert len(rep["recent_rollbacks"]) >= 1, rep
 
+
+def _models_off(out):
+    m = out["models"]
+    return not m["enabled"] and not m["rain_enabled"] and not m["short"] and not m["long"] and not m["rain"]
+
+
+def test_manual_rollback_turns_off_model_weights_until_the_cooldown_ends():
+    cell = L.cell_of(46.0, -81.0)
+    synth_models(cell, seed=8)
+    m = L.learn(cell, NOW)["models"]
+    assert m["enabled"] and m["rain_enabled"], m
+    assert _models_off(L.rollback_cell(cell, reason="test", now=NOW))
+    out = L.learn(cell, NOW + 3600)
+    assert _models_off(out), out["models"]
+    assert out["status"] == "rolled back", out["status"]
+    later = L.learn(cell, NOW + L.ROLLBACK_COOLDOWN_S + 60)
+    assert later["models"]["enabled"] and later["models"]["rain_enabled"], later["models"]
+    assert later["monitoring"]["health"] == "healthy", later["monitoring"]
+
+
+def test_degraded_model_weights_roll_back_by_themselves():
+    cell = L.cell_of(46.5, -81.5)
+    synth_models(cell, seed=9)
+    assert L.learn(cell, NOW)["models"]["enabled"]
+    real = L.check
+
+    def worse(ps, now, fit, score):
+        if fit in (L.fit_models, L.fit_rain_models):
+            return 100.0, 110.0, 100, 10
+        return real(ps, now, fit, score)
+    L.check = worse
+    try:
+        out = L.learn(cell, NOW + 3600)
+    finally:
+        L.check = real
+    assert _models_off(out), out["models"]
+    assert set(out["monitoring"]["rolled_back_now"]) == {"models", "models_rain"}, out["monitoring"]
+    kinds = {r["kind"] for r in L.read_jsonl(L.path("rollbacks.jsonl"), 0) if r["cell"] == cell}
+    assert kinds == {"models", "models_rain"}, kinds
+    assert _models_off(L.learn(cell, NOW + 7200))     # the cooldown holds though they'd pass again
+
+
+def test_model_weights_alone_count_as_correcting():
+    cell = L.cell_of(47.0, -82.0)
+    synth_models(cell, seed=10)
+    real = L.check
+
+    def only_models(ps, now, fit, score):
+        return real(ps, now, fit, score) if fit is L.fit_models else (100.0, 100.0, 100, 10)
+    L.check = only_models
+    try:
+        out = L.learn(cell, NOW)
+    finally:
+        L.check = real
+    assert out["models"]["enabled"] and not out["models"]["rain_enabled"], out["models"]
+    assert not out["temperature"]["enabled"] and not out["rain"]["enabled"]
+    assert out["status"] == "correcting", out["status"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

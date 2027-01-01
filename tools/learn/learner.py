@@ -66,6 +66,7 @@ MIN_DAYS = 10             # history needed before anything is switched on
 GAIN = 0.97               # learned error must be at most this share of the raw error
 ROLLBACK_RATIO = 1.02     # roll back an active correction if held-out error exceeds raw by >=2%
 ROLLBACK_COOLDOWN_S = 48 * 3600  # keep rolled-back correction off for 48h to avoid flapping
+ROLLBACK_KINDS = ("temperature", "rain", "models", "models_rain")
 HALF_LIFE_DAYS = 7
 TEMP_SHRINK_HOURS = 24    # per 3-hour block; ~8 days of data gives half the measured bias
 TEMP_CAP = 3.0
@@ -1108,6 +1109,23 @@ def learn(cell, now):
     obs = read_jsonl(path("obs", key + ".jsonl"), since)
     ps = pairs(fcs, obs)
     days = len({int(r["t"] // 86400) for r in obs if r["temp"] is not None or r["wet"] is not None})
+    # Monitoring & automatic rollback: if a previously active correction now degrades
+    # held-out accuracy (or is within an active rollback cooldown), keep it disabled and log it.
+    prev = load(path("learned", key + ".json"), None) or {}
+    prev_mon = prev.get("monitoring") or {}
+    cooldowns = dict(prev_mon.get("cooldowns") or {})
+    # Prune expired cooldowns
+    cooldowns = {k: v for k, v in cooldowns.items() if v > int(now)}
+    rolled_back = []
+
+    def _record_rollback(kind, reason, raw_val, lrn_val):
+        cooldowns[kind] = int(now) + ROLLBACK_COOLDOWN_S
+        rolled_back.append(kind)
+        append_jsonl(path("rollbacks.jsonl"), {
+            "t": int(now), "cell": cell, "kind": kind,
+            "reason": reason, "raw": raw_val, "learned": lrn_val,
+        })
+
     # Each model's track record first: the bias and the chance multiplier below are then measured on
     # the blend the app will show.
     m_raw, m_lrn, m_n, m_days = check(ps, now, fit_models, models_score)
@@ -1117,6 +1135,15 @@ def learn(cell, now):
     rm_fac = fit_rain_models(ps, now)
     rm_wet = sum(1 for p in ps if p[0] >= now - CHECK_DAYS * 86400 and p[6] == 1 and p[2] <= 48 and p[7])
     rm_ok = days >= MIN_DAYS and rm_days >= 7 and rm_n > 0 and rm_wet >= 10 and rm_lrn <= GAIN * rm_raw
+    # KHAN_LEARNER_ROLLBACK_MODELS_V1: the model weights roll back too, and before the bias and the
+    # chance multiplier are measured, so those are fitted on the blend the app will show.
+    prev_models = prev.get("models") or {}
+    if prev_models.get("enabled") and m_n > 0 and m_raw > 0 and m_lrn > ROLLBACK_RATIO * m_raw:
+        _record_rollback("models", "held_out_degradation", round(m_raw / m_n, 3), round(m_lrn / m_n, 3))
+    if prev_models.get("rain_enabled") and rm_n > 0 and rm_raw > 0 and rm_lrn > ROLLBACK_RATIO * rm_raw:
+        _record_rollback("models_rain", "held_out_degradation", round(rm_raw / rm_n, 4), round(rm_lrn / rm_n, 4))
+    m_ok = m_ok and "models" not in cooldowns
+    rm_ok = rm_ok and "models_rain" not in cooldowns
     models_out = {
         "enabled": bool(m_ok), "short": m_fac["short"] if m_ok else {}, "long": m_fac["long"] if m_ok else {},
         "measured_short": m_fac["short"], "measured_long": m_fac["long"],
@@ -1197,23 +1224,6 @@ def learn(cell, now):
     elif days >= MIN_DAYS:
         out["status"] = "no proven gain"
 
-    # Monitoring & automatic rollback: if a previously active correction now degrades
-    # held-out accuracy (or is within an active rollback cooldown), keep it disabled and log it.
-    prev = load(path("learned", key + ".json"), None) or {}
-    prev_mon = prev.get("monitoring") or {}
-    cooldowns = dict(prev_mon.get("cooldowns") or {})
-    # Prune expired cooldowns
-    cooldowns = {k: v for k, v in cooldowns.items() if v > int(now)}
-    rolled_back = []
-
-    def _record_rollback(kind, reason, raw_val, lrn_val):
-        cooldowns[kind] = int(now) + ROLLBACK_COOLDOWN_S
-        rolled_back.append(kind)
-        append_jsonl(path("rollbacks.jsonl"), {
-            "t": int(now), "cell": cell, "kind": kind,
-            "reason": reason, "raw": raw_val, "learned": lrn_val,
-        })
-
     if prev.get("temperature", {}).get("enabled") and t_n > 0 and t_raw > 0 and t_lrn > ROLLBACK_RATIO * t_raw:
         _record_rollback("temperature", "held_out_degradation", round(t_raw / t_n, 3), round(t_lrn / t_n, 3))
     if prev.get("rain", {}).get("enabled") and r_n > 0 and r_raw > 0 and r_lrn > ROLLBACK_RATIO * r_raw:
@@ -1231,7 +1241,7 @@ def learn(cell, now):
 
     # Recompute status after any cooldown/rollback enforcement
     if (out["temperature"]["enabled"] or out["rain"]["enabled"]
-            or out["models"].get("temp_enabled") or out["models"].get("rain_enabled")):
+            or out["models"].get("enabled") or out["models"].get("rain_enabled")):
         out["status"] = "correcting"
     elif cooldowns:
         out["status"] = "rolled back"
@@ -1257,7 +1267,7 @@ def rollback_cell(cell, reason="manual", now=None):
         cur = {"cell": cell, "updated": int(now), "days": 0, "status": "rolled back",
                "temperature": {"enabled": False, "bias_3h": [0.0] * 8},
                "rain": {"enabled": False, "pop_factor": 1.0},
-               "models": {"temp_enabled": False, "rain_enabled": False}}
+               "models": {"enabled": False, "short": {}, "long": {}, "rain_enabled": False, "rain": {}}}
     else:
         cur.setdefault("temperature", {})["enabled"] = False
         cur["temperature"]["bias_3h"] = [0.0] * 8
@@ -1266,16 +1276,15 @@ def rollback_cell(cell, reason="manual", now=None):
         cur["temperature"]["bias_3h_other"] = None
         cur.setdefault("rain", {})["enabled"] = False
         cur["rain"]["pop_factor"] = 1.0
-        cur.setdefault("models", {})["temp_enabled"] = False
-        cur["models"]["rain_enabled"] = False
+        cur.setdefault("models", {}).update(enabled=False, short={}, long={}, rain_enabled=False, rain={})
         cur["status"] = "rolled back"
         cur["updated"] = int(now)
 
     until = int(now) + ROLLBACK_COOLDOWN_S
     cur["monitoring"] = {
         "health": "degraded",
-        "cooldowns": {"temperature": until, "rain": until},
-        "rolled_back_now": ["temperature", "rain"],
+        "cooldowns": {k: until for k in ROLLBACK_KINDS},
+        "rolled_back_now": list(ROLLBACK_KINDS),
         "reason": reason,
     }
     save(learned_path, cur)
