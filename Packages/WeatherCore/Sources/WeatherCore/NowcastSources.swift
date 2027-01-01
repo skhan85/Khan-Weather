@@ -129,6 +129,10 @@ public extension Forecast {
             add(.radar, when(max(first, now.addingTimeInterval(6 * 60)), noun(at: first)), ev?.radarSource.map(Self.radarName), wet: true)
         } else if let source = ev?.radarSource {
             add(.radar, "Dry", Self.radarName(source), wet: false)
+        } else if radar != nil {
+            // Only the reading over the spot came back, dry, with no look-ahead (1 Jan 2027, Milton:
+            // no Radar box at all under "Rain starting in about 5 min").
+            add(.radar, "Dry", "Over this spot", wet: false)
         } else if ev?.radarNoReading == true {
             // Grey, like a box that disagrees: it says nothing either way.
             chips.append(NowcastChip(source: .radar, value: "No reading", detail: "Radar didn't answer", wet: false, agrees: false))

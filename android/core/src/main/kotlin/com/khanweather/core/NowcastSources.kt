@@ -124,6 +124,8 @@ fun Forecast.nowcastChips(now: Epoch = nowEpoch()): List<NowcastChip> {
         firstEcho != null && firstEcho < end ->
             add("Radar", whenText(maxOf(firstEcho, now + 6 * 60), noun(firstEcho)), radarSource?.let { radarName(it) }, true)
         radarSource != null -> add("Radar", "Dry", radarName(radarSource), false)
+        // Only the reading over the spot came back, dry, with no look-ahead (1 Jan 2027, Milton).
+        r != null -> add("Radar", "Dry", "Over this spot", false)
         // Grey, like a box that disagrees: it says nothing either way.
         ev?.radarNoReading == true -> chips.add(NowcastChip("Radar", "No reading", "Radar didn't answer", wet = false, agrees = false))
     }

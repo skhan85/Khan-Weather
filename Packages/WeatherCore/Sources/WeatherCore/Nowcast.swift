@@ -35,17 +35,29 @@ public struct Nowcast: Equatable, Sendable {
     /// 6:14 PM, then dry" over bars that were wet again from 7:15, while The Weather Network said
     /// "On and off rain for the next 3 hours".
     public var resumesInMinutes: Int?
+    /// With `.starting`: no radar shows it coming, only the models' 15-minute rain. 1 Jan 2027, 3:11 pm
+    /// in Milton: "Rain starting in about 5 min" and "Dry until about 3:16 PM" with no radar reading
+    /// at all, and it stayed dry. Models know the hour, not the minute, so the line gives no countdown.
+    public var unconfirmed: Bool
 
-    public init(kind: Kind, change: Change, resumesInMinutes: Int? = nil) {
+    public init(kind: Kind, change: Change, resumesInMinutes: Int? = nil, unconfirmed: Bool = false) {
         self.kind = kind
         self.change = change
         self.resumesInMinutes = resumesInMinutes
+        self.unconfirmed = unconfirmed
+    }
+
+    /// "Rain possible within the hour" for an unconfirmed start.
+    var possibleText: String? {
+        guard unconfirmed, case .starting(let m) = change else { return nil }
+        return "\(kind.noun) possible \(m <= 60 ? "within the hour" : "in the next 2 hours")"
     }
 
     /// "rain", "snow", "rain and snow" for the middle of a sentence.
     var lowerNoun: String { kind.noun.lowercased() }
 
     public var text: String {
+        if let possibleText { return possibleText }
         switch change {
         case .starting(let m): return "\(kind.noun) starting in about \(Self.duration(m))"
         case .stopping where resumesInMinutes != nil: return "On and off \(lowerNoun) for the next 2 hours"
@@ -58,6 +70,7 @@ public struct Nowcast: Equatable, Sendable {
 
     /// Fits a small widget: "Rain in 25 min", "Snow ends in 1 hr".
     public var shortText: String {
+        if unconfirmed, case .starting = change { return "\(kind.noun) possible" }
         switch change {
         case .starting(let m): return "\(kind.noun) in \(Self.duration(m))"
         case .stopping where resumesInMinutes != nil: return "On and off \(lowerNoun)"
@@ -90,6 +103,7 @@ public struct Nowcast: Equatable, Sendable {
 
     /// Minutes until the change, nil while it rains or snows on through the window.
     public var minutesUntilChange: Int? {
+        if unconfirmed, case .starting = change { return nil }
         switch change {
         case .starting(let m), .stopping(let m), .heavier(let m): return m
         case .continuing, .now: return nil
@@ -433,8 +447,11 @@ public extension Forecast {
         }
         guard let start = slots.firstIndex(where: { $0.isWet }) else { return nil }
         let run = slots[start...].prefix { $0.isWet }
+        // Radar that shows nothing coming (or didn't answer) leaves only the models' timing.
+        let unconfirmed = nowcastEvidence.map { $0.radarFirstEcho == nil && $0.reportWet != true } ?? false
         return Nowcast(kind: Nowcast.kind(of: run),
-                       change: .starting(minutes: Nowcast.minutes(from: now, to: startTime(of: slots[start], after: now))))
+                       change: .starting(minutes: Nowcast.minutes(from: now, to: startTime(of: slots[start], after: now))),
+                       unconfirmed: unconfirmed)
     }
 }
 
@@ -541,7 +558,9 @@ public enum RainHeadsUp {
     /// "Rain starting in about 25 min" plus the time, e.g. "around 3:40 PM", and what backs it
     /// ("7 of 10 models agree, and radar shows it coming.").
     public static func body(_ nowcast: Nowcast, at now: Date = Date(), timeZone: TimeZone, why: String? = nil) -> String {
-        guard case .starting(let minutes) = nowcast.change else { return nowcast.text + "." }
+        guard case .starting(let minutes) = nowcast.change, !nowcast.unconfirmed else {
+            return nowcast.text + "." + (nowcast.unconfirmed ? (why.map { " " + $0 } ?? "") : "")
+        }
         let start = now.addingTimeInterval(Double(minutes) * 60)
         let f = DateFormatter()
         f.timeZone = timeZone
@@ -553,7 +572,7 @@ public enum RainHeadsUp {
     /// Rain starting later than `lookAhead` but within Next 2 hours, with backing: the time to send
     /// its heads-up (20 minutes before), so it comes on time even if no background check runs then.
     public static func plannedSoon(_ nowcast: Nowcast?, now: Date = Date()) -> (fireAt: Date, start: Date)? {
-        guard let nowcast, case .starting(let minutes) = nowcast.change, minutes > lookAhead else { return nil }
+        guard let nowcast, !nowcast.unconfirmed, case .starting(let minutes) = nowcast.change, minutes > lookAhead else { return nil }
         let start = now.addingTimeInterval(Double(minutes) * 60)
         return (start.addingTimeInterval(-20 * 60), start)
     }

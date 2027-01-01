@@ -252,4 +252,31 @@ final class LightRainTests: XCTestCase {
         far.observation = fo
         XCTAssertEqual(far.agreeingNowWithNowcast(at: now).current.condition, .overcast)
     }
+    /// 1 Jan 2027, 3:11 pm in Milton: no radar reading, models' rain from 3:16, and it stayed dry. The
+    /// line said "Rain starting in about 5 min" and "Dry until about 3:16 PM".
+    func testModelOnlyStartGivesNoCountdown() {
+        let now = Date()
+        var f = forecast(temperature: 4, humidity: 87)
+        f.minutely[1] = PrecipitationSlot(time: f.minutely[1].time, precipitation: 0.15, rain: 0.15, snowfall: 0)
+        f.nowcastEvidence = NowcastEvidence(modelFirstWet: f.minutely[1].time, modelKind: .rain)
+        let n = f.nowcast(at: now)
+        XCTAssertEqual(n?.text, "Rain possible within the hour")
+        XCTAssertEqual(n?.shortText, "Rain possible")
+        XCTAssertNil(n?.minutesUntilChange, "no \"Dry until about\" clock line")
+        XCTAssertNil(RainCountdown.from(n, now: now))
+        XCTAssertFalse(RainHeadsUp.body(n!, at: now, timeZone: .current).contains("around"))
+
+        // Later than an hour: no timed heads-up planned either.
+        var later = f
+        later.minutely[1] = PrecipitationSlot(time: f.minutely[1].time, precipitation: 0, rain: 0, snowfall: 0)
+        later.minutely[6] = PrecipitationSlot(time: f.minutely[6].time, precipitation: 0.15, rain: 0.15, snowfall: 0)
+        XCTAssertEqual(later.nowcast(at: now)?.text, "Rain possible in the next 2 hours")
+        XCTAssertNil(RainHeadsUp.plannedSoon(later.nowcast(at: now), now: now))
+
+        // Radar showing it coming keeps the countdown.
+        f.nowcastEvidence?.radarSource = "ECCC Radar 1km"
+        f.nowcastEvidence?.radarFirstEcho = f.minutely[1].time
+        XCTAssertTrue(f.nowcast(at: now)?.text.hasPrefix("Rain starting in about") == true)
+        XCTAssertNotNil(f.nowcast(at: now)?.minutesUntilChange)
+    }
 }

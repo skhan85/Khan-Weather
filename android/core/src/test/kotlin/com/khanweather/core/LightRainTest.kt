@@ -147,4 +147,25 @@ class LightRainTest {
         val far = forecast(4.0, 87.0).apply { observation = fo; modelsWet(7); minutely = f.minutely }
         assertEquals(WeatherCondition.overcast, far.agreeingNowWithNowcast(now).current.condition)
     }
+    /** 1 Jan 2027, 3:11 pm in Milton: no radar reading, models' rain from 3:16, stayed dry. No countdown. */
+    @Test fun modelOnlyStartGivesNoCountdown() {
+        val f = forecast(4.0, 87.0)
+        f.minutely = f.minutely.mapIndexed { i, s -> if (i == 1) PrecipitationSlot(s.time, 0.15, 0.15, 0.0) else s }
+        f.nowcastEvidence = NowcastEvidence(modelFirstWet = f.minutely[1].time, modelKind = Nowcast.Kind.rain)
+        val n = f.nowcast(now)
+        assertEquals("Rain possible within the hour", n?.text)
+        assertEquals("Rain possible", n?.shortText)
+        assertNull(n?.minutesUntilChange)
+        assertNull(RainCountdown.from(n, now = now))
+
+        val later = forecast(4.0, 87.0)
+        later.minutely = later.minutely.mapIndexed { i, s -> if (i == 6) PrecipitationSlot(s.time, 0.15, 0.15, 0.0) else s }
+        later.nowcastEvidence = NowcastEvidence()
+        assertEquals("Rain possible in the next 2 hours", later.nowcast(now)?.text)
+        assertNull(RainHeadsUp.plannedSoon(later.nowcast(now), now))
+
+        f.nowcastEvidence = f.nowcastEvidence!!.copy(radarSource = "ECCC Radar 1km", radarFirstEcho = f.minutely[1].time)
+        assertTrue(f.nowcast(now)!!.text.startsWith("Rain starting in about"))
+        assertNotNull(f.nowcast(now)?.minutesUntilChange)
+    }
 }
