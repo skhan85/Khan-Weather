@@ -6,7 +6,7 @@ name: Score app high/low fixes
 on:
   workflow_dispatch:
   push:
-    paths: [tools/score_app_fixes.py, .github/workflows/score-app-fixes.yml]
+    paths: [tools/score_app_fixes.py, tools/score_apps.py, .github/workflows/score-app-fixes.yml]
 
 permissions:
   contents: read
@@ -25,3 +25,5 @@ jobs:
         run: |
           python3 tools/score_app_fixes.py /tmp/app-forecast-log.jsonl | tee /tmp/fixes.md
           cat /tmp/fixes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Scorecard with today's stations
+        run: python3 tools/score_apps.py /tmp/app-forecast-log.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
