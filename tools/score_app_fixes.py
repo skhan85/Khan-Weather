@@ -185,6 +185,26 @@ def recorded_section(snaps, obs, start, end):
                 rows["low"].append((snap["place"], row["low"], mn))
                 if len(vals) >= 20:
                     gaps["low"].append(mn - min(vals))
+    # The other apps' tomorrow rows against the same records, for comparison.
+    other = defaultdict(list)
+    for snap in snaps:
+        d1 = (date.fromisoformat(snap["date"]) + timedelta(days=1)).isoformat()
+        for name, src in snap["sources"].items():
+            if name == "khan":
+                continue
+            row = next((r for r in src.get("rows", []) if r.get("date") == d1), None)
+            if not row:
+                continue
+            for st, days in rec.get(snap["place"], {}).items():
+                mx, mn = days.get(d1, (None, None))
+                if mx is not None and row.get("high") is not None:
+                    other[(name, "high")].append(row["high"] - mx)
+                if mn is not None and row.get("low") is not None:
+                    other[(name, "low")].append(row["low"] - mn)
+    for (name, kind), e in sorted(other.items()):
+        lines.append(f"{name} tomorrow's {kind}: error {sum(abs(x) for x in e) / len(e):.3f}°, "
+                     f"bias {sum(e) / len(e):+.2f}° ({len(e)} pairs)")
+    lines.append("")
     for kind in ("high", "low"):
         rs = rows[kind]
         if not rs:
