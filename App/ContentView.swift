@@ -7,7 +7,6 @@ struct ContentView: View {
     @State private var showingPlaces = false
     @State private var showingSettings = false
     @State private var showingTravel = false
-    @State private var showExtendedDays = false
     @State private var pendingTravelRoute: SavedTravelRoute?
     @State private var lastReload: Date = .distantPast
     // Watched so the forecast redraws when units change in Settings.
@@ -260,6 +259,7 @@ private struct ForecastList: View {
     var compareSummary: CommuteCompare.Summary? = nil
     @State private var showingReport = false
     @State private var selectedActivity: ActivityWindow? = nil
+    @State private var showExtendedDays = false
     @AppStorage(DisplaySettings.hourlyCountKey) private var hourlyCount = 24
     @AppStorage(DisplaySettings.showDetailsKey) private var showDetails = true
     @AppStorage(DisplaySettings.showAirQualityKey) private var showAirQuality = true

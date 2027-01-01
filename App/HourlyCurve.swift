@@ -54,7 +54,7 @@ struct HourlyCurve: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(firstIsNow && index == 0 ? "Now" : TimeText.hour(hour.time, timeZone)), \(WeatherFormat.temperature(hour.temperature)), \(hour.condition.label)")
+                        .accessibilityLabel("\(firstIsNow && index == 0 ? "Now" : TimeText.hour(hour.time, timeZone)), \(WeatherFormat.temperature(hour.temperature)), \(hour.condition.description)")
                     }
                 }
                 Group {
