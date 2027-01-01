@@ -115,6 +115,103 @@ def per_place(pairs_with_place):
     return {p: mae(v)[0] for p, v in by.items()}
 
 
+# Recorded daily extremes (what the app's rows aim at), where the day is the local calendar day:
+# ECCC climate-daily for the Ontario stations, NOAA GHCN-Daily for the US airports (ASOS days are
+# local standard time). UK and Pakistan days run 09-09 / differ, so they're left out here.
+GHCN_IDS = {"KHIO": "USW00094261", "KSFB": "USW00012854", "KORL": "USW00012841"}
+GHCN_DATA = ("https://www.ncei.noaa.gov/access/services/data/v1?dataset=daily-summaries&stations={}"
+             "&startDate={}&endDate={}&dataTypes=TMAX,TMIN&format=json&units=metric")
+
+
+def eccc_daily(cid, start, end):
+    q = {"CLIMATE_IDENTIFIER": cid, "datetime": f"{start}/{end}", "f": "json", "limit": 1000}
+    d = sa.fetch("https://api.weather.gc.ca/collections/climate-daily/items?" + sa.urllib.parse.urlencode(q),
+                 f"fix-eccc-daily-{cid}-{start}-{end}.json") or {}
+    out = {}
+    for f in d.get("features", []):
+        p = f["properties"]
+        day = (p.get("LOCAL_DATE") or "")[:10]
+        if day:
+            out[day] = (p.get("MAX_TEMPERATURE"), p.get("MIN_TEMPERATURE"))
+    return out
+
+
+def ghcn_daily(icao, start, end):
+    sid = GHCN_IDS.get(icao)
+    if not sid:
+        return {}
+    d = sa.fetch(GHCN_DATA.format(sid, start, end), f"fix-ghcn-{sid}-{start}-{end}.json") or []
+    out = {}
+    for r in d if isinstance(d, list) else []:
+        def v(k):
+            try:
+                return float(r.get(k))
+            except (TypeError, ValueError):
+                return None
+        out[r.get("DATE", "")[:10]] = (v("TMAX"), v("TMIN"))
+    return out
+
+
+def recorded_section(snaps, obs, start, end):
+    """Tomorrow's row high/low against each station's recorded max/min for that calendar day."""
+    rec = {}
+    for place in sorted({s["place"] for s in snaps}):
+        stations, _ = sa.TRUTH[place]
+        rec[place] = {st: (eccc_daily(st, start, end) if st in sa.ECCC else ghcn_daily(st, start, end))
+                      for st in stations}
+    lines = ["# Against recorded daily high and low (calendar day; Ontario and US places)", ""]
+    gaps = {"high": [], "low": []}
+    rows = {"high": [], "low": []}
+    for snap in snaps:
+        k = snap["sources"].get("khan")
+        if not k:
+            continue
+        d1 = (date.fromisoformat(snap["date"]) + timedelta(days=1)).isoformat()
+        row = next((r for r in k.get("rows", []) if r["date"] == d1), None)
+        if not row:
+            continue
+        tz = TZ[snap["place"]]
+        a, b = sa.window(tz, date.fromisoformat(d1), 0, 1, 0)
+        hi = row["high"] - (OLD_HIGH_EXTRA if snap["date"] < CHANGE_DAY else 0)
+        for st, days in rec.get(snap["place"], {}).items():
+            mx, mn = days.get(d1, (None, None))
+            series = obs.get(snap["place"], ({}, None))[0].get(st, {})
+            vals = [v for t, v in series.items() if a <= t < b]
+            if mx is not None:
+                rows["high"].append((snap["place"], hi, mx))
+                if len(vals) >= 20:
+                    gaps["high"].append(mx - max(vals))
+            if mn is not None:
+                rows["low"].append((snap["place"], row["low"], mn))
+                if len(vals) >= 20:
+                    gaps["low"].append(mn - min(vals))
+    for kind in ("high", "low"):
+        rs = rows[kind]
+        if not rs:
+            lines.append(f"No recorded {kind}s yet.")
+            continue
+        g = gaps[kind]
+        if g:
+            lines.append(f"Recorded {kind} minus the {'warmest' if kind == 'high' else 'coldest'} hourly reading "
+                         f"that day: {sum(g) / len(g):+.2f}° ({len(g)} station-days)")
+        base = sum(abs(v - t) for _, v, t in rs) / len(rs)
+        bias_ = sum(v - t for _, v, t in rs) / len(rs)
+        lines.append(f"Tomorrow's {kind} as shown: error {base:.3f}°, bias {bias_:+.2f}° ({len(rs)} pairs)")
+        lines += ["", "| Shift | Error | Bias |", "|---|---|---|"]
+        for s10 in range(-8, 9, 1):
+            s = s10 / 10
+            e = sum(abs(v + s - t) for _, v, t in rs) / len(rs)
+            lines.append(f"| {s:+.1f} | {e:.3f}° | {bias_ + s:+.2f}° |")
+        by = defaultdict(list)
+        for place, v, t in rs:
+            by[place].append(v - t)
+        lines += ["", "| Place | Error | Bias | Pairs |", "|---|---|---|---|"]
+        for place, e in sorted(by.items()):
+            lines.append(f"| {place} | {sum(abs(x) for x in e) / len(e):.2f}° | {sum(e) / len(e):+.2f}° | {len(e)} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main():
     path = sys.argv[1]
     snaps = [json.loads(l) for l in open(path) if l.strip()]
@@ -200,6 +297,8 @@ def main():
                        " | ".join(f"{shown[n][place]:.2f}°" for n in names) + " |")
         out.append("")
     print("\n".join(out))
+    print()
+    print(recorded_section(snaps, obs, start, end))
 
 
 if __name__ == "__main__":

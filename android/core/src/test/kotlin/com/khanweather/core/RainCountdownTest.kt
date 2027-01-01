@@ -15,7 +15,7 @@ class RainCountdownTest {
         assertEquals(RainCountdown.Phase.starting, c.phase)
         assertEquals(now + 25 * 60, c.at)
         assertEquals("Rain starting in", c.title)
-        assertEquals("±5 min (high confidence)", c.subtitle)
+        assertNull(c.subtitle)
         assertTrue(c.startsCountdown)
         assertEquals(now + 40 * 60, c.staleAfter)
     }
@@ -28,14 +28,14 @@ class RainCountdownTest {
     @Test fun drizzleThenRain() {
         val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.rain, Nowcast.Change.Heavier(30)), now = now))
         assertEquals(RainCountdown.Phase.starting, c.phase)
-        assertEquals("Drizzle now · ±5 min (high confidence)", c.subtitle)
+        assertEquals("Drizzle now", c.subtitle)
     }
 
     @Test fun snowEndingDoesNotStartOne() {
         val c = assertNotNull(RainCountdown.from(Nowcast(Nowcast.Kind.snow, Nowcast.Change.Stopping(45)), now = now))
         assertEquals(RainCountdown.Phase.ending, c.phase)
         assertEquals("Snow ending in", c.title)
-        assertEquals("Snow now · ±10 min (moderate confidence)", c.subtitle)
+        assertEquals("Snow now", c.subtitle)
         assertFalse(c.startsCountdown)
     }
 
