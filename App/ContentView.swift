@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showingPlaces = false
     @State private var showingSettings = false
     @State private var showingTravel = false
+    @State private var showExtendedDays = false
     @State private var pendingTravelRoute: SavedTravelRoute?
     @State private var lastReload: Date = .distantPast
     // Watched so the forecast redraws when units change in Settings.
@@ -642,20 +643,35 @@ private struct ForecastList: View {
             }
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 if index == OpenMeteoProvider.lessCertainFrom {
-                    Label("Further out, so less certain", systemImage: "binoculars")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showExtendedDays.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Label("Days \(OpenMeteoProvider.lessCertainFrom + 1)–\(days.count) · Further out, so less certain", systemImage: "binoculars")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.75))
+                            Spacer()
+                            Image(systemName: showExtendedDays ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.6))
+                        }
                         .padding(.top, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showExtendedDays ? "Hide days \(OpenMeteoProvider.lessCertainFrom + 1) to \(days.count)" : "Show days \(OpenMeteoProvider.lessCertainFrom + 1) to \(days.count)")
                 }
-                NavigationLink {
-                    DayDetailDestination(forecast: forecast, day: day, index: index, normals: localNormals)
-                } label: {
-                    DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
-                             weekLow: weekLow, weekHigh: weekHigh,
-                             current: index == 0 ? forecast.current.temperature : nil,
-                             snowRange: forecast.likelySnow(for: day),
-                             normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
-                        .opacity(index >= OpenMeteoProvider.lessCertainFrom ? 0.75 : 1)
+                if index < OpenMeteoProvider.lessCertainFrom || showExtendedDays {
+                    NavigationLink {
+                        DayDetailDestination(forecast: forecast, day: day, index: index, normals: localNormals)
+                    } label: {
+                        DailyRow(day: day, isToday: index == 0, timeZone: forecast.timeZone,
+                                 weekLow: weekLow, weekHigh: weekHigh,
+                                 current: index == 0 ? forecast.current.temperature : nil,
+                                 snowRange: forecast.likelySnow(for: day),
+                                 normalTrend: normalHigh(day).map { NormalComparison.trend(high: day.high, normalHigh: $0) })
+                            .opacity(index >= OpenMeteoProvider.lessCertainFrom ? 0.75 : 1)
+                    }
                 }
             }
             NavigationLink {

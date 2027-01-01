@@ -18,8 +18,11 @@ import androidx.compose.material.icons.filled.Hiking
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,6 +201,7 @@ fun ForecastList(
                 }
                 }
                 HomeCard.daily -> {
+                var showExtendedDays by remember { mutableStateOf(false) }
                 Section("${forecast.daily.size}-day forecast", Icons.Filled.CalendarMonth, PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
                     WeekOutlook.text(days, zone)?.let {
                         Text(it, style = style(14.sp, FontWeight.SemiBold), modifier = Modifier.padding(vertical = 10.dp))
@@ -205,19 +209,30 @@ fun ForecastList(
                     }
                     days.forEachIndexed { i, day ->
                         if (i == OpenMeteoProvider.LESS_CERTAIN_FROM) {
-                            Row(Modifier.padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Visibility, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(onClickLabel = if (showExtendedDays) "Hide extended days" else "Show extended days") { showExtendedDays = !showExtendedDays }
+                                    .padding(top = 10.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Visibility, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Further out, so less certain", style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.7f)))
+                                Text("Days ${OpenMeteoProvider.LESS_CERTAIN_FROM + 1}–${days.size} · Further out, so less certain",
+                                    style = style(12.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.75f)),
+                                    modifier = Modifier.weight(1f))
+                                Icon(if (showExtendedDays) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
+                                    tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                             }
                         }
-                        LinkRow({ nav(Screen.Day(day, i)) }) {
-                            Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.LESS_CERTAIN_FROM) 0.75f else 1f)) {
-                                DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
-                                    normalHigh(day)?.let { NormalComparison.trend(day.high, it) }, forecast.likelySnow(day))
+                        if (i < OpenMeteoProvider.LESS_CERTAIN_FROM || showExtendedDays) {
+                            LinkRow({ nav(Screen.Day(day, i)) }) {
+                                Box(Modifier.weight(1f).alpha(if (i >= OpenMeteoProvider.LESS_CERTAIN_FROM) 0.75f else 1f)) {
+                                    DailyRow(day, i == 0, zone, weekLow, weekHigh, if (i == 0) forecast.current.temperature else null,
+                                        normalHigh(day)?.let { NormalComparison.trend(day.high, it) }, forecast.likelySnow(day))
+                                }
                             }
+                            if (i < days.lastIndex && (i + 1 < OpenMeteoProvider.LESS_CERTAIN_FROM || showExtendedDays)) RowDivider()
                         }
-                        if (i < days.lastIndex) RowDivider()
                     }
                     RowDivider()
                     LinkRow({ nav(Screen.Month) }) {
@@ -814,13 +829,18 @@ fun SourceChips(chips: List<NowcastChip>, opens: (String) -> Boolean = { false }
  * gauge and station report, with the ones that differ or don't count marked. Same as iOS
  * `NowcastSourceSheet`.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowcastSourceDialog(list: NowcastSourceList, onDismiss: () -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0F1421),
+        contentColor = Color.White,
+    ) {
         Column(
-            Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF1C2433)).padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

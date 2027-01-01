@@ -22,6 +22,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -69,6 +72,10 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                         .clip(CircleShape)
                         .background(if (on) Gold else Color.White.copy(alpha = 0.12f))
                         .clickable { mode = m; selectedIndex = null }
+                        .semantics {
+                            contentDescription = "$m chart"
+                            selected = on
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -91,6 +98,7 @@ fun HourlyCurve(hours: List<HourlyForecast>, zone: String, firstIsNow: Boolean, 
                     val scrubModifier = Modifier
                         .width(col * hours.size)
                         .height(74.dp)
+                        .semantics { contentDescription = "Hourly ${mode.lowercase()} chart for the next ${hours.size} hours" }
                         .pointerInput(hours, colPx) {
                             fun pick(x: Float) {
                                 val idx = (x / colPx).toInt()
