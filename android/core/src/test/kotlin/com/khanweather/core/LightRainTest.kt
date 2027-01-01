@@ -130,4 +130,21 @@ class LightRainTest {
         assertEquals(WeatherCondition.drizzle, f(motion.copy(modelFirstWet = start + 900, modelKind = Nowcast.Kind.rain)).agreeingNowWithNowcast(now).current.condition)
         assertEquals(WeatherCondition.drizzle, f(null).agreeingNowWithNowcast(now).current.condition)
     }
+    /** 1 Jan 2027, 3:11 pm in Milton: Campbellville (8 km) rain, 7 of 10 models wet, rain due in 5 min, 87%: card said "Overcast". */
+    @Test fun closeStationRainWithRainDueCountsAt87Humidity() {
+        val o = Observation("3 home weather stations", now, 4.0, distanceKm = 4.0)
+        o.noteDrizzle("Campbellville", 8.0, WeatherCondition.rain, now, now)
+        val f = forecast(4.0, 87.0).apply { observation = o; modelsWet(7) }
+        assertEquals(WeatherCondition.overcast, f.agreeingNowWithNowcast(now).current.condition)
+        f.minutely = f.minutely.mapIndexed { i, s -> if (i == 1) PrecipitationSlot(s.time, 0.15, 0.15, 0.0) else s }
+        val shown = f.agreeingNowWithNowcast(now)
+        assertEquals(WeatherCondition.drizzle, shown.current.condition)
+        assertEquals(Nowcast.Kind.rain, shown.nowcast(now)?.kind)
+        assertFalse(shown.nowcast(now)?.change is Nowcast.Change.Starting)
+
+        val fo = Observation("3 home weather stations", now, 4.0, distanceKm = 4.0)
+        fo.noteDrizzle("Burlington Pier", 24.0, WeatherCondition.rain, now, now)
+        val far = forecast(4.0, 87.0).apply { observation = fo; modelsWet(7); minutely = f.minutely }
+        assertEquals(WeatherCondition.overcast, far.agreeingNowWithNowcast(now).current.condition)
+    }
 }

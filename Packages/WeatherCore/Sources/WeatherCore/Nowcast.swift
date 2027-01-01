@@ -260,6 +260,12 @@ public extension Forecast {
         let rainSoon = slots.prefix(Self.drizzleLeadSlots).contains { $0.isWet && $0.kind == .rain }
             && rainDueIsBacked(slots: slots)
         let wet = rainReportsHere
+        // 1 Jan 2027, 3:11 pm in Milton: Campbellville (8 km) reported rain, 7 of 10 models had rain
+        // now, Next 2 hours had rain 5 minutes out, and the card said "Overcast" because the home
+        // stations read 87%, under the 90% one report needed. Pearson, Waterloo, Hamilton and Toronto
+        // Island all reported light rain at 80-85%: rain falling into air this damp reaches the ground.
+        // A report within 10 km with rain due this hour counts like two farther ones.
+        let wetReportIsLocal = (observation?.nearbyWetKm ?? .infinity) <= Observation.localRadiusKm
         let source: String
         // Hamilton and Pearson are 25-35 km from Milton, so their drizzle alone isn't proof: it also
         // needs damp air and cloud cover here.
@@ -268,7 +274,7 @@ public extension Forecast {
             source = "drizzle reported at \(nearby)\(km) (radar can't see drizzle)"
         } else if wet.count >= Self.widespreadWetReports,
                   (modelWetShareNow ?? 0) >= Self.modelsWetDrizzleShare, current.temperature > 1,
-                  rh >= (wet.count >= 2 ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
+                  rh >= (wet.count >= 2 || (rainSoon && wetReportIsLocal) ? Self.regionalWetHumidity : Self.damperDrizzleHumidity),
                   current.condition != .partlyCloudy {
             source = "light rain reported at \(wet.prefix(2).joined(separator: " and ")) (radar can't see it here)"
         } else if rainSoon, rh >= Self.damperDrizzleHumidity, current.condition != .partlyCloudy {

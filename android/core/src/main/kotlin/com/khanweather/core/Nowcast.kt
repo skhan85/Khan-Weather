@@ -297,12 +297,16 @@ fun Forecast.drizzlingRadarCantSee(slots: List<PrecipitationSlot>): Forecast {
     val rainSoon = slots.take(drizzleLeadSlots).any { it.isWet && it.kind == PrecipitationKind.rain } &&
         rainDueIsBacked(slots)
     val wet = rainReportsHere
+    // 1 Jan 2027, 3:11 pm in Milton: Campbellville (8 km) reported rain, 7 of 10 models wet, rain due in
+    // 5 min, card "Overcast" at 87% (one report needed 90%). A report within 10 km with rain due this
+    // hour counts like two farther ones (iOS `wetReportIsLocal`).
+    val wetReportIsLocal = (observation?.nearbyWetKm ?: Double.POSITIVE_INFINITY) <= Observation.localRadiusKm
     val source = if (nearby != null && rh >= drizzleHumidity && c != WeatherCondition.partlyCloudy) {
         val km = observation?.nearbyDrizzleKm?.let { ", ${WeatherFormat.roughDistance(it)} away" } ?: ""
         "drizzle reported at $nearby$km (radar can't see drizzle)"
     } else if (wet.size >= widespreadWetReports && (modelWetShareNow ?: 0.0) >= modelsWetDrizzleShare &&
         current.temperature > 1 &&
-        rh >= (if (wet.size >= 2) regionalWetHumidity else damperDrizzleHumidity) &&
+        rh >= (if (wet.size >= 2 || (rainSoon && wetReportIsLocal)) regionalWetHumidity else damperDrizzleHumidity) &&
         c != WeatherCondition.partlyCloudy) {
         "light rain reported at ${wet.take(2).joinToString(" and ")} (radar can't see it here)"
     } else if (rainSoon && rh >= damperDrizzleHumidity && c != WeatherCondition.partlyCloudy) {

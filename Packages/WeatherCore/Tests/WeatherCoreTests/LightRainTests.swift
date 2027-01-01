@@ -224,4 +224,32 @@ final class LightRainTests: XCTestCase {
         f.nowcastEvidence = nil
         XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .drizzle)
     }
+    /// 1 Jan 2027, 3:11 pm in Milton: Campbellville (8 km) reported rain, 7 of 10 models had rain now,
+    /// Next 2 hours said "Rain starting in about 5 min", home stations read 87%, and the card said
+    /// "Overcast". Airports all around reported light rain at 80-85%.
+    func testCloseStationRainWithRainDueCountsAt87Humidity() {
+        let now = Date()
+        var f = forecast(temperature: 4, humidity: 87)
+        modelsWet(&f, 7)
+        var o = Observation(stationName: "3 home weather stations", observedAt: now, temperature: 4, distanceKm: 4)
+        o.noteDrizzle(station: "Campbellville", km: 8, condition: .rain, observedAt: now)
+        f.observation = o
+        // No rain due within the hour: one report still needs 90%.
+        XCTAssertEqual(f.agreeingNowWithNowcast(at: now).current.condition, .overcast)
+
+        f.minutely[1] = PrecipitationSlot(time: f.minutely[1].time, precipitation: 0.15, rain: 0.15, snowfall: 0)
+        let shown = f.agreeingNowWithNowcast(at: now)
+        XCTAssertEqual(shown.current.condition, .drizzle)
+        XCTAssertTrue(shown.skySource?.contains("Campbellville") == true)
+        let next = shown.nowcast(at: now)
+        XCTAssertEqual(next?.kind, .rain)
+        if case .starting = next?.change { XCTFail("Next 2 hours mustn't say rain is starting under a wet card") }
+
+        // The same report from 24 km away isn't enough at 87%.
+        var far = f
+        var fo = Observation(stationName: "3 home weather stations", observedAt: now, temperature: 4, distanceKm: 4)
+        fo.noteDrizzle(station: "Burlington Pier", km: 24, condition: .rain, observedAt: now)
+        far.observation = fo
+        XCTAssertEqual(far.agreeingNowWithNowcast(at: now).current.condition, .overcast)
+    }
 }
