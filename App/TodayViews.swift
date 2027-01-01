@@ -535,8 +535,11 @@ struct SourceChips: View {
                 if opens(chip.source) {
                     Button { onTap(chip.source) } label: { box(chip, chevron: true) }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("\(chip.source.rawValue): \(chip.value)")
+                        .accessibilityHint("Shows each \(chip.source == .models ? "model" : "station")")
                 } else {
                     box(chip, chevron: false)
+                        .accessibilityElement(children: .combine)
                 }
             }
         }

@@ -33,6 +33,8 @@ struct HourlyCurve: View {
                             .background(Capsule().fill(mode == m ? Brand.gold : Color.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(m.rawValue) chart")
+                    .accessibilityAddTraits(mode == m ? [.isSelected] : [])
                 }
                 Spacer()
             }
@@ -52,6 +54,7 @@ struct HourlyCurve: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("\(firstIsNow && index == 0 ? "Now" : TimeText.hour(hour.time, timeZone)), \(WeatherFormat.temperature(hour.temperature)), \(hour.condition.description)")
                     }
                 }
                 Group {
@@ -73,6 +76,8 @@ struct HourlyCurve: View {
                 }
                 .frame(width: columnWidth * CGFloat(hours.count), height: 74)
                 .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Hourly \(mode.rawValue.lowercased()) chart for the next \(hours.count) hours")
                 // Touch and hold, then slide, to read each hour. A plain swipe still scrolls the strip.
                 .gesture(
                     LongPressGesture(minimumDuration: 0.25)
