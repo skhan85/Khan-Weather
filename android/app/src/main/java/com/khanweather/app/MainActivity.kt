@@ -58,6 +58,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // On a TV, "Open" in Downloader (or any app launcher) starts this phone layout, which a
+        // remote can't drive well. Hand over to the TV dashboard. CI test extras keep the phone layout.
+        val ciKeys = listOf("widgetPreview", "radarScreen", "showReportSheet", "demoReport", "customizeScreen",
+            "homeCardOrder", "homeCardsHidden", "hourlyMode", "units")
+        if (isTelevision() && ciKeys.none { intent?.hasExtra(it) == true }) {
+            startActivity(android.content.Intent(this, TvActivity::class.java))
+            finish()
+            return
+        }
         Prefs.init(this)
         TimeText.is24hSystem = android.text.format.DateFormat.is24HourFormat(this)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -329,4 +338,11 @@ private fun TopBar(screen: Screen, forecast: Forecast?, onBack: () -> Unit, onSe
             }
         }
     }
+}
+
+/** True on Android TV / Google TV / Fire TV. */
+private fun android.content.Context.isTelevision(): Boolean {
+    val ui = getSystemService(android.content.Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+    return ui?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
 }
