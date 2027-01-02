@@ -364,15 +364,21 @@ def stage_obs():
         named += [stamp_of(base - timedelta(minutes=5 * k)) for k in range(9)]
     frames(named, points, "named")
     now = [stamp_of(f) for c in cand.values() for f in c]
+
+    def earlier():
+        # The :20 and :35 frames, only where a candidate has a faint echo at :50 (those are the cases).
+        out = []
+        for icao, c in cand.items():
+            for f in c:
+                d = cached_frame(stamp_of(f))
+                if d and d.get(icao) and d[icao][0] is not None and ECHO_DBZ <= d[icao][0] < FAINT_TOP:
+                    out += [stamp_of(f - timedelta(minutes=m)) for m in (30, 15)]
+        return out
+
+    # Earlier frames for the :50 frames already read first, so every run ends with scorable cases.
+    frames(earlier(), points, "frames :20/:35 (so far)")
     frames(now, points, "frames :50")
-    # Earlier frames only where a candidate has an echo at :50.
-    before = []
-    for icao, c in cand.items():
-        for f in c:
-            d = cached_frame(stamp_of(f))
-            if d and d.get(icao) and d[icao][0] is not None and d[icao][0] >= ECHO_DBZ:
-                before += [stamp_of(f - timedelta(minutes=m)) for m in (30, 15, 5)]
-    frames(before, points, "frames :20/:35/:45")
+    frames(earlier(), points, "frames :20/:35")
 
 
 class Cell:
@@ -408,7 +414,7 @@ def score():
             if not echo:
                 tables["no echo at the spot (context)"].add(wet_s, wet_l)
                 continue
-            p = {m: cached_frame(stamp_of(f - timedelta(minutes=m))) for m in (30, 15, 5)}
+            p = {m: cached_frame(stamp_of(f - timedelta(minutes=m))) for m in (30, 15)}
             prior = {m: (d[icao][0] if d and icao in d else "x") for m, d in p.items()}
             if prior[30] == "x":
                 continue
@@ -456,10 +462,9 @@ def score():
     split("... by echo strength", lambda c: f"{int(c['med'] // 2 * 2)}-{int(c['med'] // 2 * 2) + 2} dBZ")
     split("... by coverage within 10 km", lambda c: "< 10%" if c["cov"] < 0.1 else ("10-30%" if c["cov"] < 0.3 else ">= 30%"),
           ["< 10%", "10-30%", ">= 30%"])
-    split("... by how long it's held", lambda c: ("new in 5 min" if c["prior"][5] in (None, "x") or (c["prior"][5] or 0) < ECHO_DBZ
-                                                  else ("held 5-15 min" if c["prior"][15] in (None, "x") or (c["prior"][15] or 0) < ECHO_DBZ
-                                                        else "held 15-30 min")),
-          ["new in 5 min", "held 5-15 min", "held 15-30 min"])
+    split("... by how long it's held", lambda c: ("new in 15 min" if c["prior"][15] in (None, "x") or (c["prior"][15] or 0) < ECHO_DBZ
+                                                  else "held 15-30 min"),
+          ["new in 15 min", "held 15-30 min"])
     split("... models x humidity", lambda c: f"{sh_bin(c['sh2'])}, {'RH >= 90' if c['rh'] >= 90 else 'RH < 90'}")
     split("... models x coverage", lambda c: f"{sh_bin(c['sh2'])}, cov {'>= 30%' if c['cov'] >= 0.3 else '< 30%'}")
     split("... by airport", lambda c: c["icao"])
@@ -516,7 +521,7 @@ def score():
         for c in cases:
             w.writerow([c["icao"], c["f"].isoformat(), c["t"], c["rh"], round(c["tw"], 2), c["cloudy"], c["wet"],
                         c["loose"], c["med"], c["mx"], c["cov"], c["sh2"], c["sh1"],
-                        c["prior"][30], c["prior"][15], c["prior"][5]])
+                        c["prior"][30], c["prior"][15], ""])
 
 
 if __name__ == "__main__":
