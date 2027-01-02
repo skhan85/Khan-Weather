@@ -6,6 +6,7 @@ let package = Package(
     platforms: [
         .iOS(.v17),
         .watchOS(.v10),
+        .tvOS(.v17), // Khan Weather for Apple TV (TV/)
         .macOS(.v14), // lets `swift test` run on a Mac or CI runner
     ],
     products: [
