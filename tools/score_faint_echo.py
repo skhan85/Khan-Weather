@@ -416,6 +416,10 @@ def score():
             faint = med < FAINT_TOP
             band = "faint" if faint else ("light" if med < 30 else "stronger")
             tables[f"{band} echo, {'new in 30 min' if new30 else 'there 30 min ago'}"].add(wet_s, wet_l)
+            sb = "n/a" if sh2 is None else ("none" if sh2 == 0 else ("< half" if sh2 < 0.5 else ">= half"))
+            tables[f"{band} echo, {'new' if new30 else 'old'}, models {sb} wet"].add(wet_s, wet_l)
+            if band == "faint":
+                tables[f"faint any age, models {sb} wet, RH {'>= 90' if rh >= 90 else '< 90'}"].add(wet_s, wet_l)
             if not (faint and new30):
                 continue
             cases.append(dict(icao=icao, f=f, t=t, rh=rh, tw=tw, cloudy=cloudy, wet=wet_s, loose=wet_l,
