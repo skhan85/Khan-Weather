@@ -16,6 +16,7 @@ on:
           - dayhigh
           - drizzle
           - extremes
+          - faint-echo
           - forward
           - highlow
           - leads
@@ -89,6 +90,7 @@ jobs:
             dayhigh)          NB_STAGE=obs python3 score_dayhigh.py && python3 score_dayhigh.py | tee dayhigh-report.txt ;;
             drizzle)          python3 score_drizzle.py | tee drizzle-report.txt ;;
             extremes)         python3 score_extremes.py | tee extremes-report.txt ;;
+            faint-echo)       pip install --quiet pillow && env $EXTRA_ARGS FE_STAGE=obs python3 -u score_faint_echo.py && env $EXTRA_ARGS python3 -u score_faint_echo.py | tee faint-echo-report.txt ;;
             forward)          python3 score_forward.py ../forecast-log/forecast-log.jsonl | tee forward-report.txt ;;
             highlow)          HL_STAGE=obs python3 score_highlow.py && python3 score_highlow.py | tee highlow-report.txt ;;
             leads)            python3 score_leads.py | tee lead-report.txt ;;
