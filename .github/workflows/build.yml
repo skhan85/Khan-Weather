@@ -3,9 +3,9 @@ name: Build unsigned IPA
 on:
   push:
     branches: [main]
-    paths: ["App/**", "Shared/**", "Widget/**", "Packages/**", "project.yml", ".github/workflows/build.yml"]
+    paths: ["App/**", "Shared/**", "Widget/**", "TV/**", "Packages/**", "project.yml", ".github/workflows/build.yml"]
   pull_request:
-    paths: ["App/**", "Shared/**", "Widget/**", "Packages/**", "project.yml", ".github/workflows/build.yml"]
+    paths: ["App/**", "Shared/**", "Widget/**", "TV/**", "Packages/**", "project.yml", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -158,6 +158,74 @@ jobs:
         with:
           name: build-log
           path: build.log
+
+  # Khan Weather for Apple TV (TV/ plus part of Shared/). Its own job, so a tvOS problem never
+  # holds up the iPhone build. Published under the fixed tag tvos-latest, so the download link
+  # that atvloadly installs from never changes.
+  tvos:
+    name: Apple TV app
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build the Apple TV app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KhanWeather.xcodeproj \
+            -scheme KhanWeatherTV \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath tvbuild \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee tv-build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" tv-build.log
+
+      - name: Package .ipa
+        run: |
+          APP=tvbuild/Build/Products/Release-appletvos/KhanWeatherTV.app
+          test -d "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry KhanWeatherTV.ipa Payload
+          ls -lh KhanWeatherTV.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KhanWeatherTV-unsigned-ipa
+          path: KhanWeatherTV.ipa
+          retention-days: 30
+
+      - name: Publish the Apple TV .ipa (main only)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A fixed tag so the download link never changes. --latest=false keeps the iPhone
+          # build as the repository's "latest" release.
+          gh release delete tvos-latest --cleanup-tag -y || true
+          gh release create tvos-latest KhanWeatherTV.ipa \
+            --target "${{ github.sha }}" \
+            --title "Khan Weather for Apple TV (build ${{ github.run_number }})" \
+            --notes "Apple TV build ${{ github.run_number }} of ${{ github.sha }}. Unsigned; install with atvloadly using this link: https://github.com/${{ github.repository }}/releases/download/tvos-latest/KhanWeatherTV.ipa" \
+            --latest=false
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-build-log
+          path: tv-build.log
 
   # Pull requests only: run the app in the iOS Simulator and save screenshots,
   # so design changes can be checked without a Mac.

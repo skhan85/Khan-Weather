@@ -172,6 +172,8 @@ struct TemperatureRangeBar: View {
     }
 }
 
+// List and toolbar styling for the iPhone screens; tvOS lacks these APIs and the TV app needs none of it.
+#if !os(tvOS)
 extension View {
     /// Translucent "glass" row background used on the sky screens.
     func glassRow() -> some View {
@@ -218,6 +220,7 @@ extension View {
         }
     }
 }
+#endif
 
 /// Section title that reads well on the sky.
 struct SkySectionHeader: View {

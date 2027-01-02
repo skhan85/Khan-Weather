@@ -1,6 +1,6 @@
 import Foundation
 import WeatherCore
-#if canImport(WidgetKit)
+#if canImport(WidgetKit) && !os(tvOS)
 import WidgetKit
 #endif
 
@@ -84,7 +84,7 @@ final class WeatherViewModel: ObservableObject {
         Task {
             let relay = RelayExtrasProvider()
             let sent = await relay.send(r)
-            #if canImport(WidgetKit)
+            #if canImport(WidgetKit) && !os(tvOS)
             WidgetCenter.shared.reloadAllTimelines()
             #endif
             guard r.isMiss else { return }
@@ -118,7 +118,7 @@ final class WeatherViewModel: ObservableObject {
         if let unreported { show(unreported) }
         Task {
             await RelayExtrasProvider().withdraw(ids: ids)
-            #if canImport(WidgetKit)
+            #if canImport(WidgetKit) && !os(tvOS)
             WidgetCenter.shared.reloadAllTimelines()
             #endif
         }
@@ -542,7 +542,7 @@ final class WeatherViewModel: ObservableObject {
         }
         guard gen == generation, case .loaded(let shown) = state else { return }
         cache[key] = Snapshot(forecast: shown, name: placeName, alerts: alerts, airQuality: airQuality, at: Date())
-        #if canImport(WidgetKit)
+        #if canImport(WidgetKit) && !os(tvOS)
         if place == nil {
             // Hand the widget the reading on screen first, so its refresh shows the same "now".
             if let currentObs { NotificationShare.publishReading(currentObs, at: target) }

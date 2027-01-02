@@ -17,9 +17,10 @@ There is no Apple Watch app: free-Apple-ID sideloading tools (Impactor, Sideload
 | `Packages/WeatherCore` | Swift package with shared models, providers, blending, alerts, radar, and unit tests (`NowCheck` CLI for hourly live checks) |
 | `App` | iPhone and iPad app (SwiftUI) |
 | `Widget` | iOS Home Screen and Lock Screen widgets |
+| `TV` | Apple TV app: one big-screen dashboard (SwiftUI) reusing `Shared` and `WeatherCore`; `TV/tools/make_tv_icons.py` makes its layered icon |
 | `Shared` | Location and `WeatherViewModel` code shared by the iOS app and widget |
 | `android/core` | Kotlin multi-model core library + unit tests (generating `BlendRegionTable.kt` from `blend-regions.json`) |
-| `android/app` | Jetpack Compose Android app + Glance widgets |
+| `android/app` | Jetpack Compose Android app + Glance widgets; `TvActivity` is the Android TV / Google TV dashboard in the same APK |
 | `tools` | Model/region/precip/sky/neighbour verification scripts, forecast loggers, and `tools/learn/` per-place learner |
 | `project.yml` | [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec; `.xcodeproj` is generated, not committed |
 
@@ -27,7 +28,8 @@ There is no Apple Watch app: free-Apple-ID sideloading tools (Impactor, Sideload
 
 Every push to `main` and every pull request builds both platforms via GitHub Actions:
 - **iOS (`.ipa`):** [**Releases**](https://github.com/skhan85/Khan-Weather/releases/latest) (install with Sideloadly or Impactor; free Apple IDs expire after 7 days).
-- **Android (`.apk`):** [**android-latest**](https://github.com/skhan85/Khan-Weather/releases/tag/android-latest) release.
+- **Android (`.apk`):** [**android-latest**](https://github.com/skhan85/Khan-Weather/releases/tag/android-latest) release. The same APK installs on Android TV / Google TV and shows there as a TV dashboard.
+- **Apple TV (`.ipa`):** [**tvos-latest**](https://github.com/skhan85/Khan-Weather/releases/tag/tvos-latest) release (install with atvloadly).
 
 ## Building locally
 
