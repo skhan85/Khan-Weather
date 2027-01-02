@@ -359,6 +359,39 @@ public extension Forecast {
         copy.observation?.conditionText = radar.description
         copy.radar = radar
         copy.skySource = "radar over this spot"
+        if flurriesOnlyPossible(radar) {
+            copy.observation?.conditionText = Self.flurriesPossibleText
+            copy.skySource = "a faint radar echo over this spot, with no model snowing this hour"
+        }
         return copy
     }
+
+    /// A snow echo fainter than this (cm/h) is the lightest level the radar shows.
+    static let faintSnowRate: Double = 0.25
+
+    static let flurriesPossibleText = "Flurries possible"
+
+    /// The lightest snow echo, while every model is dry this hour and nothing within
+    /// `Observation.localRadiusKm` reports snow, is a coin flip: "Flurries possible", not "Flurries".
+    /// 1 Jan 2027 in Milton: "Flurries" at 7:43 pm and (Apple TV) 9:22 pm from 0.1-0.24 cm/h echoes
+    /// while it was dry (Saad). Scored at 21 US airports over the winters 2024-25, 2025-26 and Dec 2026
+    /// (tools/score_faint_echo.py, NEXRAD 10-20 dBZ new within 30 min): a METAR reported snow for 42%
+    /// of those echoes when no model had any (n=367), against 79% when some models had it and 97% when
+    /// half or more did. Dropping them would miss the real half (25 Dec, 10:50 am: real flurries).
+    func flurriesOnlyPossible(_ radar: RadarNow) -> Bool {
+        guard radar.isSnowing, radar.snowCmPerHour < Self.faintSnowRate,
+              let share = modelWetShareNow, share == 0 else { return false }
+        if !rainReportsHere.isEmpty || observation?.nearbyDrizzleStation != nil { return false }
+        return !snowReportedClose
+    }
+
+    /// A station or airport within `Observation.localRadiusKm` reports snow.
+    var snowReportedClose: Bool {
+        guard let o = observation, let snow = o.nearbySnowStations, !snow.isEmpty else { return false }
+        let km = (o.stationReports ?? []).filter { snow.contains($0.name) }.map(\.distanceKm).min()
+        return (km ?? .infinity) <= Observation.localRadiusKm
+    }
+
+    /// The Now card hedges its flurries (`flurriesOnlyPossible`).
+    var showsFlurriesPossible: Bool { observation?.conditionText == Self.flurriesPossibleText }
 }

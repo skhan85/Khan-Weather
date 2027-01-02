@@ -296,5 +296,43 @@ fun Forecast.applyingRadar(radarNow: RadarNow?): Forecast {
     copy.observation?.conditionText = radar.description
     copy.radar = radar
     copy.skySource = "radar over this spot"
+    if (flurriesOnlyPossible(radar)) {
+        copy.observation?.conditionText = flurriesPossibleText
+        copy.skySource = "a faint radar echo over this spot, with no model snowing this hour"
+    }
     return copy
 }
+
+/** A snow echo fainter than this (cm/h) is the lightest level the radar shows. */
+const val faintSnowRate = 0.25
+
+const val flurriesPossibleText = "Flurries possible"
+
+/**
+ * The lightest snow echo, while every model is dry this hour and nothing within
+ * `Observation.localRadiusKm` reports snow, is a coin flip: "Flurries possible", not "Flurries"
+ * (iOS `flurriesOnlyPossible`). 1 Jan 2027 in Milton: "Flurries" at 7:43 pm and 9:22 pm from
+ * 0.1-0.24 cm/h echoes while it was dry. At 21 US airports over two winters (tools/score_faint_echo.py)
+ * a METAR reported snow for 42% of such new echoes when no model had any, 79% when some did, 97% when
+ * half or more did.
+ */
+fun Forecast.flurriesOnlyPossible(radar: RadarNow): Boolean {
+    if (!radar.isSnowing || radar.snowCmPerHour >= faintSnowRate) return false
+    val share = modelWetShareNow ?: return false
+    if (share != 0.0) return false
+    if (rainReportsHere.isNotEmpty() || observation?.nearbyDrizzleStation != null) return false
+    return !snowReportedClose
+}
+
+/** A station or airport within `Observation.localRadiusKm` reports snow. */
+val Forecast.snowReportedClose: Boolean
+    get() {
+        val o = observation ?: return false
+        val snow = o.nearbySnowStations
+        if (snow.isNullOrEmpty()) return false
+        val km = (o.stationReports ?: emptyList()).filter { it.name in snow }.minOfOrNull { it.distanceKm }
+        return km != null && km <= Observation.localRadiusKm
+    }
+
+/** The Now card hedges its flurries (`flurriesOnlyPossible`). */
+val Forecast.showsFlurriesPossible: Boolean get() = observation?.conditionText == flurriesPossibleText
