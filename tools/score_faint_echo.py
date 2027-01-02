@@ -29,14 +29,15 @@ what Saad saw) are printed from the same archive, though the nearest NEXRAD (Buf
 """
 import csv, io, json, math, os, statistics, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import random
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 
 CACHE = "verify-cache"
 RADAR_DIR = os.path.join(CACHE, "fe-radar")
 SPANS = [(date(2024, 12, 1), date(2025, 2, 28)),
          (date(2025, 12, 1), date(2026, 2, 28)),
-         (date(2026, 11, 15), date(2027, 1, 1))]
+         (date(2026, 11, 15), date(2027, 1, 2))]
 if os.environ.get("FE_SPANS"):
     SPANS = [tuple(date.fromisoformat(x) for x in s.split(":")) for s in os.environ["FE_SPANS"].split(",")]
 AIRPORTS = ["KBUF", "KROC", "KSYR", "KERI", "KCLE", "KDTW", "KGRR", "KORD", "KMKE", "KMSP", "KGRB",
@@ -49,7 +50,7 @@ WET_CODES = ("SN", "SG", "PL", "UP", "RA", "DZ", "GS")
 ECHO_DBZ = float(os.environ.get("FE_ECHO_DBZ", "10"))     # ~0.1 cm/h: the lightest level shown
 FAINT_TOP = float(os.environ.get("FE_FAINT_TOP", "20"))   # ~0.25 cm/h
 FETCH_MINUTES = float(os.environ.get("FE_FETCH_MINUTES", "280"))
-THREADS = int(os.environ.get("FE_THREADS", "4"))
+THREADS = int(os.environ.get("FE_THREADS", "8"))
 T0 = time.time()
 
 # Named cases at Milton (43.52 N, 79.88 W): UTC time of the card, and what it was doing.
@@ -271,9 +272,11 @@ def cached_frame(stamp):
 
 def frames(stamps, points, label):
     todo = [s for s in sorted(set(stamps)) if not os.path.exists(os.path.join(RADAR_DIR, f"{s}.json"))]
+    # Random order, so a run cut short by the time limit still scores an even sample of the winters.
+    random.Random(7).shuffle(todo)
     print(f"{label}: {len(set(stamps))} frames, {len(todo)} to fetch", flush=True)
     done = 0
-    with ThreadPoolExecutor(THREADS) as pool:
+    with ProcessPoolExecutor(THREADS) as pool:
         futs = {}
         it = iter(todo)
         for s in it:
