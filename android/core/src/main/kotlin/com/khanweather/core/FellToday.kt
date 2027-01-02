@@ -39,7 +39,8 @@ data class FellToday(
         fun updated(list: List<FellToday>, f: Forecast, date: Epoch = nowEpoch()): List<FellToday> {
             val today = dayKey(date, f.cal)
             val out = list.filter { it.day == today && it.sky != null }.toMutableList()
-            if (abs(f.current.time - date) >= 7200 || !f.current.condition.isPrecipitation) return out
+            // "Flurries possible" isn't snow that fell: about half of those echoes never reach the ground.
+            if (abs(f.current.time - date) >= 7200 || !f.current.condition.isPrecipitation || f.showsFlurriesPossible) return out
             val sky = f.skySource ?: (if (f.radar != null) "radar over this spot" else null) ?: return out
             out.removeAll { it.covers(f, date) }
             out += FellToday(today, f.location.latitude, f.location.longitude, f.current.condition, sky)

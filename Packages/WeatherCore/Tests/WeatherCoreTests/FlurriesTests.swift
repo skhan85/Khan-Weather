@@ -181,4 +181,32 @@ final class FlurriesTests: XCTestCase {
         XCTAssertNotEqual(campbellville(km: 14).applyingRadar(dryRadar).current.condition, .snow)
         XCTAssertNotEqual(campbellville(temperature: 4).applyingRadar(dryRadar).current.condition, .snow)
     }
+
+    /// 1 Jan 2027, 9:22 pm in Milton (Apple TV): "Flurries" from a 0.18 cm/h echo at 1° and 95%, Pearson
+    /// reporting light snow 30 km away, every model dry this hour. It wasn't snowing.
+    func testFaintEchoWithEveryModelDryIsOnlyPossible() {
+        let now = Date()
+        func jan1(wet: Int = 0, km: Double = 30) -> Forecast {
+            var f = forecast(temperature: 1, humidity: 95, snowAt: nil, now: now)
+            f.observation?.noteDrizzle(station: "Toronto Pearson Int'l Airport", km: km, condition: .snow,
+                                       observedAt: now.addingTimeInterval(-1200), now: now)
+            var h = HourlyForecast(time: now.addingTimeInterval(-900), temperature: 1, condition: .overcast)
+            h.modelCount = 10
+            h.modelsWet = wet
+            f.hourly = [h]
+            return f
+        }
+        let faint = RadarNow(rainMmPerHour: 0.14, snowCmPerHour: 0.18, time: now)
+        let shown = jan1().applyingRadar(faint)
+        XCTAssertEqual(shown.current.condition, .snow)
+        XCTAssertEqual(shown.observation?.conditionText, "Flurries possible")
+        XCTAssertTrue(shown.showsFlurriesPossible)
+        // Not noted as snow that fell today.
+        XCTAssertTrue(FellToday.updated([], with: shown, at: now).isEmpty)
+        // Some models snowing, snow reported within 10 km, or a stronger echo: stated as fact.
+        XCTAssertEqual(jan1(wet: 3).applyingRadar(faint).observation?.conditionText, "Flurries")
+        XCTAssertEqual(jan1(km: 8).applyingRadar(faint).observation?.conditionText, "Flurries")
+        XCTAssertEqual(jan1().applyingRadar(RadarNow(rainMmPerHour: 0.5, snowCmPerHour: 0.4, time: now))
+            .observation?.conditionText, "Light snow")
+    }
 }

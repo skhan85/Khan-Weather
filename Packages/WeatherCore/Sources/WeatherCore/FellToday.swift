@@ -47,7 +47,8 @@ public struct FellToday: Codable, Equatable, Sendable {
         let today = dayKey(date, f.timeZone)
         var out = list.filter { $0.day == today && $0.sky != nil }
         let fresh = abs(f.current.time.timeIntervalSince(date)) < 7200
-        guard fresh, f.current.condition.isPrecipitation, let sky = f.skySource ?? (f.radar != nil ? "radar over this spot" : nil)
+        // "Flurries possible" isn't snow that fell: about half of those echoes never reach the ground.
+        guard fresh, f.current.condition.isPrecipitation, !f.showsFlurriesPossible, let sky = f.skySource ?? (f.radar != nil ? "radar over this spot" : nil)
         else { return out }
         out.removeAll { $0.covers(f, at: date) }
         out.append(FellToday(day: today, latitude: f.location.latitude, longitude: f.location.longitude,
