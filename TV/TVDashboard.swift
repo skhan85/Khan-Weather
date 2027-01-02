@@ -6,8 +6,14 @@ import WeatherCore
 struct TVDashboard: View {
     @StateObject private var model = WeatherViewModel()
     @State private var place: SavedPlace? = TVPlace.saved
+    /// Rough place from the internet connection, used only while the TV can't place itself.
+    @State private var approximatePlace: SavedPlace?
     @State private var choosingPlace = false
     @State private var shownAlert: WeatherAlert?
+
+    /// What the forecast is for: the chosen place, else the TV's own location (nil), else the rough one.
+    private var shownPlace: SavedPlace? { place ?? approximatePlace }
+    private var isApproximate: Bool { place == nil && approximatePlace != nil }
 
     private var forecast: Forecast? {
         if case .loaded(let f) = model.state { return f }
@@ -25,24 +31,32 @@ struct TVDashboard: View {
                 VStack(spacing: 30) {
                     Text("Couldn't load the weather").font(.title2.bold())
                     Text(message).font(.body).foregroundStyle(.white.opacity(0.75))
-                    Button("Try again") { Task { await model.refresh(place: place) } }
+                    Button("Try again") { Task { await model.refresh(place: shownPlace) } }
                 }
             } else {
                 ProgressView().scaleEffect(2)
             }
         }
         .foregroundStyle(.white)
-        .task(id: place?.id) {
+        .task(id: "\(place?.id.uuidString ?? "here")|\(approximatePlace?.id.uuidString ?? "")") {
             // First load, then every 15 minutes while the app is open.
             while !Task.isCancelled {
-                await model.refresh(place: place)
+                await model.refresh(place: shownPlace)
                 try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
             }
+        }
+        .onChange(of: model.usingFallbackLocation) { _, fellBack in
+            // The TV couldn't place itself (no permission, or no fix): try its internet connection
+            // before settling for Toronto.
+            guard fellBack, place == nil, approximatePlace == nil else { return }
+            Task { approximatePlace = await TVApproximatePlace.lookUp() }
         }
         .sheet(isPresented: $choosingPlace) {
             TVPlacePicker(current: place) { picked in
                 place = picked
                 TVPlace.saved = picked
+                // Back to "this TV's location": try the TV itself again before the rough place.
+                if picked == nil { approximatePlace = nil }
                 choosingPlace = false
             }
         }
@@ -81,14 +95,14 @@ struct TVDashboard: View {
     private func header(_ f: Forecast, _ zone: TimeZone) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 30) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(place?.name ?? model.placeName ?? "Current location")
+                Text(shownPlace?.name ?? model.placeName ?? "Current location")
                     .font(.system(size: 52, weight: .bold))
-                Text(model.isRefreshing ? "Updating…" : "Updated \(TVTime.clock(f.fetchedAt, zone))")
+                Text(locationNote + (model.isRefreshing ? "Updating…" : "Updated \(TVTime.clock(f.fetchedAt, zone))"))
                     .font(.system(size: 24)).foregroundStyle(.white.opacity(0.7))
             }
             Spacer()
             Button {
-                Task { await model.refresh(place: place) }
+                Task { await model.refresh(place: shownPlace) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
@@ -98,6 +112,13 @@ struct TVDashboard: View {
                 Label("Change place", systemImage: "mappin.and.ellipse")
             }
         }
+    }
+
+    /// Says where the place came from when it isn't a chosen one or the TV's own location.
+    private var locationNote: String {
+        if isApproximate { return "Approximate location · " }
+        if place == nil && model.usingFallbackLocation { return "Couldn't find this TV, pick a place · " }
+        return ""
     }
 
     private func alertBanner(_ alert: WeatherAlert) -> some View {
