@@ -1,0 +1,105 @@
+{
+  "name": "Khan Apps",
+  "identifier": "io.github.skhan85.khan-apps",
+  "subtitle": "Khan Weather and KhanFliX builds.",
+  "description": "Each new GitHub release of Khan Weather and KhanFliX, updated automatically.",
+  "website": "https://github.com/skhan85/Khan-Weather",
+  "iconURL": "https://raw.githubusercontent.com/skhan85/Khan-Weather/main/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "tintColor": "#2F80ED",
+  "featuredApps": [
+    "com.skhan85.KhanWeather",
+    "com.nuvio.media"
+  ],
+  "apps": [
+    {
+      "name": "Khan Weather",
+      "bundleIdentifier": "com.skhan85.KhanWeather",
+      "developerName": "Saad Khan",
+      "subtitle": "Accurate local weather, alerts and widgets.",
+      "localizedDescription": "Blended forecast, current conditions from nearby stations, Environment Canada alerts and radar, and Home and Lock Screen widgets.",
+      "iconURL": "https://raw.githubusercontent.com/skhan85/Khan-Weather/main/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#2F80ED",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "0.2.0.689",
+          "date": "2027-01-02T03:06:55Z",
+          "downloadURL": "https://github.com/skhan85/Khan-Weather/releases/download/build-689/KhanWeather-build-689.ipa",
+          "size": 5569760,
+          "minOSVersion": "17.0",
+          "localizedDescription": "Khan Weather build-689\n\nUnsigned build of e4550b656ccd1fd791ed81a00068edcd38b4827c. Sideload with Sideloadly or Impactor using your Apple ID.",
+          "buildVersion": "689",
+          "sha256": "0f8de5827b888cdd227749140f33a712de8bd20377bba666798aec74beb67973"
+        },
+        {
+          "version": "0.2.0.686",
+          "date": "2027-01-02T02:37:15Z",
+          "downloadURL": "https://github.com/skhan85/Khan-Weather/releases/download/build-686/KhanWeather-build-686.ipa",
+          "size": 5569758,
+          "minOSVersion": "17.0",
+          "localizedDescription": "Khan Weather build-686\n\nUnsigned build of 8a06dfda88802b4d11996a708713a114794e5214. Sideload with Sideloadly or Impactor using your Apple ID.",
+          "buildVersion": "686",
+          "sha256": "8f9cea0d05c692df4e541493cf51596ac91fef413b64f473b0919ab6b9e66619"
+        },
+        {
+          "version": "0.2.0.684",
+          "date": "2027-01-02T01:27:17Z",
+          "downloadURL": "https://github.com/skhan85/Khan-Weather/releases/download/build-684/KhanWeather-build-684.ipa",
+          "size": 5569760,
+          "minOSVersion": "17.0",
+          "localizedDescription": "Khan Weather build-684\n\nUnsigned build of ec2a3b0474b6a5fc0e734c827b2008c41b7c247e. Sideload with Sideloadly or Impactor using your Apple ID.",
+          "buildVersion": "684",
+          "sha256": "76b9a9546f88f19a1a711724583b539bef11e38db9cdd38d0d2b01da9a8d50c8"
+        }
+      ],
+      "version": "0.2.0.689",
+      "versionDate": "2027-01-02T03:06:55Z",
+      "downloadURL": "https://github.com/skhan85/Khan-Weather/releases/download/build-689/KhanWeather-build-689.ipa",
+      "size": 5569760
+    },
+    {
+      "name": "KhanFliX",
+      "bundleIdentifier": "com.nuvio.media",
+      "developerName": "Saad Khan (Nuvio fork)",
+      "subtitle": "Nuvio Enhanced with the Infuse-style fork patches.",
+      "localizedDescription": "Saad's KhanFliX build of NuvioMobile-Enhanced.",
+      "iconURL": "https://raw.githubusercontent.com/skhan85/NuvioMobile/cmp-rewrite/branding/assets/ios-icon-1024.png",
+      "tintColor": "#E50914",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "1.1.0-beta.13.20270102041326",
+          "date": "2027-01-02T04:13:26Z",
+          "downloadURL": "https://github.com/skhan85/NuvioMobile/releases/download/v1.1.0-beta.13-infuse.b768107.bb44b1b/nuvio-1.1.0-beta.13-infuse-ios.ipa",
+          "size": 105014570,
+          "minOSVersion": "16.1",
+          "localizedDescription": "KhanFliX 1.1.0-beta.13 (Infuse fork)\n\nNuvioMobile-Enhanced enhanced@b768107 (b7681079e887f397418d6b9ad1548834963e2a14) with fork patches:\n- 01-infuse-playback-and-subtitles.patch\n- 02-home-screen-and-rows.patch\n- 03-home-components.patch\n- 04-theme-style-and-home-settings.patch\n- 05-search-and-collections.patch\n- 06-detail-page.patch\n- 07-tmdb-lookups.patch\n- 08-tracking-and-watched-fixes.patch\n- 09-profiles.patch\n- 10-app-shell-and-settings.patch",
+          "sha256": "eaabd4da664d8a032e846c388062445814f9593767bf70e3af47853b4365b6e9"
+        },
+        {
+          "version": "1.1.0-beta.13.20261231224526",
+          "date": "2026-12-31T22:45:26Z",
+          "downloadURL": "https://github.com/skhan85/NuvioMobile/releases/download/v1.1.0-beta.13-infuse.cb56588.d842d81/nuvio-1.1.0-beta.13-infuse-ios.ipa",
+          "size": 104879525,
+          "minOSVersion": "16.1",
+          "localizedDescription": "KhanFliX 1.1.0-beta.13 (Infuse fork)\n\nNuvioMobile-Enhanced enhanced@cb56588 (cb565881e59ea8b144bb4e5a9be34c2659dc8167) with fork patches:\n- 01-infuse-playback-and-subtitles.patch\n- 02-home-screen-and-rows.patch\n- 03-home-components.patch\n- 04-theme-style-and-home-settings.patch\n- 05-search-and-collections.patch\n- 06-detail-page.patch\n- 07-tmdb-lookups.patch\n- 08-tracking-and-watched-fixes.patch\n- 09-profiles.patch\n- 10-app-shell-and-settings.patch",
+          "sha256": "f8f508ae2221bdf43c6bec165eab248df5ce60beb87d2bbaa1cfe9908dafa972"
+        },
+        {
+          "version": "1.1.0-beta.13.20261231004912",
+          "date": "2026-12-31T00:49:12Z",
+          "downloadURL": "https://github.com/skhan85/NuvioMobile/releases/download/v1.1.0-beta.13-infuse.0df8c33.26ed009/nuvio-1.1.0-beta.13-infuse-ios.ipa",
+          "size": 104759201,
+          "minOSVersion": "16.1",
+          "localizedDescription": "KhanFliX 1.1.0-beta.13 (Infuse fork)\n\nNuvioMobile-Enhanced enhanced@0df8c33 (0df8c3320de82607307674aa5ae0aa9395280f0d) with fork patches:\n- 01-infuse-playback-and-subtitles.patch\n- 02-home-screen-and-rows.patch\n- 03-home-components.patch\n- 04-theme-style-and-home-settings.patch\n- 05-search-and-collections.patch\n- 06-detail-page.patch\n- 07-tmdb-lookups.patch\n- 08-tracking-and-watched-fixes.patch\n- 09-profiles.patch\n- 10-app-shell-and-settings.patch",
+          "sha256": "459c51402424b72062ffb4131442d6e2548a602304cde5999d417010c9d8d1d9"
+        }
+      ],
+      "version": "1.1.0-beta.13.20270102041326",
+      "versionDate": "2027-01-02T04:13:26Z",
+      "downloadURL": "https://github.com/skhan85/NuvioMobile/releases/download/v1.1.0-beta.13-infuse.b768107.bb44b1b/nuvio-1.1.0-beta.13-infuse-ios.ipa",
+      "size": 105014570
+    }
+  ],
+  "news": []
+}
