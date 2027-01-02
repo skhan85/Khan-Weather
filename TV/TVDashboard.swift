@@ -6,8 +6,14 @@ import WeatherCore
 struct TVDashboard: View {
     @StateObject private var model = WeatherViewModel()
     @State private var place: SavedPlace? = TVPlace.saved
+    /// Rough place from the internet connection, used only while the TV can't place itself.
+    @State private var approximatePlace: SavedPlace?
     @State private var choosingPlace = false
     @State private var shownAlert: WeatherAlert?
+
+    /// What the forecast is for: the chosen place, else the TV's own location (nil), else the rough one.
+    private var shownPlace: SavedPlace? { place ?? approximatePlace }
+    private var isApproximate: Bool { place == nil && approximatePlace != nil }
 
     private var forecast: Forecast? {
         if case .loaded(let f) = model.state { return f }
@@ -25,24 +31,32 @@ struct TVDashboard: View {
                 VStack(spacing: 30) {
                     Text("Couldn't load the weather").font(.title2.bold())
                     Text(message).font(.body).foregroundStyle(.white.opacity(0.75))
-                    Button("Try again") { Task { await model.refresh(place: place) } }
+                    Button("Try again") { Task { await model.refresh(place: shownPlace) } }
                 }
             } else {
                 ProgressView().scaleEffect(2)
             }
         }
         .foregroundStyle(.white)
-        .task(id: place?.id) {
+        .task(id: "\(place?.id.uuidString ?? "here")|\(approximatePlace?.id.uuidString ?? "")") {
             // First load, then every 15 minutes while the app is open.
             while !Task.isCancelled {
-                await model.refresh(place: place)
+                await model.refresh(place: shownPlace)
                 try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
             }
+        }
+        .onChange(of: model.usingFallbackLocation) { _, fellBack in
+            // The TV couldn't place itself (no permission, or no fix): try its internet connection
+            // before settling for Toronto.
+            guard fellBack, place == nil, approximatePlace == nil else { return }
+            Task { approximatePlace = await TVApproximatePlace.lookUp() }
         }
         .sheet(isPresented: $choosingPlace) {
             TVPlacePicker(current: place) { picked in
                 place = picked
                 TVPlace.saved = picked
+                // Back to "this TV's location": try the TV itself again before the rough place.
+                if picked == nil { approximatePlace = nil }
                 choosingPlace = false
             }
         }
@@ -81,23 +95,32 @@ struct TVDashboard: View {
     private func header(_ f: Forecast, _ zone: TimeZone) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 30) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(place?.name ?? model.placeName ?? "Current location")
+                Text(shownPlace?.name ?? model.placeName ?? "Current location")
                     .font(.system(size: 52, weight: .bold))
-                Text(model.isRefreshing ? "Updating…" : "Updated \(TVTime.clock(f.fetchedAt, zone))")
+                Text(locationNote + (model.isRefreshing ? "Updating…" : "Updated \(TVTime.clock(f.fetchedAt, zone))"))
                     .font(.system(size: 24)).foregroundStyle(.white.opacity(0.7))
             }
             Spacer()
             Button {
-                Task { await model.refresh(place: place) }
+                Task { await model.refresh(place: shownPlace) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .buttonStyle(TVHeaderButtonStyle())
             Button {
                 choosingPlace = true
             } label: {
                 Label("Change place", systemImage: "mappin.and.ellipse")
             }
+            .buttonStyle(TVHeaderButtonStyle())
         }
+    }
+
+    /// Says where the place came from when it isn't a chosen one or the TV's own location.
+    private var locationNote: String {
+        if isApproximate { return "Approximate location · " }
+        if place == nil && model.usingFallbackLocation { return "Couldn't find this TV, pick a place · " }
+        return ""
     }
 
     private func alertBanner(_ alert: WeatherAlert) -> some View {
@@ -129,7 +152,7 @@ struct TVDashboard: View {
 
     private func now(_ f: Forecast) -> some View {
         let c = f.current
-        let today = f.daily.first
+        let today = f.displayDay()  // same high/low as the phone's Now card
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 28) {
                 ConditionIcon(condition: c.condition, isDay: c.isDay)
@@ -164,8 +187,7 @@ struct TVDashboard: View {
     }
 
     private func hourly(_ f: Forecast, _ zone: TimeZone) -> some View {
-        let now = Date().addingTimeInterval(-3600)
-        let hours = Array(f.hourly.filter { $0.time >= now }.prefix(12))
+        let hours = f.hoursStartingNow(count: 12)  // same hours as the phone's hourly list
         return VStack(alignment: .leading, spacing: 18) {
             Text("Next 12 hours").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
             HStack(spacing: 14) {
@@ -173,6 +195,7 @@ struct TVDashboard: View {
                     VStack(spacing: 12) {
                         Text(i == 0 ? "Now" : TVTime.hour(h.time, zone))
                             .font(.system(size: 24, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.6)
                         ConditionIcon(condition: h.condition, isDay: h.isDay)
                             .font(.system(size: 44))
                             .frame(height: 54)
@@ -190,7 +213,7 @@ struct TVDashboard: View {
     }
 
     private func daily(_ f: Forecast, _ zone: TimeZone) -> some View {
-        let days = Array(f.daily.prefix(10))
+        let days = Array(f.displayDaily().prefix(10))  // same days as the phone's daily list
         let weekLow = days.map(\.low).min() ?? 0
         let weekHigh = days.map(\.high).max() ?? 1
         return VStack(alignment: .leading, spacing: 18) {
@@ -241,4 +264,25 @@ enum TVTime {
     static func clock(_ date: Date, _ zone: TimeZone) -> String { formatter("jmm", zone).string(from: date) }
     static func hour(_ date: Date, _ zone: TimeZone) -> String { formatter("j", zone).string(from: date) }
     static func weekday(_ date: Date, _ zone: TimeZone) -> String { formatter("EEE", zone).string(from: date) }
+}
+
+/// Header buttons: the dashboard's white text would vanish on tvOS's white focused button,
+/// so the focused one turns white with dark blue text, and the others stay frosted.
+private struct TVHeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { TVHeaderButtonLabel(configuration: configuration) }
+
+    private struct TVHeaderButtonLabel: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(focused ? Color(red: 0.08, green: 0.33, blue: 0.75) : .white)
+                .padding(.horizontal, 30).padding(.vertical, 16)
+                .background(focused ? Color.white : Color.white.opacity(0.18), in: Capsule())
+                .scaleEffect(focused ? 1.08 : (configuration.isPressed ? 0.96 : 1))
+                .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 12, y: 6)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
 }

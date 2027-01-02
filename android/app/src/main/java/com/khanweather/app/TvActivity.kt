@@ -75,32 +75,86 @@ private object TvPlace {
         }
 }
 
+/**
+ * Where the TV is, roughly, from its internet connection. Most TV boxes have no GPS and often no
+ * network location either; without this the dashboard fell back to Toronto. City-level only, so it's
+ * used only when the TV can't place itself, labelled "approximate", and never saved as the room's
+ * place. ipwho.is: free, no key, HTTPS, 1,000 lookups a day per address. Same as TV/TVApproximatePlace.swift.
+ */
+private object TvApproximatePlace {
+    private const val KEY = "tvApproximatePlace"
+    private const val AT_KEY = "tvApproximatePlaceAt"
+    private const val MAX_AGE = 24 * 3600L
+    /** A fixed id, so the forecast cache treats repeat lookups as the same place. */
+    private const val ID = "5e7a7e00-0000-4000-8000-00000000a1b2"
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    suspend fun lookUp(): SavedPlace? {
+        val at = Prefs.prefs.getLong(AT_KEY, 0L)
+        if (at > 0 && nowEpoch() - at < MAX_AGE) {
+            Prefs.prefs.getString(KEY, null)?.let { saved ->
+                runCatching { json.decodeFromString(SavedPlace.serializer(), saved) }.getOrNull()?.let { return it }
+            }
+        }
+        val data = runCatching {
+            defaultLoader.fetch("https://ipwho.is/?fields=success,city,region,country,latitude,longitude", "application/json", 10)
+        }.getOrNull() ?: return null
+        val place = runCatching { parse(data) }.getOrNull() ?: return null
+        Prefs.prefs.edit().putString(KEY, json.encodeToString(SavedPlace.serializer(), place)).putLong(AT_KEY, nowEpoch().toLong()).apply()
+        return place
+    }
+
+    private fun parse(data: ByteArray): SavedPlace? {
+        val o = parseJson(data)
+        if (o["success"].str == "false") return null
+        val lat = o["latitude"].numOnly ?: return null
+        val lon = o["longitude"].numOnly ?: return null
+        if (kotlin.math.abs(lat) > 90 || kotlin.math.abs(lon) > 180 || (lat == 0.0 && lon == 0.0)) return null
+        val city = o["city"].str?.ifEmpty { null }
+        val region = o["region"].str?.ifEmpty { null }
+        val country = o["country"].str?.ifEmpty { null }
+        val name = city ?: region ?: country ?: return null
+        val detail = listOfNotNull(region, country).filter { it != name }.joinToString(", ").ifEmpty { null }
+        return SavedPlace(id = ID, name = name, detail = detail, coordinate = Coordinate(lat, lon))
+    }
+}
+
 @Composable
 private fun TvApp(model: WeatherViewModel) {
     var place by remember { mutableStateOf(TvPlace.saved) }
+    // Rough place from the internet connection, used only while the TV can't place itself.
+    var approximatePlace by remember { mutableStateOf<SavedPlace?>(null) }
+    val shownPlace = place ?: approximatePlace
     var choosing by remember { mutableStateOf(false) }
     var shownAlert by remember { mutableStateOf<WeatherAlert?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { model.reload(place) }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { model.reload(place ?: approximatePlace) }
     LaunchedEffect(Unit) {
         if (place == null && !LocationHelper.hasPermission(context)) {
             askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         }
     }
     // First load, then every 15 minutes while the dashboard is up.
-    LaunchedEffect(place?.id) {
+    LaunchedEffect(place?.id, approximatePlace?.id) {
         while (true) {
-            model.reload(place)
+            model.reload(place ?: approximatePlace)
             delay(15 * 60 * 1000L)
+        }
+    }
+    // The TV couldn't place itself (no permission, no location service, or no fix): try its internet
+    // connection before settling for Toronto.
+    LaunchedEffect(model.usingFallbackLocation, place?.id) {
+        if (model.usingFallbackLocation && place == null && approximatePlace == null) {
+            approximatePlace = TvApproximatePlace.lookUp()
         }
     }
     // Back on screen after a while: refresh (Open-Meteo answers HTTP 429 when hit too often).
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME && model.lastReload > 0 && nowEpoch() - model.lastReload > 120) model.reload(place)
+            if (e == Lifecycle.Event.ON_RESUME && model.lastReload > 0 && nowEpoch() - model.lastReload > 120) model.reload(place ?: approximatePlace)
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
@@ -116,6 +170,8 @@ private fun TvApp(model: WeatherViewModel) {
                     place = picked
                     TvPlace.saved = picked
                     choosing = false
+                    // Back to "this TV's location": try the TV itself again before the rough place.
+                    if (picked == null) approximatePlace = null
                     if (picked == null && !LocationHelper.hasPermission(context)) {
                         askLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
                     }
@@ -125,10 +181,15 @@ private fun TvApp(model: WeatherViewModel) {
             shownAlert != null -> TvAlertDetails(shownAlert!!) { shownAlert = null }
             forecast != null -> TvDashboard(
                 forecast = forecast,
-                title = place?.name ?: model.placeName ?: if (model.usingFallbackLocation) "Toronto" else "Current location",
+                title = shownPlace?.name ?: model.placeName ?: if (model.usingFallbackLocation) "Toronto" else "Current location",
+                locationNote = when {
+                    place == null && approximatePlace != null -> "Approximate location · "
+                    place == null && model.usingFallbackLocation -> "Couldn't find this TV, pick a place · "
+                    else -> ""
+                },
                 refreshing = model.refreshing,
                 alerts = model.alerts,
-                onRefresh = { scope.launch { model.reload(place) } },
+                onRefresh = { scope.launch { model.reload(place ?: approximatePlace) } },
                 onChangePlace = { choosing = true },
                 onAlert = { shownAlert = it },
             )
@@ -143,7 +204,7 @@ private fun TvApp(model: WeatherViewModel) {
                         Text("Couldn't load the weather", style = style(24.sp, FontWeight.SemiBold))
                         Text(failed.message, style = style(16.sp, color = Color.White.copy(alpha = 0.75f)))
                         Spacer(Modifier.height(20.dp))
-                        TvButton("Try again", autoFocus = true) { model.reload(place) }
+                        TvButton("Try again", autoFocus = true) { model.reload(place ?: approximatePlace) }
                     }
                 }
             }
@@ -155,6 +216,7 @@ private fun TvApp(model: WeatherViewModel) {
 private fun TvDashboard(
     forecast: Forecast,
     title: String,
+    locationNote: String,
     refreshing: Boolean,
     alerts: List<WeatherAlert>,
     onRefresh: () -> Unit,
@@ -167,7 +229,7 @@ private fun TvDashboard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = style(30.sp, FontWeight.Bold, shadow = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (refreshing) "Updating…" else "Updated " + TimeText.time(forecast.fetchedAt, zone),
+                Text(locationNote + if (refreshing) "Updating…" else "Updated " + TimeText.time(forecast.fetchedAt, zone),
                     style = style(14.sp, color = Color.White.copy(alpha = 0.75f)))
             }
             TvButton("Refresh", onClick = onRefresh)
@@ -196,7 +258,8 @@ private fun TvDashboard(
 @Composable
 private fun TvNow(f: Forecast, modifier: Modifier) {
     val c = f.current
-    val today = f.daily.firstOrNull()
+    // Same numbers as the phone's Now card: the day as displayed (rest-of-today high/low).
+    val today = f.displayDay()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ConditionIcon(c.condition, c.isDay, size = 72.dp)
@@ -217,8 +280,8 @@ private fun TvNow(f: Forecast, modifier: Modifier) {
 
 @Composable
 private fun TvHourly(f: Forecast, zone: String, modifier: Modifier) {
-    val from = nowEpoch() - 3600
-    val hours = f.hourly.filter { it.time >= from }.take(12)
+    // Same hours as the phone's hourly list: the first one carries the Now card's numbers.
+    val hours = f.hoursStartingNow(count = 12)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Next 12 hours", style = style(16.sp, FontWeight.SemiBold, color = Color.White.copy(alpha = 0.8f)))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -236,7 +299,8 @@ private fun TvHourly(f: Forecast, zone: String, modifier: Modifier) {
 
 @Composable
 private fun TvDaily(f: Forecast, zone: String) {
-    val days = f.daily.take(10)
+    // Same days as the phone's daily list (displayed highs/lows, today's rest-of-day).
+    val days = f.displayDaily().take(10)
     val weekLow = days.minOfOrNull { it.low } ?: 0.0
     val weekHigh = days.maxOfOrNull { it.high } ?: 1.0
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -371,10 +435,8 @@ private fun TvPlacePicker(current: SavedPlace?, onPick: (SavedPlace?) -> Unit, o
         )
         Row {
             TvButton("Search") { search() }
-            if (current != null) {
-                Spacer(Modifier.width(12.dp))
-                TvButton("Use this TV's location") { onPick(null) }
-            }
+            Spacer(Modifier.width(12.dp))
+            TvButton(if (current == null) "✓ Using this TV's location" else "Use this TV's location") { onPick(null) }
         }
         if (searching) CircularProgressIndicator(color = Color.White)
         message?.let { Text(it, style = style(16.sp, color = Color.White.copy(alpha = 0.8f))) }

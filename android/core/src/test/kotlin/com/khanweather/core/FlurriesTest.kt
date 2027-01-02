@@ -97,4 +97,24 @@ class FlurriesTest {
         assertEquals(WeatherCondition.snow, christmas(rh = 85.0).applyingRadar(echo).current.condition)
         assertFalse(christmas(modelsWet = 1).snowReportsHere.isEmpty())
     }
+
+    /**
+     * 1 Jan 2027, 9:22 pm in Milton (Apple TV): "Flurries" from a 0.18 cm/h echo at 1° and 95%, Pearson
+     * reporting light snow 30 km away, every model dry this hour. It wasn't snowing.
+     */
+    @Test fun faintEchoWithEveryModelDryIsOnlyPossible() {
+        fun jan1(wet: Int = 0, km: Double = 30.0) = forecast(rh = 95.0, snowAt = null, t = 1.0).apply {
+            observation?.noteDrizzle("Toronto Pearson Int'l Airport", km, WeatherCondition.snow, now - 1200, now)
+            hourly = listOf(HourlyForecast(now - 900, 1.0, condition = WeatherCondition.overcast).apply { modelCount = 10; modelsWet = wet })
+        }
+        val faint = RadarNow(0.14, 0.18, now)
+        val shown = jan1().applyingRadar(faint)
+        assertEquals(WeatherCondition.snow, shown.current.condition)
+        assertEquals("Flurries possible", shown.observation?.conditionText)
+        assertTrue(shown.showsFlurriesPossible)
+        assertTrue(FellToday.updated(emptyList(), shown, now).isEmpty())
+        assertEquals("Flurries", jan1(wet = 3).applyingRadar(faint).observation?.conditionText)
+        assertEquals("Flurries", jan1(km = 8.0).applyingRadar(faint).observation?.conditionText)
+        assertEquals("Light snow", jan1().applyingRadar(RadarNow(0.5, 0.4, now)).observation?.conditionText)
+    }
 }

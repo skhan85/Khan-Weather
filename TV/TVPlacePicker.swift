@@ -14,6 +14,12 @@ struct TVPlacePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             Text("Change place").font(.title.bold())
+            Button {
+                onPick(nil)
+            } label: {
+                Label(current == nil ? "Using this Apple TV's location" : "Use this Apple TV's location",
+                      systemImage: current == nil ? "location.fill" : "location")
+            }
             TextField("City or town, e.g. Milton", text: $query)
                 .onSubmit { Task { await search() } }
             if searching { ProgressView() }
@@ -30,10 +36,6 @@ struct TVPlacePicker: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    }
-                    if current != nil {
-                        Button("Use this Apple TV's location") { onPick(nil) }
-                            .padding(.top, 20)
                     }
                 }
             }
