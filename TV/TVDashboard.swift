@@ -150,7 +150,7 @@ struct TVDashboard: View {
 
     private func now(_ f: Forecast) -> some View {
         let c = f.current
-        let today = f.daily.first
+        let today = f.displayDay()  // same high/low as the phone's Now card
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 28) {
                 ConditionIcon(condition: c.condition, isDay: c.isDay)
@@ -185,8 +185,7 @@ struct TVDashboard: View {
     }
 
     private func hourly(_ f: Forecast, _ zone: TimeZone) -> some View {
-        let now = Date().addingTimeInterval(-3600)
-        let hours = Array(f.hourly.filter { $0.time >= now }.prefix(12))
+        let hours = f.hoursStartingNow(count: 12)  // same hours as the phone's hourly list
         return VStack(alignment: .leading, spacing: 18) {
             Text("Next 12 hours").font(.system(size: 28, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
             HStack(spacing: 14) {
@@ -211,7 +210,7 @@ struct TVDashboard: View {
     }
 
     private func daily(_ f: Forecast, _ zone: TimeZone) -> some View {
-        let days = Array(f.daily.prefix(10))
+        let days = Array(f.displayDaily().prefix(10))  // same days as the phone's daily list
         let weekLow = days.map(\.low).min() ?? 0
         let weekHigh = days.map(\.high).max() ?? 1
         return VStack(alignment: .leading, spacing: 18) {
