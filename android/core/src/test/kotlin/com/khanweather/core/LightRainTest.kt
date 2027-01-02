@@ -168,4 +168,23 @@ class LightRainTest {
         assertTrue(f.nowcast(now)!!.text.startsWith("Rain starting in about"))
         assertNotNull(f.nowcast(now)?.minutesUntilChange)
     }
+    /** 1 Jan 2027, 5:52 pm in Milton: card "Rain" at 1°, models' slots all snow: "Snow stopping in 1 hr 55 min". */
+    @Test fun nextTwoHoursTakesTheCardsRainOrSnow() {
+        val f = forecast(1.0, 93.0).apply { current.condition = WeatherCondition.rain; modelsWet(10) }
+        f.minutely = f.minutely.map { PrecipitationSlot(it.time, 0.1, 0.0, 0.14) }
+        assertEquals(PrecipitationKind.rain, f.nowcastSlots(now).first()?.kind)
+        assertEquals(Nowcast.Kind.rain, f.nowcast(now)?.kind)
+        f.current.condition = WeatherCondition.snow
+        assertEquals(Nowcast.Kind.snow, f.nowcast(now)?.kind)
+
+        // A real changeover stays: the blend has rain this hour and snow the next.
+        f.current.condition = WeatherCondition.rain
+        f.hourly = listOf(
+            HourlyForecast(now - 900, 1.0, condition = WeatherCondition.rain).apply { rain = 0.5 },
+            HourlyForecast(now + 2700, -1.0, condition = WeatherCondition.snow).apply { snowfall = 0.7 },
+        )
+        val slots = f.nowcastSlots(now)
+        assertEquals(PrecipitationKind.rain, slots.first().kind)
+        assertEquals(PrecipitationKind.snow, slots.last().kind)
+    }
 }
