@@ -269,9 +269,9 @@ enum TVTime {
 /// Header buttons: the dashboard's white text would vanish on tvOS's white focused button,
 /// so the focused one turns white with dark blue text, and the others stay frosted.
 private struct TVHeaderButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration) }
+    func makeBody(configuration: Configuration) -> some View { TVHeaderButtonLabel(configuration: configuration) }
 
-    private struct Body: View {
+    private struct TVHeaderButtonLabel: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isFocused) private var focused
         var body: some View {
