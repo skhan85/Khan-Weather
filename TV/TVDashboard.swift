@@ -106,11 +106,13 @@ struct TVDashboard: View {
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .buttonStyle(TVHeaderButtonStyle())
             Button {
                 choosingPlace = true
             } label: {
                 Label("Change place", systemImage: "mappin.and.ellipse")
             }
+            .buttonStyle(TVHeaderButtonStyle())
         }
     }
 
@@ -193,6 +195,7 @@ struct TVDashboard: View {
                     VStack(spacing: 12) {
                         Text(i == 0 ? "Now" : TVTime.hour(h.time, zone))
                             .font(.system(size: 24, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.6)
                         ConditionIcon(condition: h.condition, isDay: h.isDay)
                             .font(.system(size: 44))
                             .frame(height: 54)
@@ -261,4 +264,25 @@ enum TVTime {
     static func clock(_ date: Date, _ zone: TimeZone) -> String { formatter("jmm", zone).string(from: date) }
     static func hour(_ date: Date, _ zone: TimeZone) -> String { formatter("j", zone).string(from: date) }
     static func weekday(_ date: Date, _ zone: TimeZone) -> String { formatter("EEE", zone).string(from: date) }
+}
+
+/// Header buttons: the dashboard's white text would vanish on tvOS's white focused button,
+/// so the focused one turns white with dark blue text, and the others stay frosted.
+private struct TVHeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration) }
+
+    private struct Body: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        var body: some View {
+            configuration.label
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(focused ? Color(red: 0.08, green: 0.33, blue: 0.75) : .white)
+                .padding(.horizontal, 30).padding(.vertical, 16)
+                .background(focused ? Color.white : Color.white.opacity(0.18), in: Capsule())
+                .scaleEffect(focused ? 1.08 : (configuration.isPressed ? 0.96 : 1))
+                .shadow(color: .black.opacity(focused ? 0.3 : 0), radius: 12, y: 6)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
 }
