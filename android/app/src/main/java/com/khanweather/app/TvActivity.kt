@@ -258,7 +258,8 @@ private fun TvDashboard(
 @Composable
 private fun TvNow(f: Forecast, modifier: Modifier) {
     val c = f.current
-    val today = f.daily.firstOrNull()
+    // Same numbers as the phone's Now card: the day as displayed (rest-of-today high/low).
+    val today = f.displayDay()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ConditionIcon(c.condition, c.isDay, size = 72.dp)
@@ -279,8 +280,8 @@ private fun TvNow(f: Forecast, modifier: Modifier) {
 
 @Composable
 private fun TvHourly(f: Forecast, zone: String, modifier: Modifier) {
-    val from = nowEpoch() - 3600
-    val hours = f.hourly.filter { it.time >= from }.take(12)
+    // Same hours as the phone's hourly list: the first one carries the Now card's numbers.
+    val hours = f.hoursStartingNow(count = 12)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Next 12 hours", style = style(16.sp, FontWeight.SemiBold, color = Color.White.copy(alpha = 0.8f)))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -298,7 +299,8 @@ private fun TvHourly(f: Forecast, zone: String, modifier: Modifier) {
 
 @Composable
 private fun TvDaily(f: Forecast, zone: String) {
-    val days = f.daily.take(10)
+    // Same days as the phone's daily list (displayed highs/lows, today's rest-of-day).
+    val days = f.displayDaily().take(10)
     val weekLow = days.minOfOrNull { it.low } ?: 0.0
     val weekHigh = days.maxOfOrNull { it.high } ?: 1.0
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
